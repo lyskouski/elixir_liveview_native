@@ -221,8 +221,17 @@ stage_7() {  # merge gate, spends no Claude request
   while :; do
     runs="$(github run list -R "$REPO" --commit "$sha" --json databaseId,status,conclusion)"
     if [[ "$(jq length <<<"$runs")" -gt 0 && "$(jq '[.[]|select(.status!="completed")]|length' <<<"$runs")" == 0 ]]; then break; fi
+    # CI switched on after the PR was opened: reopening the PR is what starts it.
+    if (( left <= CI_WAIT-60 )) && [[ "$(jq length <<<"$runs")" == 0 && "$(get KICKED)" != "$sha" ]]; then
+      say "no CI run yet, reopening PR #$pr to start it"
+      github pr close "$pr" -R "$REPO" >/dev/null
+      sleep 3
+      github pr reopen "$pr" -R "$REPO" >/dev/null || { sleep 10; github pr reopen "$pr" -R "$REPO" >/dev/null; } ||
+        { halt "PR #$pr was closed to restart CI but could not be reopened. Reopen it by hand"; return; }
+      put KICKED "$sha"; left="$CI_WAIT"
+    fi
     if (( left <= 0 )); then
-      if [[ "$(jq length <<<"$runs")" == 0 ]]; then halt "no CI run for PR #$pr. Enable GitHub Actions for $REPO"; return; fi
+      if [[ "$(jq length <<<"$runs")" == 0 ]]; then halt "no CI run for PR #$pr, even after reopening it. Check that Actions is enabled for $REPO and that the PR has no merge conflict"; return; fi
       say "CI still running, merge is retried next tick"; exit "$LATER"
     fi
     sleep 20; left=$((left-20))
@@ -235,7 +244,7 @@ stage_7() {  # merge gate, spends no Claude request
   github pr merge "$pr" -R "$REPO" --squash --delete-branch --match-head-commit "$sha" >/dev/null
   say "merged PR #$pr"; next_cycle
 }
-next_cycle() { rm -f "$STATE"/{ID,ISSUE,PR,BRANCH,ticket.md,findings}; put STAGE 2; }
+next_cycle() { rm -f "$STATE"/{ID,ISSUE,PR,BRANCH,KICKED,ticket.md,findings}; put STAGE 2; }
 
 # --- commands ---------------------------------------------------------------
 tick() {
@@ -292,6 +301,6 @@ case "${1:-}" in
   doctor) doctor ;;
   status) status ;;
   pause) halt "paused by hand" ;;
-  resume) rm -f "$STATE/HALT"; put ATTEMPTS 0; say "resumed" ;;
+  resume) rm -f "$STATE/HALT" "$STATE/KICKED"; put ATTEMPTS 0; say "resumed" ;;
   *) echo "usage: run.sh doctor|tick|status|pause|resume"; exit 2 ;;
 esac
