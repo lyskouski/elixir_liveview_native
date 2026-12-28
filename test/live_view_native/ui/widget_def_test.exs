@@ -377,6 +377,19 @@ defmodule LiveViewNative.UI.WidgetDefTest do
         )
 
       assert module.__widget_def__().accessibility.value == {:prop, :level}
+
+      progress =
+        compile_widget(
+          "ProgressValue",
+          """
+          prop :label, :string
+          prop :percent, :integer
+          accessibility role: :progressbar, name: {:prop, :label}, value: {:prop, :percent}
+          """,
+          ~s(, type: "Progress")
+        )
+
+      assert progress.__widget_def__().accessibility.value == {:prop, :percent}
     end
 
     test "a checkbox accepts a tri-state or a boolean :checked prop" do
