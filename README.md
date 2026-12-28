@@ -55,7 +55,6 @@ Accessibility is part of "done", not a later phase. Every component and every ac
 
 The architecture is written down and the platform-neutral widget tree exists. Developers can describe a screen with the existing `~LVN` sigil and get a validated widget tree they can inspect in tests.
 
-- [ ] **R-002** Widget struct: `LiveViewNative.UI.Widget` (type, id, props, children, events) with `new/3` and `validate/1`, covered by unit tests for valid and invalid trees
 - [ ] **R-003** Widget definition macro: `use LiveViewNative.UI.WidgetDef` declares a widget's props with types, defaults and required flags, and unknown or mistyped props return descriptive errors in tests
 - [ ] **R-059** Accessibility contract: `WidgetDef` requires each widget to declare its role and where its accessible name, value and state come from, or to be marked decorative, and a widget that declares neither fails to compile, with tests for both cases
 - [ ] **R-004** Template to widget tree: a function converts a rendered `~LVN` template into a `LiveViewNative.UI.Widget` tree, with tests for nesting, attributes, text nodes and comprehensions
