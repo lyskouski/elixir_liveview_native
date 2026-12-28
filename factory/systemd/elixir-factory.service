@@ -1,0 +1,9 @@
+[Unit]
+Description=AI factory, one stage
+
+[Service]
+Type=oneshot
+Environment="PATH=@PATH@"
+# Optional overrides such as FACTORY_MODEL=opus or FACTORY_PAUSE_AFTER_PLAN=1
+EnvironmentFile=-%h/.config/elixir-factory.env
+ExecStart=/usr/bin/env bash "@DIR@/run.sh" tick

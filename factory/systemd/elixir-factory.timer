@@ -1,0 +1,9 @@
+[Unit]
+Description=AI factory, 6 stages per hour
+
+[Timer]
+OnCalendar=*:0/10
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
