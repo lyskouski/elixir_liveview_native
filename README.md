@@ -39,6 +39,112 @@ defmodule MyAppWeb.HelloLive.SwiftUI do
 end
 ```
 
+<!-- factory:roadmap:start -->
+## Roadmap
+
+### Phase 1: Foundations and decisions
+
+The architecture is written down and the platform-neutral widget tree exists. Developers can describe a screen with the existing `~LVN` sigil and get a validated widget tree they can inspect in tests.
+
+- [ ] **R-001** Architecture decision record: `docs/adr/0001-architecture.md` states what is kept from LiveView Native (template parser, `~LVN` sigil, tag engine, plugin/format registry, LiveView transport, test client), how each platform renders (Web: HTML through Phoenix LiveView; Windows/Linux/macOS: local endpoint shown in an OTP `:wx` WebView window; iOS/Android: widget tree translated to the existing SwiftUI and Jetpack client markup), and that new code lives under the `LiveViewNative.UI` namespace
+- [ ] **R-002** Widget struct: `LiveViewNative.UI.Widget` (type, id, props, children, events) with `new/3` and `validate/1`, covered by unit tests for valid and invalid trees
+- [ ] **R-003** Widget definition macro: `use LiveViewNative.UI.WidgetDef` declares a widget's props with types, defaults and required flags, and unknown or mistyped props return descriptive errors in tests
+- [ ] **R-004** Template to widget tree: a function converts a rendered `~LVN` template into a `LiveViewNative.UI.Widget` tree, with tests for nesting, attributes, text nodes and comprehensions
+- [ ] **R-005** Tree diff: `LiveViewNative.UI.Diff.diff/2` returns minimal insert, remove, update and move operations between two widget trees, with property-style tests that applying the ops to the old tree yields the new tree
+- [ ] **R-006** Renderer behaviour and in-memory renderer: `LiveViewNative.UI.Renderer` behaviour (`render/2`, `apply_ops/2`) plus a test renderer that records output, used by unit tests without any platform
+
+### Phase 2: First thin app on the Web
+
+A counter app with a text label and two buttons runs in the browser through Phoenix LiveView. Its widgets react to clicks and it has automated tests.
+
+- [ ] **R-007** HTML renderer for core widgets: `Text`, `Column`, `Row` and `Button` render to HTML with stable CSS class names, verified by snapshot tests
+- [ ] **R-008** App LiveView: `use LiveViewNative.UI.App` lets a LiveView return a widget tree that is rendered through the HTML renderer, tested with `Phoenix.LiveViewTest`
+- [ ] **R-009** Event binding: widget events such as `on_press` and `on_change` map to `handle_event/3` with typed payloads, tested by clicking a button in `Phoenix.LiveViewTest`
+- [ ] **R-010** UI test helpers: `LiveViewNative.UI.Test` provides `find/2` by widget id, `tap/2`, `enter_text/3` and `assert_widget/2`, with their own tests
+- [ ] **R-011** Counter example: `examples/counter` app starts with `mix phx.server` and serves the counter, and an integration test in the main suite mounts it and checks that tapping "+" increments the label
+
+### Phase 3: Screen management (Kivy-like)
+
+An app can hold several named screens, switch between them with transitions, keep a back history and run lifecycle callbacks. This works on the Web.
+
+- [ ] **R-012** Screen module: `use LiveViewNative.UI.Screen` defines a named screen with `mount/2`, `render/1`, `handle_event/3` and the callbacks `on_pre_enter`, `on_enter`, `on_pre_leave` and `on_leave`, with unit tests for callback order
+- [ ] **R-013** ScreenManager state: a pure module with `add/2`, `switch_to/3`, `push/3`, `pop/1`, `current/1` and `has_screen?/2`, with unit tests for history and errors on unknown screens
+- [ ] **R-014** ScreenManager in an app: one LiveView hosts a ScreenManager, renders only the current screen and routes events to it, tested by navigating between two screens
+- [ ] **R-015** Screen state retention: each screen's assigns are kept or discarded according to a `retain: true | false` option, and screens can be mounted lazily on first entry, tested both ways
+- [ ] **R-016** Transitions: `NoTransition`, `FadeTransition`, `SlideTransition` (left/right/up/down) and `SwapTransition` are described in the tree with a duration, and the HTML renderer emits matching CSS classes, verified by tests
+- [ ] **R-017** Web routing: screen names map to URL paths via `push_patch`, so deep links open the right screen and the browser back button pops history, tested with `Phoenix.LiveViewTest`
+- [ ] **R-018** Nested screen managers: a screen can contain its own ScreenManager (for example for tabs) with independent history, tested with two levels of nesting
+- [ ] **R-019** Screens example: `examples/screens` shows a login, list and detail flow with transitions, and an integration test walks through the flow and back
+
+### Phase 4: Component library (Flutter-like)
+
+A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
+
+- [ ] **R-020** Box layout widgets: `Container` (padding, margin, width, height, color, border, radius), `Padding`, `Center`, `Align`, `SizedBox`, `Spacer`, `Expanded` and `Flexible`, with HTML renderer tests
+- [ ] **R-021** Stack layouts: `Stack`, `Positioned` and `Wrap`, with HTML renderer tests
+- [ ] **R-022** Scrolling lists: `ScrollView` and `ListView` backed by LiveView streams, with tests for insert, delete and reset of items
+- [ ] **R-023** Grids: `GridView` with fixed column count and max item extent options, with HTML renderer tests
+- [ ] **R-024** Text and media: `Text` styles, `RichText` spans, `Image` (asset and network, fit modes) and an `Icon` widget with a bundled icon set, with tests
+- [ ] **R-025** Buttons: `ElevatedButton`, `TextButton`, `OutlinedButton`, `IconButton` and `FloatingActionButton` with a disabled state, with event and rendering tests
+- [ ] **R-026** Basic inputs: `TextField` (value, placeholder, obscure, on_change, on_submit), `Checkbox`, `Switch` and `Radio`, with event tests
+- [ ] **R-027** Choice inputs: `Slider`, `Dropdown` and `DatePicker`, with event tests
+- [ ] **R-028** Forms: a `Form` widget bound to an `Ecto.Changeset`-compatible map shows field errors and blocks submit while invalid, with tests
+- [ ] **R-029** Theming: a `Theme` with color, typography and spacing tokens, light and dark variants, and inheritance down the tree, emitted as CSS variables by the HTML renderer, with tests
+- [ ] **R-030** App structure widgets: `Scaffold`, `AppBar`, `BottomNavigationBar`, `Drawer` and `TabBar` that drive a ScreenManager, with navigation tests
+- [ ] **R-031** Overlays: `Dialog`, `BottomSheet`, `Snackbar` and `Tooltip` opened and closed from server code, with tests for open, dismiss and result events
+- [ ] **R-032** Display widgets: `Card`, `ListTile`, `Divider`, `Chip`, `Badge`, `Avatar`, `LinearProgress` and `CircularProgress`, with HTML renderer tests
+- [ ] **R-033** Implicit animations: `AnimatedContainer`, `AnimatedOpacity` and `AnimatedSwitcher` with duration and curve props, rendered as CSS transitions and checked by tests
+- [ ] **R-034** Gestures: `GestureDetector` with tap, double tap, long press and swipe events delivered through a LiveView JS hook, with server-side event tests
+- [ ] **R-035** Accessibility: every widget accepts `semantics_label` and the HTML renderer emits matching ARIA attributes and roles, checked by a test across all widgets
+- [ ] **R-036** Custom composite widgets: users build new widgets from existing ones with validated props via `WidgetDef`, documented with a tested example
+- [ ] **R-037** Gallery example: `examples/gallery` shows every widget on its own screen, and a test renders every gallery screen without errors
+
+### Phase 5: Desktop (Linux, Windows, macOS)
+
+The same apps run in a native desktop window with menus and file dialogs. Linux builds and tests run in CI, while Windows and macOS packages are produced and checked by a person.
+
+- [ ] **R-038** Local desktop runtime: `LiveViewNative.UI.Desktop` starts the app endpoint on a random loopback port with a per-launch secret token, and requests without the token are rejected in tests
+- [ ] **R-039** Window backend: a `Window` module opens a `:wx` WebView window (title, size, min size, resizable) behind a behaviour, tested with a mock backend and skipped when `:wx` is missing
+- [ ] **R-040** Desktop services: native menus, tray icon, open/save file dialogs and notifications exposed as commands from screens, tested through the mock backend
+- [ ] **R-041** Linux desktop counter: `examples/counter` opens in a desktop window, and a smoke test tagged `:desktop` passes under `xvfb-run` on Linux
+- [ ] **R-042** Linux packaging: `mix ui.package linux` builds a self-contained release tarball with a `.desktop` file, verified by a CI job that builds and starts it headless
+- [ ] **R-043** Windows packaging: `mix ui.package windows` builds a release that uses WebView2 and is checked on a Windows machine (needs a person)
+- [ ] **R-044** macOS packaging: `mix ui.package macos` builds a signed and notarized `.app` bundle checked on a Mac (needs a person)
+
+### Phase 6: Mobile (Android, iOS)
+
+The same widget trees and screen managers are rendered natively on Android and iOS through the existing Jetpack and SwiftUI clients. Translators are tested on Linux, and device runs are checked by a person.
+
+- [ ] **R-045** SwiftUI translator, core: layout, text, image, button and input widgets translate to SwiftUI client markup (`VStack`, `HStack`, `Text`, `Button`, `TextField`, `Toggle` and so on), verified by markup tests
+- [ ] **R-046** SwiftUI translator, structure: ScreenManager, transitions, tab bars, dialogs and sheets translate to `NavigationStack`, `TabView`, `.sheet` and `.alert`, verified by markup tests
+- [ ] **R-047** Jetpack translator, core: the same core widgets translate to Jetpack Compose client markup (`Column`, `Row`, `Text`, `Button`, `TextField`, `Switch` and so on), verified by markup tests
+- [ ] **R-048** Jetpack translator, structure: ScreenManager, transitions, navigation bars, dialogs and bottom sheets translate to Jetpack client markup, verified by markup tests
+- [ ] **R-049** Platform overrides: widgets accept per-platform props and `platform={...}` blocks, with tests that each renderer picks only its own overrides
+- [ ] **R-050** Coverage matrix: a test renders every widget with every renderer, fails on undocumented gaps, and generates `docs/platform_support.md`
+- [ ] **R-051** Android example: the counter and screens examples run in the Android emulator through the Jetpack client (needs a person)
+- [ ] **R-052** iOS example: the counter and screens examples run in the iOS simulator and on a device through the SwiftUI client (needs a person)
+
+### Phase 7: Developer experience and release
+
+A developer can generate a new cross-platform app and its screens from Mix tasks, follow the guides and install a published release.
+
+- [ ] **R-053** Project generator: `mix ui.new my_app` creates an app with one screen, Web and desktop targets, and passing tests, verified by a test that generates and compiles a project
+- [ ] **R-054** Screen generator: `mix ui.gen.screen Settings` adds a screen module, registers it in the ScreenManager and adds a test, verified by generator tests
+- [ ] **R-055** Desktop live reload: code changes reload the open desktop window in dev, tested through the mock window backend
+- [ ] **R-056** Guides: getting started, screen management, component catalog and per-platform setup guides build with `mix docs` without warnings
+- [ ] **R-057** README update: the README describes the new framework and links the guides, while the legacy LiveView Native usage stays documented in a separate guide
+- [ ] **R-058** Hex release: publish the package and the generator archive to Hex (needs a person)
+<!-- factory:roadmap:end -->
+
+### Roadmap assumptions
+
+These assumptions were made by the automated roadmap stage without human input:
+
+- The package keeps the `live_view_native` name and its current API, so existing tests keep passing. New framework code goes under `LiveViewNative.UI`, and a rename is left for a person to decide.
+- The Web is the first platform because it can be fully tested with `mix test` on Linux.
+- Desktop uses a local Phoenix endpoint shown in an OTP `:wx` WebView window, so it reuses the HTML renderer. Fully native wxWidgets controls are out of scope.
+- Mobile reuses the existing LiveView Native SwiftUI and Jetpack clients, which connect to an Elixir server. Running an embedded BEAM on the device for offline use is not planned here.
+
 ## Getting started
 
 To get started with LiveView Native, you'll need to have an existing [Phoenix Application](https://hexdocs.pm/phoenix/up_and_running.html) or create a new one.
