@@ -4,10 +4,6 @@ defmodule LiveViewNative.Docs.Adr0001Test do
   @adr Path.expand("../../docs/adr/0001-architecture.md", __DIR__)
   @root Path.expand("../..", __DIR__)
 
-  # Planned by R-002 and not created yet. Remove this exclusion once
-  # lib/live_view_native/ui/ exists.
-  @planned_prefix "lib/live_view_native/ui"
-
   @required_terms [
     "LiveViewNative.Template.Parser",
     "sigil_LVN",
@@ -60,7 +56,6 @@ defmodule LiveViewNative.Docs.Adr0001Test do
 
     missing =
       paths
-      |> Enum.reject(&String.starts_with?(&1, @planned_prefix))
       |> Enum.reject(fn path ->
         full = Path.join(@root, path)
 
