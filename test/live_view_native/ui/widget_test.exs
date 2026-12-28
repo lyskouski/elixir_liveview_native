@@ -221,6 +221,16 @@ defmodule LiveViewNative.UI.WidgetTest do
       end
     end
 
+    test ":invalid_children for an improper list, without raising" do
+      tree = %Widget{type: "Column", children: [leaf() | :tail]}
+      assert summary(single_error(tree)) == {[], :children, :invalid_children}
+    end
+
+    test ":invalid_child for a map tagged as a Widget but missing fields, without raising" do
+      tree = %Widget{type: "Column", children: [%{__struct__: Widget, type: "Text"}]}
+      assert summary(single_error(tree)) == {[0], :children, :invalid_child}
+    end
+
     test ":invalid_events for a non-map" do
       for events <- ["x", [on_press: "go"]] do
         assert summary(single_error(%Widget{type: "Button", events: events})) ==
@@ -250,7 +260,7 @@ defmodule LiveViewNative.UI.WidgetTest do
     end
 
     test ":not_a_widget for values that are not a %Widget{}" do
-      for value <- [%{type: "Text"}, nil, {"Text", [], []}, "Text"] do
+      for value <- [%{type: "Text"}, nil, {"Text", [], []}, "Text", %{__struct__: Widget}] do
         assert summary(single_error(value)) == {[], :type, :not_a_widget}
       end
     end

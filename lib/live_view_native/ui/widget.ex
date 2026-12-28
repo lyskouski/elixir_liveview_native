@@ -171,7 +171,7 @@ defmodule LiveViewNative.UI.Widget do
 
   """
   @spec validate(term()) :: {:ok, t()} | {:error, [error(), ...]}
-  def validate(%__MODULE__{} = widget) do
+  def validate(%__MODULE__{type: _, id: _, props: _, children: _, events: _} = widget) do
     case walk(widget, [], MapSet.new(), []) do
       {_seen, []} -> {:ok, widget}
       {_seen, acc} -> {:error, Enum.reverse(acc)}
@@ -193,7 +193,7 @@ defmodule LiveViewNative.UI.Widget do
 
   # Errors are prepended to `acc`; `validate/1` reverses once at the end.
   # A node's own fields are checked first, then its children are visited.
-  defp walk(%__MODULE__{} = widget, path, seen, acc) do
+  defp walk(widget, path, seen, acc) do
     acc = check_type(widget.type, path, acc)
     {seen, acc} = check_id(widget.id, path, seen, acc)
     acc = check_props(widget.props, path, acc)
@@ -251,17 +251,35 @@ defmodule LiveViewNative.UI.Widget do
     [error(path, :props, :invalid_props, props, "props must be a map") | acc]
   end
 
-  defp check_children_list(children, _path, acc) when is_list(children), do: acc
-
   defp check_children_list(children, path, acc) do
-    [error(path, :children, :invalid_children, children, "children must be a list") | acc]
+    if proper_list?(children) do
+      acc
+    else
+      [error(path, :children, :invalid_children, children, "children must be a list") | acc]
+    end
   end
 
-  defp visit_children(children, path, seen, acc) when is_list(children) do
+  # An improper list (`["a" | :tail]`) passes `is_list/1` but cannot be
+  # enumerated, so it is reported as `:invalid_children` instead of raising.
+  defp proper_list?([]), do: true
+  defp proper_list?([_ | rest]), do: proper_list?(rest)
+  defp proper_list?(_other), do: false
+
+  defp visit_children(children, path, seen, acc) do
+    if proper_list?(children) do
+      do_visit_children(children, path, seen, acc)
+    else
+      {seen, acc}
+    end
+  end
+
+  defp do_visit_children(children, path, seen, acc) do
     children
     |> Enum.with_index()
     |> Enum.reduce({seen, acc}, fn
-      {%__MODULE__{} = child, index}, {seen, acc} ->
+      # Listing every field also rejects maps that carry `__struct__: Widget`
+      # but lack fields, so walking them reports :invalid_child, not KeyError.
+      {%__MODULE__{type: _, id: _, props: _, children: _, events: _} = child, index}, {seen, acc} ->
         walk(child, path ++ [index], seen, acc)
 
       {text, _index}, {seen, acc} when is_binary(text) ->
@@ -281,8 +299,6 @@ defmodule LiveViewNative.UI.Widget do
          ]}
     end)
   end
-
-  defp visit_children(_children, _path, seen, acc), do: {seen, acc}
 
   defp check_events(events, path, acc) when is_map(events) do
     events
