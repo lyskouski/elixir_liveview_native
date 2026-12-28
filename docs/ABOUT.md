@@ -1,0 +1,1 @@
+The goal of the solution is to create framework on Elixir that will be similar to Kivy framework regarding the screen manipulation and powerful as Flutter (variations of components). That will help to create an application for desktop (Windows, Linux, macOS), mobile (iOS, Android), and Web.
