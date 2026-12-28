@@ -92,7 +92,7 @@ defmodule LiveViewNative.UI.WidgetDef do
   | `:unknown_prop` | a key in props is not declared | `:props` |
   | `:invalid_prop_value` | a value does not match the declared type | `:props` |
   | `:missing_required_prop` | a required prop is absent or `nil` | `:props` |
-  | `:invalid_props` | props is not a map | `:props` |
+  | `:invalid_props` | props is not a map, or is a struct | `:props` |
   | `:type_mismatch` | `validate/1` gets a node of another type | `:type` |
   | `:not_a_widget` | `validate/1` gets a value that is not a `%Widget{}` | `:type` |
   | `:unknown_widget_type` | `validate_tree/2` finds a type no definition covers | `:type` |
@@ -444,6 +444,19 @@ defmodule LiveViewNative.UI.WidgetDef do
   @doc false
   @spec __validate_props__(definition(), term(), Widget.path()) ::
           {:ok, map()} | {:error, [error(), ...]}
+  def __validate_props__(_definition, props, path) when is_struct(props) do
+    {:error,
+     [
+       error(
+         path,
+         :props,
+         :invalid_props,
+         nil,
+         "props must be a plain map with atom keys, not a struct, got: #{inspect(props)}"
+       )
+     ]}
+  end
+
   def __validate_props__(%{props: specs} = definition, props, path) when is_map(props) do
     present =
       props

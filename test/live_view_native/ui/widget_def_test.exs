@@ -201,6 +201,39 @@ defmodule LiveViewNative.UI.WidgetDefTest do
       assert message =~ ":fun"
     end
 
+    test "malformed {:one_of, _} and {:list, _} types" do
+      {module, message} = compile_error("OneOfNotList", "prop :variant, {:one_of, :filled}")
+      assert message =~ module
+      assert message =~ ":variant"
+
+      {module, message} = compile_error("ImproperOneOf", "prop :variant, {:one_of, [:a | :b]}")
+      assert message =~ module
+      assert message =~ ":variant"
+
+      {module, message} = compile_error("ListTuple", "prop :items, {:list, :integer, :x}")
+      assert message =~ module
+      assert message =~ ":items"
+    end
+
+    test ":doc that is not a string" do
+      {module, message} = compile_error("DocValue", "prop :label, :string, doc: :label_doc")
+      assert message =~ module
+      assert message =~ ":label"
+      assert message =~ ":doc"
+    end
+
+    test "options that are not a keyword list" do
+      {module, message} = compile_error("OptsNotKeyword", "prop :label, :string, [:required]")
+      assert message =~ module
+      assert message =~ ":label"
+    end
+
+    test "default: nil is checked like any other default" do
+      {module, message} = compile_error("NilDefault", "prop :count, :integer, default: nil")
+      assert message =~ module
+      assert message =~ ":count"
+    end
+
     test ":required that is not a boolean" do
       {module, message} = compile_error("RequiredValue", "prop :label, :string, required: 1")
       assert message =~ module
@@ -376,6 +409,12 @@ defmodule LiveViewNative.UI.WidgetDefTest do
 
       error = single_error(Button.validate_props(label: "Save"))
       assert summary(error) == {[], :props, :invalid_props, nil}
+    end
+
+    test "a struct is not a props map" do
+      error = single_error(Button.validate_props(%URI{}))
+      assert summary(error) == {[], :props, :invalid_props, nil}
+      assert error.message =~ "struct"
     end
   end
 
