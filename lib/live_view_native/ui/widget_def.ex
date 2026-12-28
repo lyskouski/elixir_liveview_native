@@ -15,6 +15,10 @@ defmodule LiveViewNative.UI.WidgetDef do
         prop :disabled, :boolean, default: false
         prop :variant, {:one_of, [:filled, :outlined, :text]}, default: :filled
         prop :width, :number
+
+        accessibility role: :button,
+                      name: {:prop, :label},
+                      state: [disabled: {:prop, :disabled}]
       end
 
   ## Declaring
@@ -59,10 +63,11 @@ defmodule LiveViewNative.UI.WidgetDef do
 
   The module that calls `use` gets:
 
-    * `__widget_def__/0` - returns `t:definition/0`: the type and the
-      `t:prop_spec/0` maps in declaration order. Both maps are open: roadmap
-      item R-059 adds accessibility keys to them, so do not match on the full
-      key set.
+    * `__widget_def__/0` - returns `t:definition/0`: the type, the
+      `t:prop_spec/0` maps in declaration order, and the
+      `t:accessibility/0` map under the `:accessibility` key (see
+      "Accessibility" below). Both maps are open: later roadmap items may add
+      keys to them, so do not match on the full key set.
     * `validate_props(props)` - checks a map of props with atom keys. Returns
       `{:ok, props_with_defaults}` or `{:error, errors}`. Never raises.
     * `validate(widget)` - checks one `%Widget{}` node (not its children):
@@ -101,8 +106,100 @@ defmodule LiveViewNative.UI.WidgetDef do
   then invalid values in declaration order, then missing required props in
   declaration order.
 
-  Accessibility metadata (role, name, value and state) is not declared here
-  yet. Roadmap item R-059 extends this module with it.
+  ## Accessibility
+
+  Every widget module must call `accessibility/1` exactly once, before or
+  after its `prop` lines. It tells every renderer (Web, desktop and mobile)
+  what a screen reader must announce for this widget kind: its role, its
+  name, its value and its state (WCAG 2.1 success criteria 1.1.1, 1.3.1 and
+  4.1.2). A widget module without it does not compile.
+
+  An exposed widget declares a role and where the rest comes from:
+
+      defmodule MyApp.Widgets.Checkbox do
+        use LiveViewNative.UI.WidgetDef, type: "Checkbox"
+
+        prop :label, :string, required: true
+        prop :checked, {:one_of, [true, false, :mixed]}, default: false
+        prop :disabled, :boolean, default: false
+
+        accessibility role: :checkbox,
+                      name: {:prop, :label},
+                      state: [checked: {:prop, :checked}, disabled: {:prop, :disabled}]
+      end
+
+  A decorative widget is hidden from assistive technology together with all
+  its children:
+
+      defmodule MyApp.Widgets.Divider do
+        use LiveViewNative.UI.WidgetDef, type: "Divider"
+        accessibility :decorative
+      end
+
+  **Layout containers such as `Column` and `Row` must use `role: :generic`,
+  not `:decorative`.** `:generic` means the node itself has no meaning, but
+  its children stay exposed. `:decorative` hides the whole subtree, so a
+  decorative container would hide its content from screen readers.
+
+  ### Options
+
+    * `:role` (required) - one of `:button`, `:link`, `:checkbox`, `:radio`,
+      `:switch`, `:slider`, `:textbox`, `:combobox`, `:tab`, `:tablist`,
+      `:tabpanel`, `:menu`, `:menuitem`, `:list`, `:listitem`, `:image`,
+      `:heading`, `:text`, `:progressbar`, `:status`, `:alert`, `:dialog`,
+      `:toolbar`, `:navigation`, `:group`, `:generic`. The names follow
+      WAI-ARIA 1.2; `:image` stands for ARIA `img`, and `:text` for static
+      text.
+    * `:name` - where the accessible name comes from.
+    * `:value` - where the current value comes from.
+    * `:state` - a keyword list from a state key to its source. State keys
+      are `:disabled`, `:checked`, `:selected`, `:expanded`, `:pressed`,
+      `:busy`, `:invalid`, `:required` and `:readonly`, each at most once.
+
+  ### Sources
+
+  | Option | Allowed source | Prop type |
+  |---|---|---|
+  | `:name` | `{:prop, name}` or `:children` | `:string` |
+  | `:value` | `{:prop, name}` | `:string`, `:integer`, `:float` or `:number` |
+  | `state: [key: ...]` | `{:prop, name}` | `:boolean` |
+  | `state: [checked: ...]` | `{:prop, name}` | `:boolean`, or for `role: :checkbox` only `{:one_of, values}` where `values` holds exactly `true`, `false` and `:mixed` |
+
+  `{:prop, name}` must name a prop declared in the same module.
+  `:children` means the text of the widget's text children, as for `Text`.
+  A fixed string such as `name: "Close"` is not allowed, because it could
+  not be translated.
+
+  ### Rules per role
+
+  | Rule | Roles |
+  |---|---|
+  | `:name` is required | `:button`, `:link`, `:checkbox`, `:radio`, `:switch`, `:slider`, `:textbox`, `:combobox`, `:tab`, `:menuitem`, `:image`, `:heading`, `:dialog`, `:tabpanel` |
+  | `:value` is required | `:slider`, `:textbox`, `:combobox` |
+  | `:value` is allowed | `:progressbar` (no value means indeterminate) and the three roles above |
+  | `state: [checked: ...]` is required | `:checkbox`, `:radio`, `:switch` |
+
+  Any other role may set `:name` and `:state`, but not `:value`.
+
+  ### Compile errors
+
+  The module raises `ArgumentError` while it compiles, with a message that
+  names the module and says what to write instead, when:
+
+    * `accessibility/1` is never called, or is called more than once;
+    * the argument is neither `:decorative` nor a keyword list, `:decorative`
+      is combined with other options, or an option is unknown or repeated;
+    * `:role` is missing or not in the list above;
+    * a `:name`, `:value` or `checked` state the role requires is missing,
+      or `:value` is given for a role that does not allow it;
+    * `:name` or `:value` is not one of the allowed sources;
+    * a state key is unknown or repeated, or its source is not
+      `{:prop, name}`;
+    * `{:prop, name}` names a prop that is not declared, or whose type does
+      not fit the option.
+
+  Whether a name prop has a non-empty value on a real widget is checked at
+  run time, not here.
   """
 
   alias LiveViewNative.UI.Widget
@@ -111,6 +208,71 @@ defmodule LiveViewNative.UI.WidgetDef do
   @reserved_prop_names [:id, :events, :children]
   @prop_options [:required, :default, :doc]
   @use_options [:type]
+
+  @roles [
+    :button,
+    :link,
+    :checkbox,
+    :radio,
+    :switch,
+    :slider,
+    :textbox,
+    :combobox,
+    :tab,
+    :tablist,
+    :tabpanel,
+    :menu,
+    :menuitem,
+    :list,
+    :listitem,
+    :image,
+    :heading,
+    :text,
+    :progressbar,
+    :status,
+    :alert,
+    :dialog,
+    :toolbar,
+    :navigation,
+    :group,
+    :generic
+  ]
+  @name_required_roles [
+    :button,
+    :link,
+    :checkbox,
+    :radio,
+    :switch,
+    :slider,
+    :textbox,
+    :combobox,
+    :tab,
+    :menuitem,
+    :image,
+    :heading,
+    :dialog,
+    :tabpanel
+  ]
+  @value_required_roles [:slider, :textbox, :combobox]
+  @value_allowed_roles @value_required_roles ++ [:progressbar]
+  @checked_required_roles [:checkbox, :radio, :switch]
+  @tri_state_checked_roles [:checkbox]
+  @state_keys [
+    :disabled,
+    :checked,
+    :selected,
+    :expanded,
+    :pressed,
+    :busy,
+    :invalid,
+    :required,
+    :readonly
+  ]
+  @accessibility_options [:role, :name, :value, :state]
+  @name_prop_types [:string]
+  @value_prop_types [:string, :integer, :float, :number]
+  @state_prop_types [:boolean]
+  @tri_state_values Enum.sort([true, false, :mixed])
 
   @typedoc "The type of a prop. See the module documentation for what each accepts."
   @type prop_type ::
@@ -147,7 +309,66 @@ defmodule LiveViewNative.UI.WidgetDef do
   @type definition :: %{
           required(:type) => String.t(),
           required(:props) => [prop_spec()],
+          required(:accessibility) => accessibility(),
           optional(atom()) => term()
+        }
+
+  @typedoc "A role a widget can declare. The names follow WAI-ARIA 1.2."
+  @type accessibility_role ::
+          :button
+          | :link
+          | :checkbox
+          | :radio
+          | :switch
+          | :slider
+          | :textbox
+          | :combobox
+          | :tab
+          | :tablist
+          | :tabpanel
+          | :menu
+          | :menuitem
+          | :list
+          | :listitem
+          | :image
+          | :heading
+          | :text
+          | :progressbar
+          | :status
+          | :alert
+          | :dialog
+          | :toolbar
+          | :navigation
+          | :group
+          | :generic
+
+  @typedoc "A state a widget can expose to assistive technology."
+  @type state_key ::
+          :disabled
+          | :checked
+          | :selected
+          | :expanded
+          | :pressed
+          | :busy
+          | :invalid
+          | :required
+          | :readonly
+
+  @typedoc "A declared prop that holds the name, the value or a state."
+  @type prop_source :: {:prop, atom()}
+
+  @typedoc """
+  The accessibility declaration of one widget kind, under the
+  `:accessibility` key of `t:definition/0`. All five keys are always present.
+  A decorative widget has `decorative: true`, `role: nil`, `name: nil`,
+  `value: nil` and `state: %{}`.
+  """
+  @type accessibility :: %{
+          required(:decorative) => boolean(),
+          required(:role) => accessibility_role() | nil,
+          required(:name) => prop_source() | :children | nil,
+          required(:value) => prop_source() | nil,
+          required(:state) => %{optional(state_key()) => prop_source()}
         }
 
   @typedoc "The machine-readable cause of a prop or type error."
@@ -175,18 +396,43 @@ defmodule LiveViewNative.UI.WidgetDef do
   @doc """
   Makes the calling module a widget definition for one widget type.
 
-  The only option is `:type`, a non-empty string. Imports `prop/2` and
-  `prop/3` and generates `__widget_def__/0`, `validate_props/1` and
-  `validate/1` when the module finishes compiling. Raises `ArgumentError`
-  while the module compiles if `:type` is missing or invalid, or if another
-  option is given.
+  The only option is `:type`, a non-empty string. Imports `prop/2`,
+  `prop/3` and `accessibility/1`, and generates `__widget_def__/0`,
+  `validate_props/1` and `validate/1` when the module finishes compiling.
+  Raises `ArgumentError` while the module compiles if `:type` is missing or
+  invalid, if another option is given, or if the module never calls
+  `accessibility/1`.
   """
   @spec __using__(keyword()) :: Macro.t()
   defmacro __using__(opts) do
     quote do
       LiveViewNative.UI.WidgetDef.__init__(__MODULE__, unquote(opts))
-      import LiveViewNative.UI.WidgetDef, only: [prop: 2, prop: 3]
+      import LiveViewNative.UI.WidgetDef, only: [prop: 2, prop: 3, accessibility: 1]
       @before_compile LiveViewNative.UI.WidgetDef
+    end
+  end
+
+  @doc """
+  Declares what assistive technology is told about this widget kind.
+
+  Call it exactly once per widget module, in one of two forms:
+
+    * `accessibility :decorative` - the widget and all its children are
+      hidden from assistive technology.
+    * `accessibility role: role, name: source, value: source, state: [...]` -
+      the widget is exposed with `role`. `:role` is required; whether
+      `:name`, `:value` and `state: [checked: ...]` are required or allowed
+      depends on the role.
+
+  It may come before or after the `prop` lines it refers to. Raises
+  `ArgumentError` while the module compiles if the declaration is invalid.
+  See "Accessibility" in the module documentation for the roles, sources,
+  state keys and rules.
+  """
+  @spec accessibility(:decorative | keyword()) :: Macro.t()
+  defmacro accessibility(declaration) do
+    quote do
+      LiveViewNative.UI.WidgetDef.__accessibility__(__MODULE__, unquote(declaration))
     end
   end
 
@@ -235,6 +481,7 @@ defmodule LiveViewNative.UI.WidgetDef do
       {:ok, type} when is_binary(type) and type != "" ->
         Module.register_attribute(module, :__widget_def_props__, accumulate: true)
         Module.put_attribute(module, :__widget_def_type__, type)
+        Module.put_attribute(module, :__widget_def_accessibility__, nil)
         :ok
 
       {:ok, type} ->
@@ -350,6 +597,271 @@ defmodule LiveViewNative.UI.WidgetDef do
   end
 
   @doc false
+  @spec __accessibility__(module(), term()) :: :ok
+  def __accessibility__(module, declaration) do
+    unless is_nil(Module.get_attribute(module, :__widget_def_accessibility__)) do
+      compile_error!(
+        module,
+        "accessibility declared more than once, remove the extra declaration"
+      )
+    end
+
+    accessibility = normalize_accessibility!(module, declaration)
+    Module.put_attribute(module, :__widget_def_accessibility__, accessibility)
+    :ok
+  end
+
+  @doc false
+  @spec __check_accessibility__(module()) :: accessibility()
+  def __check_accessibility__(module) do
+    case Module.get_attribute(module, :__widget_def_accessibility__) do
+      nil ->
+        compile_error!(
+          module,
+          "every widget must declare accessibility, add " <>
+            "`accessibility role: ..., name: ...` (for example " <>
+            "`accessibility role: :button, name: {:prop, :label}`) or " <>
+            "`accessibility :decorative` to hide it and its children " <>
+            "from assistive technology"
+        )
+
+      %{decorative: true} = accessibility ->
+        accessibility
+
+      accessibility ->
+        props =
+          module
+          |> Module.get_attribute(:__widget_def_props__)
+          |> List.wrap()
+          |> Map.new(&{&1.name, &1.type})
+
+        check_prop_source!(module, props, ":name", accessibility.name, &(&1 in @name_prop_types))
+
+        check_prop_source!(
+          module,
+          props,
+          ":value",
+          accessibility.value,
+          &(&1 in @value_prop_types)
+        )
+
+        tri_state? = accessibility.role in @tri_state_checked_roles
+
+        for {key, source} <- Enum.sort(accessibility.state) do
+          check_prop_source!(module, props, "state #{inspect(key)}", source, fn type ->
+            type in @state_prop_types or (key == :checked and tri_state? and tri_state?(type))
+          end)
+        end
+
+        accessibility
+    end
+  end
+
+  defp normalize_accessibility!(_module, :decorative) do
+    %{decorative: true, role: nil, name: nil, value: nil, state: %{}}
+  end
+
+  defp normalize_accessibility!(module, opts) do
+    unless is_list(opts) and Keyword.keyword?(opts) do
+      accessibility_error!(
+        module,
+        "expected `:decorative` or a keyword list such as " <>
+          "`role: :button, name: {:prop, :label}`, got: #{inspect(opts)}. " <>
+          "`:decorative` cannot be combined with other options"
+      )
+    end
+
+    keys = Keyword.keys(opts)
+
+    case keys -- @accessibility_options do
+      [] ->
+        :ok
+
+      [unknown | _] ->
+        accessibility_error!(
+          module,
+          "unknown option #{inspect(unknown)}, allowed options are " <>
+            "#{inspect(@accessibility_options)}#{hint(unknown, @accessibility_options)}"
+        )
+    end
+
+    case keys -- Enum.uniq(keys) do
+      [] -> :ok
+      [repeated | _] -> accessibility_error!(module, "option #{inspect(repeated)} given twice")
+    end
+
+    role = check_role!(module, opts)
+    name = Keyword.get(opts, :name)
+    value = Keyword.get(opts, :value)
+    state = check_state!(module, Keyword.get(opts, :state, []))
+
+    unless is_nil(name) or name == :children or prop_source?(name) do
+      accessibility_error!(
+        module,
+        ":name must be {:prop, prop_name} naming a :string prop, or :children " <>
+          "for the text of the widget's text children, got: #{inspect(name)}"
+      )
+    end
+
+    unless is_nil(value) or prop_source?(value) do
+      accessibility_error!(
+        module,
+        ":value must be {:prop, prop_name} naming a prop of type " <>
+          "#{inspect(@value_prop_types)}, got: #{inspect(value)}"
+      )
+    end
+
+    if Keyword.has_key?(opts, :name) and is_nil(name) do
+      accessibility_error!(module, ":name must not be nil, remove it or give a source")
+    end
+
+    if Keyword.has_key?(opts, :value) and is_nil(value) do
+      accessibility_error!(module, ":value must not be nil, remove it or give a source")
+    end
+
+    if role in @name_required_roles and is_nil(name) do
+      accessibility_error!(
+        module,
+        "role #{inspect(role)} requires :name, add `name: {:prop, prop_name}` " <>
+          "naming a :string prop, or `name: :children`"
+      )
+    end
+
+    if role in @value_required_roles and is_nil(value) do
+      accessibility_error!(
+        module,
+        "role #{inspect(role)} requires :value, add `value: {:prop, prop_name}` " <>
+          "naming a prop of type #{inspect(@value_prop_types)}"
+      )
+    end
+
+    if role not in @value_allowed_roles and not is_nil(value) do
+      accessibility_error!(
+        module,
+        "role #{inspect(role)} does not allow :value, remove it. Only " <>
+          "#{inspect(@value_allowed_roles)} have a value"
+      )
+    end
+
+    if role in @checked_required_roles and not Map.has_key?(state, :checked) do
+      accessibility_error!(
+        module,
+        "role #{inspect(role)} requires the :checked state, add " <>
+          "`state: [checked: {:prop, prop_name}]` naming a :boolean prop"
+      )
+    end
+
+    %{decorative: false, role: role, name: name, value: value, state: state}
+  end
+
+  defp check_role!(module, opts) do
+    case Keyword.fetch(opts, :role) do
+      {:ok, role} when role in @roles ->
+        role
+
+      {:ok, role} ->
+        accessibility_error!(
+          module,
+          "unknown role #{inspect(role)}#{hint(role, @roles)}, allowed roles are " <>
+            inspect(@roles)
+        )
+
+      :error ->
+        accessibility_error!(
+          module,
+          ":role is required, add `role: role` with one of #{inspect(@roles)}, " <>
+            "or use `accessibility :decorative`"
+        )
+    end
+  end
+
+  defp check_state!(module, state) do
+    unless is_list(state) and Keyword.keyword?(state) do
+      accessibility_error!(
+        module,
+        ":state must be a keyword list such as `[disabled: {:prop, :disabled}]`, " <>
+          "got: #{inspect(state)}"
+      )
+    end
+
+    Enum.reduce(state, %{}, fn {key, source}, acc ->
+      unless key in @state_keys do
+        accessibility_error!(
+          module,
+          "unknown state #{inspect(key)}#{hint(key, @state_keys)}, allowed states are " <>
+            inspect(@state_keys)
+        )
+      end
+
+      if Map.has_key?(acc, key) do
+        accessibility_error!(module, "state #{inspect(key)} given more than once")
+      end
+
+      unless prop_source?(source) do
+        accessibility_error!(
+          module,
+          "state #{inspect(key)} must be {:prop, prop_name} naming a :boolean prop, " <>
+            "got: #{inspect(source)}"
+        )
+      end
+
+      Map.put(acc, key, source)
+    end)
+  end
+
+  defp check_prop_source!(module, props, label, {:prop, prop}, allowed?) do
+    case Map.fetch(props, prop) do
+      {:ok, type} ->
+        unless allowed?.(type) do
+          accessibility_error!(
+            module,
+            "#{label} uses prop #{inspect(prop)} of type #{inspect(type)}, " <>
+              "which does not fit. #{expected_types(label)}"
+          )
+        end
+
+      :error ->
+        accessibility_error!(
+          module,
+          "#{label} uses prop #{inspect(prop)}, which is not declared. " <>
+            "Declare it with `prop #{inspect(prop)}, type` or name a declared prop. " <>
+            expected_types(label)
+        )
+    end
+  end
+
+  defp check_prop_source!(_module, _props, _label, _source, _allowed?), do: :ok
+
+  defp expected_types(":name"), do: ":name needs a prop of type :string"
+
+  defp expected_types(":value"),
+    do: ":value needs a prop of type #{inspect(@value_prop_types)}"
+
+  defp expected_types("state :checked"),
+    do:
+      "state :checked needs a :boolean prop, or for role :checkbox a " <>
+        "{:one_of, [true, false, :mixed]} prop"
+
+  defp expected_types(label), do: "#{label} needs a :boolean prop"
+
+  defp tri_state?({:one_of, values}), do: Enum.sort(values) == @tri_state_values
+  defp tri_state?(_type), do: false
+
+  defp prop_source?({:prop, name}) when is_atom(name), do: true
+  defp prop_source?(_source), do: false
+
+  defp hint(key, names) do
+    case suggest(key, names) do
+      nil -> ""
+      name -> " (did you mean #{inspect(name)}?)"
+    end
+  end
+
+  defp accessibility_error!(module, text) do
+    compile_error!(module, "accessibility: #{text}")
+  end
+
+  @doc false
   @spec __before_compile__(Macro.Env.t()) :: Macro.t()
   defmacro __before_compile__(env) do
     module = env.module
@@ -364,12 +876,21 @@ defmodule LiveViewNative.UI.WidgetDef do
     definition = %{type: type, props: props}
 
     quote do
+      # Runs as module-body code, so a missing or invalid accessibility
+      # declaration raises a plain ArgumentError, like `prop/3` errors.
+      @__widget_def_definition__ Map.put(
+                                   unquote(Macro.escape(definition)),
+                                   :accessibility,
+                                   LiveViewNative.UI.WidgetDef.__check_accessibility__(__MODULE__)
+                                 )
+
       @doc """
-      Returns the declaration of the `#{unquote(type)}` widget: its type and
-      its props in declaration order. See `LiveViewNative.UI.WidgetDef`.
+      Returns the declaration of the `#{unquote(type)}` widget: its type, its
+      props in declaration order and its accessibility declaration. See
+      `LiveViewNative.UI.WidgetDef`.
       """
       @spec __widget_def__() :: LiveViewNative.UI.WidgetDef.definition()
-      def __widget_def__, do: unquote(Macro.escape(definition))
+      def __widget_def__, do: @__widget_def_definition__
 
       @doc """
       Checks a map of props for the `#{unquote(type)}` widget.

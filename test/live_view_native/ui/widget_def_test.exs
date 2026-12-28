@@ -5,16 +5,22 @@ defmodule LiveViewNative.UI.WidgetDefTest.Button do
   prop(:disabled, :boolean, default: false)
   prop(:variant, {:one_of, [:filled, :outlined, :text]}, default: :filled)
   prop(:width, :number)
+
+  accessibility(role: :button, name: {:prop, :label}, state: [disabled: {:prop, :disabled}])
 end
 
 defmodule LiveViewNative.UI.WidgetDefTest.Column do
   use LiveViewNative.UI.WidgetDef, type: "Column"
 
   prop(:spacing, :integer, default: 0, doc: "Space between children.")
+
+  accessibility(role: :generic)
 end
 
 defmodule LiveViewNative.UI.WidgetDefTest.OtherColumn do
   use LiveViewNative.UI.WidgetDef, type: "Column"
+
+  accessibility(role: :generic)
 end
 
 defmodule LiveViewNative.UI.WidgetDefTest.Card do
@@ -23,6 +29,8 @@ defmodule LiveViewNative.UI.WidgetDefTest.Card do
   prop(:label, :string, required: true)
   prop(:variant, {:one_of, [:flat, :raised]})
   prop(:title, :string, required: true)
+
+  accessibility(role: :group, name: {:prop, :title})
 end
 
 defmodule LiveViewNative.UI.WidgetDefTest.AllTypes do
@@ -39,6 +47,8 @@ defmodule LiveViewNative.UI.WidgetDefTest.AllTypes do
   prop(:list, :list)
   prop(:integers, {:list, :integer})
   prop(:one_of, {:one_of, [1, "one", :one]})
+
+  accessibility(:decorative)
 end
 
 defmodule LiveViewNative.UI.WidgetDefTest do
@@ -96,7 +106,17 @@ defmodule LiveViewNative.UI.WidgetDefTest do
     end
 
     test "a definition without props has an empty list" do
-      assert OtherColumn.__widget_def__() == %{type: "Column", props: []}
+      assert OtherColumn.__widget_def__() == %{
+               type: "Column",
+               props: [],
+               accessibility: %{
+                 decorative: false,
+                 role: :generic,
+                 name: nil,
+                 value: nil,
+                 state: %{}
+               }
+             }
     end
   end
 
@@ -238,6 +258,441 @@ defmodule LiveViewNative.UI.WidgetDefTest do
       {module, message} = compile_error("RequiredValue", "prop :label, :string, required: 1")
       assert message =~ module
       assert message =~ ":label"
+    end
+  end
+
+  # Compiles a widget module from source that must compile and returns it.
+  # Each call needs a unique `name`.
+  defp compile_widget(name, body, use_opts \\ ~s(, type: "Button")) do
+    module = Module.concat(__MODULE__, "A11y" <> name)
+
+    source = """
+    defmodule #{inspect(module)} do
+      use LiveViewNative.UI.WidgetDef#{use_opts}
+      #{body}
+    end
+    """
+
+    assert [{^module, _binary}] = Code.compile_string(source)
+    module
+  end
+
+  @name_required_roles [
+    :button,
+    :link,
+    :checkbox,
+    :radio,
+    :switch,
+    :slider,
+    :textbox,
+    :combobox,
+    :tab,
+    :menuitem,
+    :image,
+    :heading,
+    :dialog,
+    :tabpanel
+  ]
+
+  # The options a role needs besides :name, so that a missing :name is the
+  # only problem left in a declaration.
+  defp role_extras(role) do
+    [
+      role in [:slider, :textbox, :combobox] && "value: {:prop, :v}",
+      role in [:checkbox, :radio, :switch] && "state: [checked: {:prop, :c}]"
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.map_join(&(", " <> &1))
+  end
+
+  describe "accessibility" do
+    test "an exposed widget declares role, name, value and state" do
+      assert Button.__widget_def__().accessibility == %{
+               decorative: false,
+               role: :button,
+               name: {:prop, :label},
+               value: nil,
+               state: %{disabled: {:prop, :disabled}}
+             }
+    end
+
+    test "a decorative widget has no role, name, value or state" do
+      assert AllTypes.__widget_def__().accessibility == %{
+               decorative: true,
+               role: nil,
+               name: nil,
+               value: nil,
+               state: %{}
+             }
+
+      module = compile_widget("Decorative", "accessibility :decorative", ~s(, type: "Divider"))
+
+      assert module.__widget_def__().accessibility == %{
+               decorative: true,
+               role: nil,
+               name: nil,
+               value: nil,
+               state: %{}
+             }
+    end
+
+    test "placing accessibility before the props gives the same definition" do
+      props = """
+      prop :label, :string, required: true
+      prop :disabled, :boolean, default: false
+      """
+
+      declaration =
+        "accessibility role: :button, name: {:prop, :label}, " <>
+          "state: [disabled: {:prop, :disabled}]"
+
+      before = compile_widget("Before", declaration <> "\n" <> props)
+      after_ = compile_widget("After", props <> "\n" <> declaration)
+
+      assert before.__widget_def__() == after_.__widget_def__()
+      assert before.__widget_def__().accessibility.name == {:prop, :label}
+    end
+
+    test "a progressbar without :value compiles (indeterminate)" do
+      module =
+        compile_widget(
+          "Progress",
+          "prop :label, :string\naccessibility role: :progressbar, name: {:prop, :label}",
+          ~s(, type: "Progress")
+        )
+
+      assert %{role: :progressbar, value: nil} = module.__widget_def__().accessibility
+    end
+
+    test "a progressbar and a slider take a numeric :value" do
+      module =
+        compile_widget(
+          "Slider",
+          """
+          prop :label, :string
+          prop :level, :float
+          accessibility role: :slider, name: {:prop, :label}, value: {:prop, :level}
+          """,
+          ~s(, type: "Slider")
+        )
+
+      assert module.__widget_def__().accessibility.value == {:prop, :level}
+    end
+
+    test "a checkbox accepts a tri-state or a boolean :checked prop" do
+      for {suffix, type} <- [
+            {"TriState", "{:one_of, [:mixed, true, false]}"},
+            {"TwoState", ":boolean"}
+          ] do
+        module =
+          compile_widget(
+            "Checkbox" <> suffix,
+            """
+            prop :label, :string
+            prop :checked, #{type}
+            accessibility role: :checkbox,
+                          name: {:prop, :label},
+                          state: [checked: {:prop, :checked}]
+            """,
+            ~s(, type: "Checkbox")
+          )
+
+        assert module.__widget_def__().accessibility.state == %{checked: {:prop, :checked}}
+      end
+    end
+
+    test "name: :children takes the name from text children" do
+      module =
+        compile_widget("Text", "accessibility role: :text, name: :children", ~s(, type: "Text"))
+
+      assert module.__widget_def__().accessibility.name == :children
+    end
+
+    test "role: :generic alone keeps a layout container's children exposed" do
+      module = compile_widget("Row", "accessibility role: :generic", ~s(, type: "Row"))
+
+      assert module.__widget_def__().accessibility == %{
+               decorative: false,
+               role: :generic,
+               name: nil,
+               value: nil,
+               state: %{}
+             }
+    end
+
+    test "validate_props/1 and validate/1 are unaffected" do
+      assert {:ok, _} = Button.validate_props(%{label: "Save"})
+      assert {:ok, _} = AllTypes.validate(Widget.new("AllTypes"))
+    end
+  end
+
+  describe "accessibility compile-time errors" do
+    test "no accessibility call" do
+      {module, message} = compile_error("NoA11y", "prop :label, :string")
+      assert message =~ module
+      assert message =~ "role:"
+      assert message =~ ":decorative"
+    end
+
+    test "accessibility called twice" do
+      {module, message} =
+        compile_error("TwiceA11y", """
+        accessibility :decorative
+        accessibility :decorative
+        """)
+
+      assert message =~ module
+      assert message =~ "more than once"
+    end
+
+    test ":decorative combined with other options" do
+      {module, message} =
+        compile_error("DecorativeRole", "accessibility [:decorative, role: :button]")
+
+      assert message =~ module
+      assert message =~ ":decorative"
+    end
+
+    test "an argument that is neither :decorative nor a keyword list" do
+      {module, message} = compile_error("StringA11y", ~s(accessibility "button"))
+      assert message =~ module
+      assert message =~ ~s("button")
+    end
+
+    test "an unknown option" do
+      {module, message} =
+        compile_error("UnknownA11yOption", """
+        prop :label, :string
+        accessibility role: :button, nmae: {:prop, :label}
+        """)
+
+      assert message =~ module
+      assert message =~ ":nmae"
+      assert message =~ ":name"
+    end
+
+    test "an option given twice" do
+      {module, message} = compile_error("RepeatedRole", "accessibility role: :group, role: :list")
+      assert message =~ module
+      assert message =~ ":role"
+    end
+
+    test "a missing :role" do
+      {module, message} =
+        compile_error("MissingRole", "prop :label, :string\naccessibility name: {:prop, :label}")
+
+      assert message =~ module
+      assert message =~ ":role"
+    end
+
+    test "an unknown role lists the allowed roles" do
+      {module, message} =
+        compile_error(
+          "UnknownRole",
+          "prop :label, :string\naccessibility role: :buton, name: {:prop, :label}"
+        )
+
+      assert message =~ module
+      assert message =~ ":buton"
+      assert message =~ ":button"
+      assert message =~ ":generic"
+    end
+
+    for role <- @name_required_roles do
+      test "role #{inspect(role)} without :name" do
+        role = unquote(role)
+        extra = role_extras(role)
+
+        {module, message} =
+          compile_error(
+            "NoName" <> Macro.camelize(Atom.to_string(role)),
+            """
+            prop :v, :string
+            prop :c, :boolean
+            accessibility role: #{inspect(role)}#{extra}
+            """
+          )
+
+        assert message =~ module
+        assert message =~ inspect(role)
+        assert message =~ ":name"
+      end
+    end
+
+    test "every role in the name-required loop compiles once :name is given" do
+      for role <- @name_required_roles do
+        extra = role_extras(role)
+
+        module =
+          compile_widget(
+            "WithName" <> Macro.camelize(Atom.to_string(role)),
+            """
+            prop :label, :string
+            prop :v, :string
+            prop :c, :boolean
+            accessibility role: #{inspect(role)}, name: {:prop, :label}#{extra}
+            """
+          )
+
+        assert module.__widget_def__().accessibility.role == role
+      end
+    end
+
+    test "a slider without :value" do
+      {module, message} =
+        compile_error("SliderNoValue", """
+        prop :label, :string
+        accessibility role: :slider, name: {:prop, :label}
+        """)
+
+      assert message =~ module
+      assert message =~ ":value"
+    end
+
+    test "a button with :value" do
+      {module, message} =
+        compile_error("ButtonValue", """
+        prop :label, :string
+        prop :x, :string
+        accessibility role: :button, name: {:prop, :label}, value: {:prop, :x}
+        """)
+
+      assert message =~ module
+      assert message =~ ":value"
+    end
+
+    test "a checkbox without the :checked state" do
+      {module, message} =
+        compile_error("CheckboxNoChecked", """
+        prop :label, :string
+        accessibility role: :checkbox, name: {:prop, :label}
+        """)
+
+      assert message =~ module
+      assert message =~ ":checked"
+    end
+
+    test "a switch with a tri-state :checked prop" do
+      {module, message} =
+        compile_error("SwitchTriState", """
+        prop :label, :string
+        prop :on, {:one_of, [true, false, :mixed]}
+        accessibility role: :switch, name: {:prop, :label}, state: [checked: {:prop, :on}]
+        """)
+
+      assert message =~ module
+      assert message =~ ":checked"
+      assert message =~ ":on"
+    end
+
+    test "a checkbox :checked prop with other values than true, false and :mixed" do
+      {module, message} =
+        compile_error("CheckboxTwoValues", """
+        prop :label, :string
+        prop :on, {:one_of, [true, false]}
+        accessibility role: :checkbox, name: {:prop, :label}, state: [checked: {:prop, :on}]
+        """)
+
+      assert message =~ module
+      assert message =~ ":on"
+    end
+
+    test "a name prop that is not declared" do
+      {module, message} =
+        compile_error("MissingNameProp", "accessibility role: :button, name: {:prop, :missing}")
+
+      assert message =~ module
+      assert message =~ ":missing"
+      assert message =~ ":name"
+    end
+
+    test "a name prop that is not a :string" do
+      {module, message} =
+        compile_error("IntegerName", """
+        prop :count, :integer
+        accessibility role: :button, name: {:prop, :count}
+        """)
+
+      assert message =~ module
+      assert message =~ ":count"
+      assert message =~ ":name"
+    end
+
+    test "a value prop that is not numeric or a string" do
+      {module, message} =
+        compile_error("BooleanValue", """
+        prop :label, :string
+        prop :on, :boolean
+        accessibility role: :slider, name: {:prop, :label}, value: {:prop, :on}
+        """)
+
+      assert message =~ module
+      assert message =~ ":on"
+      assert message =~ ":value"
+    end
+
+    test "a fixed string name" do
+      {module, message} =
+        compile_error("FixedName", ~s(accessibility role: :button, name: "Save"))
+
+      assert message =~ module
+      assert message =~ ":name"
+    end
+
+    test "a value that is not {:prop, name}" do
+      {module, message} =
+        compile_error("ChildrenValue", """
+        prop :label, :string
+        accessibility role: :slider, name: {:prop, :label}, value: :children
+        """)
+
+      assert message =~ module
+      assert message =~ ":value"
+    end
+
+    test "a state prop that is not a :boolean" do
+      {module, message} =
+        compile_error("StringState", """
+        prop :label, :string
+        accessibility role: :button, name: {:prop, :label}, state: [disabled: {:prop, :label}]
+        """)
+
+      assert message =~ module
+      assert message =~ ":label"
+      assert message =~ ":disabled"
+    end
+
+    test "an unknown state key lists the allowed keys" do
+      {module, message} =
+        compile_error("UnknownState", """
+        prop :x, :boolean
+        accessibility role: :group, state: [hovered: {:prop, :x}]
+        """)
+
+      assert message =~ module
+      assert message =~ ":hovered"
+      assert message =~ ":disabled"
+      assert message =~ ":readonly"
+    end
+
+    test "a state key given twice" do
+      {module, message} =
+        compile_error("TwiceState", """
+        prop :d, :boolean
+        accessibility role: :group, state: [disabled: {:prop, :d}, disabled: {:prop, :d}]
+        """)
+
+      assert message =~ module
+      assert message =~ ":disabled"
+      assert message =~ "more than once"
+    end
+
+    test "a state source that is not {:prop, name}" do
+      {module, message} =
+        compile_error("LiteralState", "accessibility role: :group, state: [disabled: true]")
+
+      assert message =~ module
+      assert message =~ ":disabled"
     end
   end
 

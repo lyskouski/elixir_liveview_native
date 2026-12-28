@@ -26,8 +26,9 @@ defmodule LiveViewNative.UI.Widget do
 
   `validate/1` checks only the generic structure. Which props a given `type`
   accepts is declared by `LiveViewNative.UI.WidgetDef` (roadmap item R-003).
-  Accessibility metadata (role, name, value and state) is declared by roadmap
-  item R-059, not by this module.
+  Accessibility metadata (role, name, value and state) is declared per widget
+  type by `LiveViewNative.UI.WidgetDef` and derived from `props`. It is not
+  stored on this struct.
   """
 
   @enforce_keys [:type]
