@@ -1,0 +1,501 @@
+defmodule LiveViewNative.UI.WidgetDefTest.Button do
+  use LiveViewNative.UI.WidgetDef, type: "Button"
+
+  prop(:label, :string, required: true)
+  prop(:disabled, :boolean, default: false)
+  prop(:variant, {:one_of, [:filled, :outlined, :text]}, default: :filled)
+  prop(:width, :number)
+end
+
+defmodule LiveViewNative.UI.WidgetDefTest.Column do
+  use LiveViewNative.UI.WidgetDef, type: "Column"
+
+  prop(:spacing, :integer, default: 0, doc: "Space between children.")
+end
+
+defmodule LiveViewNative.UI.WidgetDefTest.OtherColumn do
+  use LiveViewNative.UI.WidgetDef, type: "Column"
+end
+
+defmodule LiveViewNative.UI.WidgetDefTest.Card do
+  use LiveViewNative.UI.WidgetDef, type: "Card"
+
+  prop(:label, :string, required: true)
+  prop(:variant, {:one_of, [:flat, :raised]})
+  prop(:title, :string, required: true)
+end
+
+defmodule LiveViewNative.UI.WidgetDefTest.AllTypes do
+  use LiveViewNative.UI.WidgetDef, type: "AllTypes"
+
+  prop(:any, :any)
+  prop(:string, :string)
+  prop(:integer, :integer)
+  prop(:float, :float)
+  prop(:number, :number)
+  prop(:boolean, :boolean)
+  prop(:atom, :atom)
+  prop(:map, :map)
+  prop(:list, :list)
+  prop(:integers, {:list, :integer})
+  prop(:one_of, {:one_of, [1, "one", :one]})
+end
+
+defmodule LiveViewNative.UI.WidgetDefTest do
+  use ExUnit.Case, async: true
+
+  alias LiveViewNative.UI.{Widget, WidgetDef}
+  alias LiveViewNative.UI.WidgetDefTest.{AllTypes, Button, Card, Column, OtherColumn}
+
+  doctest LiveViewNative.UI.WidgetDef
+
+  @error_keys [:field, :message, :path, :prop, :reason]
+
+  defp summary(error), do: {error.path, error.field, error.reason, error.prop}
+
+  defp single_error(result) do
+    assert {:error, [error]} = result
+    error
+  end
+
+  # Compiles a widget module from source and returns {module_name, message}
+  # of the ArgumentError it must raise. Each call needs a unique `name`.
+  defp compile_error(name, body, use_opts \\ ~s(, type: "Button")) do
+    module = Module.concat(__MODULE__, "Broken" <> name)
+
+    source = """
+    defmodule #{inspect(module)} do
+      use LiveViewNative.UI.WidgetDef#{use_opts}
+      #{body}
+    end
+    """
+
+    error = assert_raise ArgumentError, fn -> Code.compile_string(source) end
+    {inspect(module), error.message}
+  end
+
+  describe "__widget_def__/0" do
+    test "returns the type and the props in declaration order" do
+      assert %{type: "Button", props: props} = Button.__widget_def__()
+
+      assert Enum.map(props, &{&1.name, &1.type, &1.required, &1.default, &1.has_default}) == [
+               {:label, :string, true, nil, false},
+               {:disabled, :boolean, false, false, true},
+               {:variant, {:one_of, [:filled, :outlined, :text]}, false, :filled, true},
+               {:width, :number, false, nil, false}
+             ]
+    end
+
+    test "every prop spec has the documented keys, including :doc" do
+      assert [%{doc: "Space between children."}] = Column.__widget_def__().props
+
+      for spec <- Button.__widget_def__().props do
+        assert spec |> Map.keys() |> Enum.sort() ==
+                 [:default, :doc, :has_default, :name, :required, :type]
+      end
+    end
+
+    test "a definition without props has an empty list" do
+      assert OtherColumn.__widget_def__() == %{type: "Column", props: []}
+    end
+  end
+
+  describe "compile-time errors" do
+    test "missing :type" do
+      {module, message} = compile_error("MissingType", "", "")
+      assert message =~ module
+      assert message =~ ":type"
+    end
+
+    test "empty :type" do
+      {module, message} = compile_error("EmptyType", "", ~s(, type: ""))
+      assert message =~ module
+      assert message =~ ":type"
+    end
+
+    test "unknown use option" do
+      {module, message} = compile_error("UseOption", "", ~s(, type: "X", kind: 1))
+      assert message =~ module
+      assert message =~ ":kind"
+    end
+
+    for name <- [:id, :events, :children] do
+      test "reserved prop name #{inspect(name)}" do
+        name = unquote(name)
+        suffix = "Reserved" <> Macro.camelize(Atom.to_string(name))
+        {module, message} = compile_error(suffix, "prop #{inspect(name)}, :string")
+        assert message =~ module
+        assert message =~ inspect(name)
+      end
+    end
+
+    test "the reserved names are the ones Widget.validate/1 rejects" do
+      for name <- [:id, :events, :children] do
+        widget = %Widget{type: "X", props: %{name => 1}}
+        assert {:error, [%{reason: :reserved_prop_key}]} = Widget.validate(widget)
+      end
+    end
+
+    test "prop name that is not an atom" do
+      {module, message} = compile_error("StringName", ~s(prop "label", :string))
+      assert message =~ module
+      assert message =~ ~s("label")
+    end
+
+    test "duplicate prop" do
+      {module, message} =
+        compile_error("Duplicate", """
+        prop :label, :string
+        prop :label, :integer
+        """)
+
+      assert message =~ module
+      assert message =~ ":label"
+      assert message =~ "more than once"
+    end
+
+    test "unknown type :str" do
+      {module, message} = compile_error("UnknownType", "prop :label, :str")
+      assert message =~ module
+      assert message =~ ":label"
+      assert message =~ ":str"
+    end
+
+    test "unknown type nested in {:list, _}" do
+      {module, message} = compile_error("NestedType", "prop :items, {:list, :str}")
+      assert message =~ module
+      assert message =~ ":items"
+    end
+
+    test "unknown option requird:" do
+      {module, message} = compile_error("UnknownOption", "prop :label, :string, requird: true")
+      assert message =~ module
+      assert message =~ ":label"
+      assert message =~ ":requird"
+    end
+
+    test "required: true together with default:" do
+      {module, message} =
+        compile_error("RequiredDefault", ~s(prop :label, :string, required: true, default: "x"))
+
+      assert message =~ module
+      assert message =~ ":label"
+    end
+
+    test "default that does not match the type" do
+      {module, message} = compile_error("BadDefault", ~s(prop :count, :integer, default: "x"))
+      assert message =~ module
+      assert message =~ ":count"
+      assert message =~ ~s("x")
+    end
+
+    test "{:one_of, []}" do
+      {module, message} = compile_error("EmptyOneOf", "prop :variant, {:one_of, []}")
+      assert message =~ module
+      assert message =~ ":variant"
+    end
+
+    test "default that cannot be compiled into the module" do
+      {module, message} = compile_error("FunDefault", "prop :fun, :any, default: fn -> 1 end")
+      assert message =~ module
+      assert message =~ ":fun"
+    end
+
+    test ":required that is not a boolean" do
+      {module, message} = compile_error("RequiredValue", "prop :label, :string, required: 1")
+      assert message =~ module
+      assert message =~ ":label"
+    end
+  end
+
+  describe "validate_props/1" do
+    test "fills in defaults and leaves out optional props without one" do
+      assert Button.validate_props(%{label: "Save"}) ==
+               {:ok, %{label: "Save", disabled: false, variant: :filled}}
+    end
+
+    test "keeps given values" do
+      assert Button.validate_props(%{label: "Save", disabled: true, width: 1.5}) ==
+               {:ok, %{label: "Save", disabled: true, variant: :filled, width: 1.5}}
+    end
+
+    test "nil counts as absent" do
+      assert Button.validate_props(%{label: "Save", disabled: nil, width: nil}) ==
+               {:ok, %{label: "Save", disabled: false, variant: :filled}}
+    end
+
+    test "a misspelled prop suggests the close name" do
+      error = single_error(Button.validate_props(%{label: "Save", labl: "x"}))
+
+      assert summary(error) == {[], :props, :unknown_prop, :labl}
+      assert error.message =~ ":label"
+      assert error.message =~ "did you mean"
+    end
+
+    test "an unrelated unknown prop lists the declared props without a suggestion" do
+      error = single_error(Button.validate_props(%{label: "Save", foo: 1}))
+
+      assert summary(error) == {[], :props, :unknown_prop, :foo}
+      assert error.message =~ "[:label, :disabled, :variant, :width]"
+      refute error.message =~ "did you mean"
+    end
+
+    test "a string key is unknown with prop: nil and is not turned into an atom" do
+      error = single_error(Button.validate_props(%{"label" => "Save", label: "Save"}))
+
+      assert summary(error) == {[], :props, :unknown_prop, nil}
+      assert error.message =~ ~s("label")
+      assert error.message =~ "did you mean :label?"
+    end
+
+    test "a wrong value type names the expected type and the value" do
+      error = single_error(Button.validate_props(%{label: 3}))
+
+      assert summary(error) == {[], :props, :invalid_prop_value, :label}
+      assert error.message =~ ":string"
+      assert error.message =~ "3"
+    end
+
+    test "a false value of the wrong type is reported" do
+      error = single_error(Button.validate_props(%{label: false}))
+      assert summary(error) == {[], :props, :invalid_prop_value, :label}
+    end
+
+    test "a value outside {:one_of, _} lists the allowed values" do
+      error = single_error(Button.validate_props(%{label: "Save", variant: :big}))
+
+      assert summary(error) == {[], :props, :invalid_prop_value, :variant}
+      assert error.message =~ ":filled"
+      assert error.message =~ ":outlined"
+      assert error.message =~ ":text"
+      assert error.message =~ ":big"
+    end
+
+    test "a missing or nil required prop is reported" do
+      for props <- [%{}, %{label: nil}] do
+        error = single_error(Button.validate_props(props))
+
+        assert summary(error) == {[], :props, :missing_required_prop, :label}
+        assert error.message =~ ":label"
+      end
+    end
+
+    test "returns every error in order: unknown, invalid, missing" do
+      assert {:error, errors} = Card.validate_props(%{labl: 1, label: 2, variant: :big})
+
+      assert Enum.map(errors, &{&1.reason, &1.prop}) == [
+               {:unknown_prop, :labl},
+               {:invalid_prop_value, :label},
+               {:invalid_prop_value, :variant},
+               {:missing_required_prop, :title}
+             ]
+    end
+
+    test "unknown props are listed in sorted key order" do
+      assert {:error, errors} = Button.validate_props(%{label: "x", zz: 1, aa: 1, mm: 1})
+      assert Enum.map(errors, & &1.prop) == [:aa, :mm, :zz]
+    end
+
+    @accepted [
+      any: [{1, "x"}, "x", false],
+      string: ["", "text"],
+      integer: [0, -3],
+      float: [1.5],
+      number: [1, 1.5],
+      boolean: [true, false],
+      atom: [:a, true],
+      map: [%{}, %{a: 1}, URI.parse("http://x")],
+      list: [[], [1, "a"]],
+      integers: [[], [1, 2]],
+      one_of: [1, "one", :one]
+    ]
+
+    @rejected [
+      string: [:text, 1],
+      integer: [1.0, "1"],
+      float: [1, "1.5"],
+      number: ["1"],
+      boolean: [:yes, 1],
+      atom: ["a"],
+      map: [[a: 1]],
+      list: [%{}, [1 | 2]],
+      integers: [[1, "2"], 1],
+      one_of: [1.0, "One", :two]
+    ]
+
+    test "each built-in type accepts matching values" do
+      for {name, values} <- @accepted, value <- values do
+        assert {:ok, %{^name => ^value}} = AllTypes.validate_props(%{name => value}),
+               "expected #{inspect(name)} to accept #{inspect(value)}"
+      end
+    end
+
+    test "each built-in type rejects other values" do
+      for {name, values} <- @rejected, value <- values do
+        assert {:error, [error]} = AllTypes.validate_props(%{name => value}),
+               "expected #{inspect(name)} to reject #{inspect(value)}"
+
+        assert summary(error) == {[], :props, :invalid_prop_value, name}
+      end
+    end
+
+    test ":any accepts terms no other type accepts" do
+      pid = self()
+      assert {:ok, %{any: ^pid}} = AllTypes.validate_props(%{any: pid})
+    end
+
+    test "{:list, :integer} names the type in its message" do
+      error = single_error(AllTypes.validate_props(%{integers: [1, "2"]}))
+      assert error.message =~ "{:list, :integer}"
+    end
+
+    test "every error has exactly the documented keys and a non-empty message" do
+      results = [
+        Button.validate_props(%{labl: 1}),
+        Button.validate_props(%{label: 3, variant: :big}),
+        Button.validate_props(%{}),
+        Button.validate_props(nil),
+        Button.validate(Widget.new("Text")),
+        Button.validate(:not_a_widget),
+        WidgetDef.validate_tree(Widget.new("Image"), [Button])
+      ]
+
+      errors = Enum.flat_map(results, fn {:error, errors} -> errors end)
+      assert length(errors) == 9
+
+      for error <- errors do
+        assert error |> Map.keys() |> Enum.sort() == @error_keys
+        assert is_binary(error.message) and error.message != ""
+      end
+    end
+
+    test "never raises" do
+      for props <- [[label: "Save"], %{"label" => "Save"}, nil, "label", 42, %URI{}] do
+        assert {:error, [_ | _]} = Button.validate_props(props)
+      end
+
+      error = single_error(Button.validate_props(label: "Save"))
+      assert summary(error) == {[], :props, :invalid_props, nil}
+    end
+  end
+
+  describe "validate/1" do
+    test "returns the widget with defaults filled in" do
+      assert {:ok, widget} = Button.validate(Widget.new("Button", label: "Save"))
+
+      assert widget.props.disabled == false
+      assert widget.props == %{label: "Save", disabled: false, variant: :filled}
+    end
+
+    test "keeps id, events and children" do
+      widget = Widget.new("Button", [id: "b", label: "Save", events: [on_press: "save"]], ["x"])
+
+      assert {:ok, validated} = Button.validate(widget)
+
+      assert {validated.id, validated.events, validated.children} ==
+               {"b", %{on_press: "save"}, ["x"]}
+    end
+
+    test "rejects a node of another type without checking props" do
+      error = single_error(Button.validate(Widget.new("Text", label: "x")))
+
+      assert summary(error) == {[], :type, :type_mismatch, nil}
+      assert error.message =~ ~s("Button")
+      assert error.message =~ ~s("Text")
+    end
+
+    test "returns prop errors for a node of the right type" do
+      error = single_error(Button.validate(Widget.new("Button", label: 1)))
+      assert summary(error) == {[], :props, :invalid_prop_value, :label}
+    end
+
+    test "rejects a value that is not a widget" do
+      for other <- [nil, %{type: "Button"}, "Button"] do
+        error = single_error(Button.validate(other))
+        assert summary(error) == {[], :type, :not_a_widget, nil}
+      end
+    end
+  end
+
+  describe "validate_tree/2" do
+    test "returns every error of a three-level tree in pre-order" do
+      tree =
+        Widget.new("Column", [], [
+          Widget.new("Column", [], [
+            Widget.new("Button", label: "Ok"),
+            Widget.new("Button", label: 3)
+          ]),
+          Widget.new("Image", [], [Widget.new("Button", label: :bad)])
+        ])
+
+      assert {:error, errors} = WidgetDef.validate_tree(tree, [Column, Button])
+
+      assert Enum.map(errors, &{&1.path, &1.reason}) == [
+               {[0, 1], :invalid_prop_value},
+               {[1], :unknown_widget_type},
+               {[1, 0], :invalid_prop_value}
+             ]
+
+      unknown = Enum.at(errors, 1)
+      assert unknown.field == :type
+      assert unknown.message =~ ~s("Image")
+      assert unknown.message =~ ~s(["Button", "Column"])
+    end
+
+    test "returns structural errors unchanged and no prop errors" do
+      tree =
+        Widget.new("Column", [id: "a"], [
+          Widget.new("Button", id: "a", label: 3),
+          Widget.new("Image")
+        ])
+
+      assert {:error, _} = expected = Widget.validate(tree)
+      assert WidgetDef.validate_tree(tree, [Column, Button]) == expected
+    end
+
+    test "returns a structural error for a non-widget" do
+      assert WidgetDef.validate_tree(:nope, [Button]) == Widget.validate(:nope)
+    end
+
+    test "fills in defaults on every node and leaves text children unchanged" do
+      tree =
+        Widget.new("Column", [id: "root"], [
+          "Header",
+          Widget.new("Button", [label: "Save"], ["Save"]),
+          Widget.new("Column", [spacing: 4], [Widget.new("Button", label: "x", disabled: true)])
+        ])
+
+      assert {:ok, result} = WidgetDef.validate_tree(tree, [Column, Button])
+
+      assert result.id == "root"
+      assert result.props == %{spacing: 0}
+      assert [text, button, column] = result.children
+      assert text == "Header"
+      assert button.props == %{label: "Save", disabled: false, variant: :filled}
+      assert button.children == ["Save"]
+      assert column.props == %{spacing: 4}
+      assert [%Widget{props: %{label: "x", disabled: true, variant: :filled}}] = column.children
+    end
+
+    test "raises for two definitions with the same type" do
+      error =
+        assert_raise ArgumentError, fn ->
+          WidgetDef.validate_tree(Widget.new("Column"), [Column, Button, OtherColumn])
+        end
+
+      assert error.message =~ inspect(Column)
+      assert error.message =~ inspect(OtherColumn)
+      assert error.message =~ ~s("Column")
+    end
+
+    test "raises for defs that are not widget definitions" do
+      assert_raise ArgumentError, ~r/not a widget definition/, fn ->
+        WidgetDef.validate_tree(Widget.new("Column"), [Column, String])
+      end
+
+      assert_raise ArgumentError, ~r/list of widget definition modules/, fn ->
+        WidgetDef.validate_tree(Widget.new("Column"), Column)
+      end
+    end
+  end
+end
