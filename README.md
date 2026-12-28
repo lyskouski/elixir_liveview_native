@@ -46,7 +46,6 @@ end
 
 The architecture is written down and the platform-neutral widget tree exists. Developers can describe a screen with the existing `~LVN` sigil and get a validated widget tree they can inspect in tests.
 
-- [ ] **R-001** Architecture decision record: `docs/adr/0001-architecture.md` states what is kept from LiveView Native (template parser, `~LVN` sigil, tag engine, plugin/format registry, LiveView transport, test client), how each platform renders (Web: HTML through Phoenix LiveView; Windows/Linux/macOS: local endpoint shown in an OTP `:wx` WebView window; iOS/Android: widget tree translated to the existing SwiftUI and Jetpack client markup), and that new code lives under the `LiveViewNative.UI` namespace
 - [ ] **R-002** Widget struct: `LiveViewNative.UI.Widget` (type, id, props, children, events) with `new/3` and `validate/1`, covered by unit tests for valid and invalid trees
 - [ ] **R-003** Widget definition macro: `use LiveViewNative.UI.WidgetDef` declares a widget's props with types, defaults and required flags, and unknown or mistyped props return descriptive errors in tests
 - [ ] **R-004** Template to widget tree: a function converts a rendered `~LVN` template into a `LiveViewNative.UI.Widget` tree, with tests for nesting, attributes, text nodes and comprehensions

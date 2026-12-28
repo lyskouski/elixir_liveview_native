@@ -1,0 +1,120 @@
+# ADR 0001: Architecture
+
+Status: Accepted
+
+Date: 2026-12-28
+
+Roadmap item: R-001. The pipeline's working record for this decision is `docs/adr/R-001.md`.
+
+## Context
+
+### Goal
+
+The goal is stated in `docs/ABOUT.md`, which takes priority over `README.md`:
+
+> The goal of the solution is to create framework on Elixir that will be similar to Kivy framework regarding the screen manipulation and powerful as Flutter (variations of components). That will help to create an application for desktop (Windows, Linux, macOS), mobile (iOS, Android), and Web.
+
+### What the repository is today
+
+- `mix.exs` declares the `:live_view_native` application at version `0.4.0-rc.1`, requires Elixir `~> 1.15` and depends on `phoenix_live_view ~> 1.0.18`.
+- It is a LiveView Native **server library**. It compiles `.neex` template files and `~LVN` sigil templates into markup for format plugins such as `:swiftui` and `:jetpack`. The plugins and the native clients that display the markup live in other repositories.
+- `~LVN` is the macro `LiveViewNative.Component.sigil_LVN/2` in `lib/live_view_native/component.ex`. It compiles the template at build time with `EEx` using `LiveViewNative.TagEngine` as the engine and `LiveViewNative.Template.Engine` as the tag handler. The result is a `Phoenix.LiveView.Rendered` struct, the same as HEEx. The sigil does **not** go through `LiveViewNative.Template.Parser`.
+- `LiveViewNative.Template.Parser` turns a markup **string** into a Floki-compatible tuple tree `{tag, attrs, children}` (`parse_document/2`, `parse_document!/2`). Today its only caller in `lib/` is the test client's `ViewTree`.
+- The repository has no widget model, no screen manager and no HTML renderer of its own.
+
+### Forces
+
+1. The existing public API and test suite must keep working, because the package has users.
+2. Most of the work must be testable with `mix test` on Linux CI, without simulators or a display.
+3. Six targets must be covered by a small team. Writing a full renderer per platform from scratch is not affordable.
+4. Later roadmap items (R-002 onward) need fixed names and paths so they do not reopen these questions.
+
+## Decision
+
+Build the new framework on top of LiveView Native. Use one HTML renderer for the Web and for desktop (shown in an OTP `:wx` WebView window). For mobile, translate the widget tree into markup for the existing SwiftUI and Jetpack clients. Put all new code under the `LiveViewNative.UI` namespace.
+
+Rejected or deferred alternatives, in short:
+
+- Native wxWidgets controls for desktop: deferred. It would be a third full renderer and could only be tested under a display. It can be added later as another `LiveViewNative.UI.Renderer` implementation.
+- An embedded BEAM on mobile for offline apps: deferred. It cannot be tested on Linux CI and needs client changes outside this repository.
+- A separate new framework and package: rejected. It throws away working, tested code and breaks current users.
+
+### What is kept from LiveView Native
+
+Nothing listed here is renamed or removed.
+
+| Component | Module(s) and file(s) | How the new framework uses it |
+|---|---|---|
+| Template parser | `LiveViewNative.Template.Parser` (`lib/live_view_native/template/parser.ex`), `LiveViewNative.Template.Parser.Guards` (`lib/live_view_native/template/parser/guards.ex`), `LiveViewNative.Template.ParseError` (`lib/live_view_native/template/parse_error.ex`) | R-004 renders a `~LVN` template to markup, then calls `parse_document/2` on that **rendered markup** and maps the `{tag, attrs, children}` tuples to a `LiveViewNative.UI.Widget` tree. |
+| `~LVN` sigil and template compilers | `LiveViewNative.Component.sigil_LVN/2` (`lib/live_view_native/component.ex`), `LiveViewNative.Engine` (`lib/live_view_native/engine.ex`) for `.neex` files, `LiveViewNative.Template.Engine` (`lib/live_view_native/template/engine.ex`) | Stays the way developers write screens. `~LVN` compiles through `LiveViewNative.TagEngine` and `LiveViewNative.Template.Engine`, unchanged. |
+| Tag engine | `LiveViewNative.TagEngine` (`lib/live_view_native/tag_engine.ex`), `LiveViewNative.Renderer` (`lib/live_view_native/renderer.ex`), `LiveViewNative.Template.Safe` (`lib/live_view_native/template/safe.ex`) | Compiles templates, dispatches `render/2` by interface and escapes values. Unchanged. |
+| Plugin and format registry | `use LiveViewNative`, `LiveViewNative.plugins/0`, `LiveViewNative.fetch_plugin/1`, `LiveViewNative.fetch_plugin!/1`, `LiveViewNative.available_formats/0` (`lib/live_view_native.ex`), `LiveViewNative.PluginError` (`lib/live_view_native/plugin_error.ex`) | The mobile translators deliver their output through the existing `:swiftui` and `:jetpack` formats. |
+| Content negotiation | `LiveViewNative.ContentNegotiator` (`lib/live_view_native/content_negotiator.ex`), `LiveViewNative.LiveView` (`lib/live_view_native/live_view.ex`) | Chooses HTML or native output for each connection. |
+| LiveView transport | `Phoenix.LiveView` (`phoenix_live_view ~> 1.0.18`) over the LiveView socket, `LiveViewNative.LVN` client commands (`lib/live_view_native/lvn.ex`), `LiveViewNative.LiveReloader` (`lib/live_view_native/live_reloader.ex`) | The single transport for every platform. |
+| Test client | `LiveViewNativeTest` (`lib/live_view_native_test.ex`) and the modules in `lib/live_view_native/test/` (`ClientProxy`, `ViewTree`, `UploadClient`, and the structs in `lib/live_view_native/test/structs.ex`) | Tests native-format output. `LiveViewNative.UI.Test` (R-010) is built on top of it. |
+| Mix tasks | `lib/mix/tasks/lvn*.ex` (`mix lvn`, `lvn.gen`, `lvn.gen.layout`, `lvn.gen.live`, `lvn.setup`, `lvn.setup.config`, `lvn.setup.gen`) | Stay as they are. New tasks use the `ui.*` prefix: `mix ui.package` (R-042), `mix ui.new` (R-053), `mix ui.gen.screen` (R-054). |
+
+### How each platform renders
+
+| Platform | Renderer | Transport | What the user sees | How it is tested on Linux CI |
+|---|---|---|---|---|
+| Web | HTML renderer (the HTML implementation of `LiveViewNative.UI.Renderer`) | Phoenix LiveView socket | A page in the browser | `Phoenix.LiveViewTest` |
+| Linux | The same HTML renderer | The app's Phoenix endpoint on a loopback port with a per-launch token, shown in an OTP `:wx` window with `:wxWebView` (WebKitGTK backend) | A native window with web content | Smoke test under `xvfb-run` (R-041); mock window backend otherwise (R-039) |
+| Windows | The same HTML renderer (WebView2 backend) | Same as Linux | A native window with web content | Mock window backend only. A person checks the real app (R-043) |
+| macOS | The same HTML renderer (WKWebView backend) | Same as Linux | A native window with web content | Mock window backend only. A person checks the real app (R-044) |
+| iOS | SwiftUI translator: widget tree to markup for the existing SwiftUI client | Existing `:swiftui` format over the LiveView socket | Native SwiftUI views through the existing LiveView Native SwiftUI client | Markup tests (R-045, R-046). A person checks device runs (R-052) |
+| Android | Jetpack translator: widget tree to markup for the existing Jetpack client | Existing `:jetpack` format over the LiveView socket | Native Jetpack Compose views through the existing LiveView Native Jetpack client | Markup tests (R-047, R-048). A person checks device runs (R-051) |
+
+Shared pipeline for every platform:
+
+```mermaid
+flowchart LR
+    T["~LVN template"] -->|render| M[markup]
+    M -->|LiveViewNative.Template.Parser| W[LiveViewNative.UI.Widget tree]
+    W -->|LiveViewNative.UI.Diff| O[diff ops]
+    O -->|LiveViewNative.UI.Renderer| H["HTML (Web, desktop WebView)"]
+    O -->|LiveViewNative.UI.Renderer| S["SwiftUI markup (iOS)"]
+    O -->|LiveViewNative.UI.Renderer| J["Jetpack markup (Android)"]
+```
+
+### Namespace
+
+- All new framework code goes under the `LiveViewNative.UI` namespace, in the directory lib/live_view_native/ui/ (created by R-002). Its tests go under test/live_view_native/ui/.
+- Modules already planned in the roadmap: `LiveViewNative.UI.Widget`, `LiveViewNative.UI.WidgetDef`, `LiveViewNative.UI.Diff`, `LiveViewNative.UI.Renderer`, `LiveViewNative.UI.App`, `LiveViewNative.UI.Screen`, `LiveViewNative.UI.ScreenManager`, `LiveViewNative.UI.Test` and `LiveViewNative.UI.Desktop`. Their own tickets may refine these names.
+- Existing public modules are not renamed or removed. The existing test suite must keep passing unchanged.
+
+## Consequences
+
+**Positive**
+
+- The Web and desktop share one renderer, one theme and one set of snapshot tests.
+- Mobile reuses the SwiftUI and Jetpack clients that already exist, so this repository only has to produce markup.
+- Most of the stack (widget tree, diff, HTML renderer, screen manager, mobile translators) can be tested with `mix test` on Linux, with no display.
+- Current LiveView Native users see no API change.
+- Later tickets can cite this record instead of deciding these questions again.
+
+**Negative**
+
+- Desktop UI is web-rendered inside a WebView, not built from native wx controls. Look, feel and the accessibility tree come from the WebView.
+- Desktop runs a local HTTP endpoint. Its safety depends on binding to loopback and on the per-launch token (R-038).
+- Mobile needs a reachable server and cannot run offline.
+- Templates are rendered to markup and then parsed again to build the widget tree (R-004). This costs time on each update, and the widget tree exists next to LiveView's own `Rendered` diffing. R-004 and R-005 must measure this cost.
+- Limits of the SwiftUI and Jetpack clients become limits of the framework on mobile, and their releases are outside this repository's control.
+- The `live_view_native` package name stays for now, although it no longer describes the product.
+- The test `test/docs/adr_0001_test.exs` checks that every backticked path under lib/ quoted in this record exists, so moving a quoted file requires editing this record.
+
+## Assumptions
+
+Carried over from the "Roadmap assumptions" section of `README.md`:
+
+- The package keeps the `live_view_native` name and its current API, so existing tests keep passing. New framework code goes under `LiveViewNative.UI`, and a rename is left for a person to decide.
+- The Web is the first platform because it can be fully tested with `mix test` on Linux.
+- Desktop uses a local Phoenix endpoint shown in an OTP `:wx` WebView window, so it reuses the HTML renderer. Fully native wxWidgets controls are out of scope.
+- Mobile reuses the existing LiveView Native SwiftUI and Jetpack clients, which connect to an Elixir server. Running an embedded BEAM on the device for offline use is not planned here.
+
+Added by this record:
+
+- Keeping the package name is a temporary decision, and a person should revisit it (see R-057 and R-058).
+- Not verified: that `:wxWebView` is available in the OTP builds used by CI and by end users. It depends on how wxWidgets was built. R-039 must skip cleanly when it is missing.
+- Not verified: that the current SwiftUI and Jetpack clients support every element the translators will need. R-045 to R-048 own this.
+- The planned directory lib/live_view_native/ui/ is written without backticks here because it does not exist yet, and the guard test checks every backticked path under lib/.
