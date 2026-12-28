@@ -42,15 +42,26 @@ end
 <!-- factory:roadmap:start -->
 ## Roadmap
 
+### Required for every item
+
+Accessibility is part of "done", not a later phase. Every component and every action must meet [WCAG 2.1](https://www.w3.org/TR/WCAG21/) level AA on each platform it supports. An item that adds or changes a component or an action is finished only when tests prove the points that apply:
+
+- **Screen readers:** the component exposes its role, name, value and state. Images and icons have a text alternative or are marked as decorative. Errors, progress and other status changes are announced without moving focus (1.1.1, 1.3.1, 4.1.2, 4.1.3).
+- **Keyboard:** everything works without a pointer, in a logical focus order, with a visible focus indicator and no keyboard trap. Every gesture has a keyboard and a single-tap alternative (2.1.1, 2.1.2, 2.4.3, 2.4.7, 2.5.1).
+- **Hotkeys:** every action can have a hotkey, which is shown to the user and exposed to screen readers. Hotkeys can be remapped and turned off, and a single-character hotkey is never active without that option (2.1.4).
+- **Visual:** text contrast is at least 4.5:1, or 3:1 for large text and for interface parts. Color is never the only signal. Content works at 200% text size and 320 px width (1.4.1, 1.4.3, 1.4.4, 1.4.10, 1.4.11).
+
 ### Phase 1: Foundations and decisions
 
 The architecture is written down and the platform-neutral widget tree exists. Developers can describe a screen with the existing `~LVN` sigil and get a validated widget tree they can inspect in tests.
 
 - [ ] **R-002** Widget struct: `LiveViewNative.UI.Widget` (type, id, props, children, events) with `new/3` and `validate/1`, covered by unit tests for valid and invalid trees
 - [ ] **R-003** Widget definition macro: `use LiveViewNative.UI.WidgetDef` declares a widget's props with types, defaults and required flags, and unknown or mistyped props return descriptive errors in tests
+- [ ] **R-059** Accessibility contract: `WidgetDef` requires each widget to declare its role and where its accessible name, value and state come from, or to be marked decorative, and a widget that declares neither fails to compile, with tests for both cases
 - [ ] **R-004** Template to widget tree: a function converts a rendered `~LVN` template into a `LiveViewNative.UI.Widget` tree, with tests for nesting, attributes, text nodes and comprehensions
 - [ ] **R-005** Tree diff: `LiveViewNative.UI.Diff.diff/2` returns minimal insert, remove, update and move operations between two widget trees, with property-style tests that applying the ops to the old tree yields the new tree
 - [ ] **R-006** Renderer behaviour and in-memory renderer: `LiveViewNative.UI.Renderer` behaviour (`render/2`, `apply_ops/2`) plus a test renderer that records output, used by unit tests without any platform
+- [ ] **R-060** Actions and hotkeys: `LiveViewNative.UI.Action` defines a named action with a label, an enabled state and an optional hotkey per platform (for example Ctrl+S and Cmd+S), and a keymap that supports remapping and turning hotkeys off and reports conflicts, covered by unit tests
 
 ### Phase 2: First thin app on the Web
 
@@ -59,7 +70,9 @@ A counter app with a text label and two buttons runs in the browser through Phoe
 - [ ] **R-007** HTML renderer for core widgets: `Text`, `Column`, `Row` and `Button` render to HTML with stable CSS class names, verified by snapshot tests
 - [ ] **R-008** App LiveView: `use LiveViewNative.UI.App` lets a LiveView return a widget tree that is rendered through the HTML renderer, tested with `Phoenix.LiveViewTest`
 - [ ] **R-009** Event binding: widget events such as `on_press` and `on_change` map to `handle_event/3` with typed payloads, tested by clicking a button in `Phoenix.LiveViewTest`
+- [ ] **R-061** Hotkeys on the Web: a LiveView JS hook triggers actions from their hotkeys, ignores single-character hotkeys while the user is typing, and emits `aria-keyshortcuts`, with tests for the emitted markup and the server-side events
 - [ ] **R-010** UI test helpers: `LiveViewNative.UI.Test` provides `find/2` by widget id, `tap/2`, `enter_text/3` and `assert_widget/2`, with their own tests
+- [ ] **R-062** Accessibility test helper: `assert_accessible/1` in `LiveViewNative.UI.Test` fails on a missing role or name, an unreachable control, a pointer-only action or a hotkey conflict, and all existing widgets and the test renderer output pass it
 - [ ] **R-011** Counter example: `examples/counter` app starts with `mix phx.server` and serves the counter, and an integration test in the main suite mounts it and checks that tapping "+" increments the label
 
 ### Phase 3: Screen management (Kivy-like)
@@ -69,6 +82,7 @@ An app can hold several named screens, switch between them with transitions, kee
 - [ ] **R-012** Screen module: `use LiveViewNative.UI.Screen` defines a named screen with `mount/2`, `render/1`, `handle_event/3` and the callbacks `on_pre_enter`, `on_enter`, `on_pre_leave` and `on_leave`, with unit tests for callback order
 - [ ] **R-013** ScreenManager state: a pure module with `add/2`, `switch_to/3`, `push/3`, `pop/1`, `current/1` and `has_screen?/2`, with unit tests for history and errors on unknown screens
 - [ ] **R-014** ScreenManager in an app: one LiveView hosts a ScreenManager, renders only the current screen and routes events to it, tested by navigating between two screens
+- [ ] **R-063** Focus and announcements between screens: switching screens moves focus to the new screen, announces its title, and restores focus on back, and transitions are skipped when the user prefers reduced motion, with tests
 - [ ] **R-015** Screen state retention: each screen's assigns are kept or discarded according to a `retain: true | false` option, and screens can be mounted lazily on first entry, tested both ways
 - [ ] **R-016** Transitions: `NoTransition`, `FadeTransition`, `SlideTransition` (left/right/up/down) and `SwapTransition` are described in the tree with a duration, and the HTML renderer emits matching CSS classes, verified by tests
 - [ ] **R-017** Web routing: screen names map to URL paths via `push_patch`, so deep links open the right screen and the browser back button pops history, tested with `Phoenix.LiveViewTest`
@@ -94,7 +108,7 @@ A broad set of layout, input, navigation and feedback widgets with theming is av
 - [ ] **R-032** Display widgets: `Card`, `ListTile`, `Divider`, `Chip`, `Badge`, `Avatar`, `LinearProgress` and `CircularProgress`, with HTML renderer tests
 - [ ] **R-033** Implicit animations: `AnimatedContainer`, `AnimatedOpacity` and `AnimatedSwitcher` with duration and curve props, rendered as CSS transitions and checked by tests
 - [ ] **R-034** Gestures: `GestureDetector` with tap, double tap, long press and swipe events delivered through a LiveView JS hook, with server-side event tests
-- [ ] **R-035** Accessibility: every widget accepts `semantics_label` and the HTML renderer emits matching ARIA attributes and roles, checked by a test across all widgets
+- [ ] **R-035** Accessibility audit of the library: a test runs `assert_accessible/1` on every widget in every state and checks theme color contrast against WCAG 2.1 AA, all gaps found are fixed, and `docs/accessibility.md` lists how each criterion is met
 - [ ] **R-036** Custom composite widgets: users build new widgets from existing ones with validated props via `WidgetDef`, documented with a tested example
 - [ ] **R-037** Gallery example: `examples/gallery` shows every widget on its own screen, and a test renders every gallery screen without errors
 
@@ -105,6 +119,7 @@ The same apps run in a native desktop window with menus and file dialogs. Linux 
 - [ ] **R-038** Local desktop runtime: `LiveViewNative.UI.Desktop` starts the app endpoint on a random loopback port with a per-launch secret token, and requests without the token are rejected in tests
 - [ ] **R-039** Window backend: a `Window` module opens a `:wx` WebView window (title, size, min size, resizable) behind a behaviour, tested with a mock backend and skipped when `:wx` is missing
 - [ ] **R-040** Desktop services: native menus, tray icon, open/save file dialogs and notifications exposed as commands from screens, tested through the mock backend
+- [ ] **R-064** Desktop hotkeys: actions appear in native menus with their hotkeys, follow the platform's modifier keys, and do not override system or screen reader shortcuts, tested through the mock backend
 - [ ] **R-041** Linux desktop counter: `examples/counter` opens in a desktop window, and a smoke test tagged `:desktop` passes under `xvfb-run` on Linux
 - [ ] **R-042** Linux packaging: `mix ui.package linux` builds a self-contained release tarball with a `.desktop` file, verified by a CI job that builds and starts it headless
 - [ ] **R-043** Windows packaging: `mix ui.package windows` builds a release that uses WebView2 and is checked on a Windows machine (needs a person)
@@ -118,10 +133,12 @@ The same widget trees and screen managers are rendered natively on Android and i
 - [ ] **R-046** SwiftUI translator, structure: ScreenManager, transitions, tab bars, dialogs and sheets translate to `NavigationStack`, `TabView`, `.sheet` and `.alert`, verified by markup tests
 - [ ] **R-047** Jetpack translator, core: the same core widgets translate to Jetpack Compose client markup (`Column`, `Row`, `Text`, `Button`, `TextField`, `Switch` and so on), verified by markup tests
 - [ ] **R-048** Jetpack translator, structure: ScreenManager, transitions, navigation bars, dialogs and bottom sheets translate to Jetpack client markup, verified by markup tests
+- [ ] **R-065** Mobile accessibility: roles, names, values, states and hardware-keyboard hotkeys translate to SwiftUI accessibility modifiers and Jetpack Compose semantics, verified by markup tests, with gaps in the native clients documented
 - [ ] **R-049** Platform overrides: widgets accept per-platform props and `platform={...}` blocks, with tests that each renderer picks only its own overrides
 - [ ] **R-050** Coverage matrix: a test renders every widget with every renderer, fails on undocumented gaps, and generates `docs/platform_support.md`
 - [ ] **R-051** Android example: the counter and screens examples run in the Android emulator through the Jetpack client (needs a person)
 - [ ] **R-052** iOS example: the counter and screens examples run in the iOS simulator and on a device through the SwiftUI client (needs a person)
+- [ ] **R-066** Screen reader check: the gallery and screens examples are used from start to finish with NVDA, VoiceOver (macOS and iOS), TalkBack and Orca, by keyboard where available, and the problems found become tickets (needs a person)
 
 ### Phase 7: Developer experience and release
 
