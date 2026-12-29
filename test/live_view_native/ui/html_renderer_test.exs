@@ -36,12 +36,20 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
   defp html!(tree), do: tree |> render!() |> HTMLRenderer.html()
 
   describe "core widgets" do
-    test "core/0 returns the four definitions in order" do
+    test "core/0 returns the twelve definitions in order" do
       assert Widgets.core() == [
                Widgets.Column,
                Widgets.Row,
                Widgets.Text,
-               Widgets.Button
+               Widgets.Button,
+               Widgets.Container,
+               Widgets.Padding,
+               Widgets.Center,
+               Widgets.Align,
+               Widgets.SizedBox,
+               Widgets.Spacer,
+               Widgets.Expanded,
+               Widgets.Flexible
              ]
     end
 
@@ -1219,7 +1227,8 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
 
       assert Map.keys(c) |> Enum.sort() ==
                Enum.sort(~w(--lvn-color-text --lvn-color-background --lvn-color-primary
-                 --lvn-color-on-primary --lvn-color-border --lvn-color-focus))
+                 --lvn-color-on-primary --lvn-color-border --lvn-color-focus
+                 --lvn-color-surface))
 
       assert Contrast.ratio(c["--lvn-color-text"], c["--lvn-color-background"]) >= 4.5
       assert Contrast.ratio(c["--lvn-color-on-primary"], c["--lvn-color-primary"]) >= 4.5
@@ -1306,6 +1315,462 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
       end
 
       refute moduledoc =~ "R-016 and Phase 3"
+    end
+  end
+
+  describe "box layout (R-020)" do
+    @single_child ~w(Container Padding Center Align SizedBox Expanded Flexible)
+    @box_types ~w(Container Padding Center Align SizedBox Spacer Expanded Flexible)
+
+    defp text(s), do: Widget.new("Text", [], [s])
+    defp row(children), do: Widget.new("Row", [], children)
+
+    defp ok_html!(tree) do
+      assert {:ok, html} = HTMLRenderer.render_to_string(tree)
+      html
+    end
+
+    defp errors!(tree) do
+      assert {:error, errors} = HTMLRenderer.render(tree, [])
+      errors
+    end
+
+    # A tree that uses all eight widgets, with a Text and a Button inside.
+    defp all_boxes_tree do
+      Widget.new("Column", [], [
+        Widget.new("Container", [padding: 16, color: :surface, border: 1, radius: 4], [
+          Widget.new("Padding", [padding_x: 8], [
+            Widget.new("Center", [], [text("Title")])
+          ])
+        ]),
+        Widget.new("Row", [], [
+          Widget.new("Expanded", [], [
+            Widget.new("Align", [alignment: :center_start], [
+              Widget.new("Button", id: "save", label: "Save", events: [on_press: "save"])
+            ])
+          ]),
+          Widget.new("Spacer", []),
+          Widget.new("Flexible", [fit: :tight], [Widget.new("SizedBox", width: 24, height: 8)])
+        ])
+      ])
+    end
+
+    test "Container with every size and a color renders the exact string" do
+      tree =
+        Widget.new(
+          "Container",
+          [
+            padding: 16,
+            margin_x: 8,
+            width: 320,
+            height: 48,
+            border: 1,
+            radius: 4,
+            color: :primary
+          ],
+          [text("Hi")]
+        )
+
+      assert ok_html!(tree) ==
+               ~s(<div class="lvn-container lvn-container--primary" style="--lvn-padding:1rem;) <>
+                 ~s(--lvn-margin-x:0.5rem;--lvn-width:20rem;--lvn-height:3rem;) <>
+                 ~s(--lvn-border:0.0625rem;--lvn-radius:0.25rem">) <>
+                 ~s(<span class="lvn-text">Hi</span></div>)
+    end
+
+    test "Container writes all ten custom properties in declaration order" do
+      props = [
+        radius: 10,
+        border: 9,
+        height: 8,
+        width: 7,
+        margin_y: 6,
+        margin_x: 5,
+        margin: 4,
+        padding_y: 3,
+        padding_x: 2,
+        padding: 1
+      ]
+
+      [style] =
+        Widget.new("Container", props)
+        |> ok_html!()
+        |> Floki.parse_fragment!()
+        |> Floki.attribute("style")
+
+      names = style |> String.split(";") |> Enum.map(&(&1 |> String.split(":") |> hd()))
+
+      assert names ==
+               ~w(--lvn-padding --lvn-padding-x --lvn-padding-y --lvn-margin --lvn-margin-x
+                  --lvn-margin-y --lvn-width --lvn-height --lvn-border --lvn-radius)
+    end
+
+    test "Container with no props has no style" do
+      assert ok_html!(Widget.new("Container", [])) == ~s(<div class="lvn-container"></div>)
+    end
+
+    test "each color adds its modifier class" do
+      for color <- [:background, :surface, :primary] do
+        assert ok_html!(Widget.new("Container", color: color)) ==
+                 ~s(<div class="lvn-container lvn-container--#{color}"></div>)
+      end
+    end
+
+    test "a size of 0 is valid and written as 0rem" do
+      assert ok_html!(Widget.new("Container", padding: 0)) ==
+               ~s(<div class="lvn-container" style="--lvn-padding:0rem"></div>)
+    end
+
+    test "Padding renders with and without props" do
+      assert ok_html!(Widget.new("Padding", [])) == ~s(<div class="lvn-padding"></div>)
+
+      assert ok_html!(
+               Widget.new("Padding", [padding: 16, padding_x: 8, padding_y: 4], [text("x")])
+             ) ==
+               ~s(<div class="lvn-padding" style="--lvn-padding:1rem;--lvn-padding-x:0.5rem;) <>
+                 ~s(--lvn-padding-y:0.25rem"><span class="lvn-text">x</span></div>)
+    end
+
+    test "Center renders empty and with a child" do
+      assert ok_html!(Widget.new("Center", [])) ==
+               ~s(<div class="lvn-align lvn-align--center"></div>)
+
+      assert ok_html!(Widget.new("Center", [], [text("x")])) ==
+               ~s(<div class="lvn-align lvn-align--center"><span class="lvn-text">x</span></div>)
+    end
+
+    test "SizedBox renders with and without props" do
+      assert ok_html!(Widget.new("SizedBox", [])) == ~s(<div class="lvn-sized-box"></div>)
+
+      assert ok_html!(Widget.new("SizedBox", width: 24, height: 8)) ==
+               ~s(<div class="lvn-sized-box" style="--lvn-width:1.5rem;--lvn-height:0.5rem"></div>)
+
+      assert ok_html!(Widget.new("SizedBox", height: 8)) ==
+               ~s(<div class="lvn-sized-box" style="--lvn-height:0.5rem"></div>)
+    end
+
+    test "Expanded renders with the default and a set flex" do
+      assert ok_html!(row([Widget.new("Expanded", [])])) ==
+               ~s(<div class="lvn-row"><div class="lvn-expanded" style="--lvn-flex:1"></div></div>)
+
+      assert ok_html!(row([Widget.new("Expanded", [flex: 3], [text("x")])])) ==
+               ~s(<div class="lvn-row"><div class="lvn-expanded" style="--lvn-flex:3">) <>
+                 ~s(<span class="lvn-text">x</span></div></div>)
+    end
+
+    test "Flexible renders both fits with the default and a set flex" do
+      assert ok_html!(row([Widget.new("Flexible", [])])) ==
+               ~s(<div class="lvn-row"><div class="lvn-flexible lvn-flexible--loose" ) <>
+                 ~s(style="--lvn-flex:1"></div></div>)
+
+      assert ok_html!(row([Widget.new("Flexible", [flex: 2, fit: :tight], [text("x")])])) ==
+               ~s(<div class="lvn-row"><div class="lvn-flexible lvn-flexible--tight" ) <>
+                 ~s(style="--lvn-flex:2"><span class="lvn-text">x</span></div></div>)
+    end
+
+    test "Align renders the class for all nine alignments" do
+      expected = %{
+        top_start: "top-start",
+        top_center: "top-center",
+        top_end: "top-end",
+        center_start: "center-start",
+        center: "center",
+        center_end: "center-end",
+        bottom_start: "bottom-start",
+        bottom_center: "bottom-center",
+        bottom_end: "bottom-end"
+      }
+
+      for {alignment, class} <- expected do
+        assert ok_html!(Widget.new("Align", alignment: alignment)) ==
+                 ~s(<div class="lvn-align lvn-align--#{class}"></div>)
+      end
+
+      assert ok_html!(Widget.new("Align", [])) == ok_html!(Widget.new("Center", []))
+
+      assert ok_html!(Widget.new("Align", alignment: :center)) ==
+               ok_html!(Widget.new("Center", []))
+    end
+
+    test "Spacer in a Row is aria-hidden with its flex" do
+      assert ok_html!(row([Widget.new("Spacer", [])])) ==
+               ~s(<div class="lvn-row"><div class="lvn-spacer" aria-hidden="true" ) <>
+                 ~s(style="--lvn-flex:1"></div></div>)
+
+      assert ok_html!(row([Widget.new("Spacer", flex: 2)])) =~
+               ~s(<div class="lvn-spacer" aria-hidden="true" style="--lvn-flex:2"></div>)
+    end
+
+    test "a keyed box widget gets its id attribute first" do
+      assert ok_html!(Widget.new("Container", id: "card", padding: 8)) ==
+               ~s(<div id="card" class="lvn-container" style="--lvn-padding:0.5rem"></div>)
+
+      assert ok_html!(row([Widget.new("Spacer", id: "gap")])) =~
+               ~s(<div id="gap" class="lvn-spacer" aria-hidden="true" style="--lvn-flex:1">)
+
+      for type <- @single_child -- ["Expanded", "Flexible", "Container"] do
+        assert ok_html!(Widget.new(type, id: "k")) =~ ~r/^<div id="k" class="/
+      end
+    end
+
+    test "the round trip holds when padding changes and a child moves between two Expanded" do
+      old =
+        Widget.new("Container", [id: "card", padding: 8], [
+          row([
+            Widget.new("Expanded", [id: "left"], [Widget.new("Button", id: "a", label: "A")]),
+            Widget.new("Expanded", [id: "right"], [])
+          ])
+        ])
+
+      new =
+        Widget.new("Container", [id: "card", padding: 24], [
+          row([
+            Widget.new("Expanded", [id: "left"], []),
+            Widget.new("Expanded", [id: "right"], [Widget.new("Button", id: "a", label: "A")])
+          ])
+        ])
+
+      ops = Diff.diff(old, new)
+      assert ops != []
+      assert {:ok, patched} = HTMLRenderer.apply_ops(render!(old), ops)
+      assert HTMLRenderer.html(patched) == html!(new)
+      assert HTMLRenderer.html(patched) =~ ~s(--lvn-padding:1.5rem)
+      assert HTMLRenderer.html(patched) =~ ~s(<div id="card" class="lvn-container")
+    end
+
+    test "text children and attribute values are escaped" do
+      assert ok_html!(Widget.new("Container", [id: "a\"<b"], [text("1 < 2 & \"x\"")])) ==
+               ~s(<div id="a&quot;&lt;b" class="lvn-container">) <>
+                 ~s(<span class="lvn-text">1 &lt; 2 &amp; &quot;x&quot;</span></div>)
+
+      assert ok_html!(Widget.new("Container", [], ["<b>raw</b>"])) ==
+               ~s(<div class="lvn-container">&lt;b&gt;raw&lt;/b&gt;</div>)
+    end
+
+    test "sizes are rem, never px (1.4.4)" do
+      html = html!(all_boxes_tree())
+      refute html =~ "px"
+
+      for node <- html |> Floki.parse_fragment!() |> Floki.find("div[style]"),
+          style <- Floki.attribute(node, "style"),
+          declaration <- String.split(style, ";") do
+        assert declaration =~ ~r/^--lvn-(flex:\d+|[a-z-]+:\d+(\.\d+)?rem)$/, declaration
+      end
+    end
+
+    # Errors
+
+    test "each single-child widget with two children is :too_many_children" do
+      for type <- @single_child do
+        box = Widget.new(type, [], [text("a"), "b"])
+        tree = row([box])
+
+        assert [%{path: [0], field: :children, reason: :too_many_children} = error] =
+                 errors!(tree),
+               type
+
+        assert error.message =~ "a #{type} holds at most one child"
+        assert error.message =~ "Column or a Row"
+      end
+    end
+
+    test "one child, text or widget, is fine for every single-child widget" do
+      for type <- @single_child, child <- [text("a"), "b"] do
+        assert {:ok, _} = HTMLRenderer.render(row([Widget.new(type, [], [child])]), []), type
+      end
+    end
+
+    test "Spacer with a child is :children_not_allowed" do
+      for child <- ["x", text("x")] do
+        assert [%{path: [0], field: :children, reason: :children_not_allowed} = error] =
+                 errors!(row([Widget.new("Spacer", [], [child])]))
+
+        assert error.message =~ "Spacer"
+        assert error.message =~ "hidden from screen readers"
+      end
+    end
+
+    test "Spacer, Expanded and Flexible must sit directly in a Column or a Row" do
+      for type <- ~w(Spacer Expanded Flexible) do
+        assert [%{path: [], field: :type, reason: :not_in_flex_parent} = root_error] =
+                 errors!(Widget.new(type, []))
+
+        assert root_error.message =~ "the root"
+
+        assert [%{path: [0], field: :type, reason: :not_in_flex_parent} = error] =
+                 errors!(Widget.new("Container", [], [Widget.new(type, [])]))
+
+        assert error.message =~ "inside a Container"
+        assert error.message =~ "directly in a Column or a Row"
+
+        for parent <- ~w(Row Column) do
+          assert {:ok, _} =
+                   HTMLRenderer.render(Widget.new(parent, [], [Widget.new(type, [])]), [])
+        end
+      end
+    end
+
+    test "negative sizes and flex below 1 are :out_of_range with the prop" do
+      cases = [
+        {Widget.new("Container", padding: -1), :padding, "0"},
+        {Widget.new("SizedBox", width: -0.5), :width, "0"},
+        {Widget.new("Container", radius: -2), :radius, "0"},
+        {Widget.new("Padding", padding_y: -3), :padding_y, "0"},
+        {Widget.new("Container", margin: -4), :margin, "0"},
+        {row([Widget.new("Spacer", flex: 0)]), :flex, "1"},
+        {row([Widget.new("Expanded", flex: -1)]), :flex, "1"},
+        {row([Widget.new("Flexible", flex: 0)]), :flex, "1"}
+      ]
+
+      for {tree, prop, min} <- cases do
+        assert [%{field: :props, reason: :out_of_range, prop: ^prop} = error] = errors!(tree)
+        assert error.message =~ "#{inspect(prop)} must be #{min} or more"
+      end
+    end
+
+    test ":out_of_range errors come in prop declaration order" do
+      tree = Widget.new("Container", radius: -1, padding: -1, width: -1)
+
+      assert Enum.map(errors!(tree), & &1.prop) == [:padding, :width, :radius]
+    end
+
+    test "errors come in pre-order, per node range then children then parent" do
+      tree =
+        Widget.new("Container", [], [
+          Widget.new("Expanded", [flex: 0], [text("a"), text("b")])
+        ])
+
+      assert Enum.map(errors!(tree), & &1.reason) ==
+               [:out_of_range, :too_many_children, :not_in_flex_parent]
+    end
+
+    test "an unknown prop gets a did-you-mean hint; an unknown color is :invalid_prop_value" do
+      assert {:error, [error]} =
+               HTMLRenderer.render(Widget.new("Container", colour: :primary), [])
+
+      assert %{reason: :unknown_prop} = error
+      assert error.message =~ ":color"
+
+      assert {:error, [%{reason: :invalid_prop_value, prop: :color}]} =
+               HTMLRenderer.render(Widget.new("Container", color: :red), [])
+    end
+
+    test "apply_ops returns :invalid_tree for a broken layout and keeps the old HTML" do
+      state = render!(Widget.new("Column", [], [Widget.new("Container", [], [text("a")])]))
+      before = HTMLRenderer.html(state)
+
+      for {ops, reason} <- [
+            {[{:insert, [0, 1], "b"}], :too_many_children},
+            {[{:update, [0], %{props: %{set: %{padding: -1}, unset: []}}}], :out_of_range},
+            {[{:remove, [0, 0]}, {:insert, [0, 0], Widget.new("Spacer", [])}],
+             :not_in_flex_parent}
+          ] do
+        assert {:error, %{reason: :invalid_tree, errors: [%{reason: ^reason}]}} =
+                 HTMLRenderer.apply_ops(state, ops)
+
+        assert HTMLRenderer.html(state) == before
+      end
+
+      spacer_state = render!(row([Widget.new("Spacer", [])]))
+
+      assert {:error, %{reason: :invalid_tree, errors: [%{reason: :children_not_allowed}]}} =
+               HTMLRenderer.apply_ops(spacer_state, [{:insert, [0, 0], "x"}])
+    end
+
+    # Accessibility
+
+    test "no box widget emits role, tabindex, aria-label or aria-* other than Spacer's (4.1.2)" do
+      html = html!(all_boxes_tree())
+
+      refute html =~ "role="
+      refute html =~ "tabindex"
+      refute html =~ "aria-label"
+
+      aria = Regex.scan(~r/\saria-[a-z]+="[^"]*"/, html) |> List.flatten()
+      assert aria == [~s( aria-hidden="true")]
+
+      assert [_spacer] =
+               html |> Floki.parse_fragment!() |> Floki.find(".lvn-spacer[aria-hidden=true]")
+    end
+
+    test "a Button inside Container > Padding > Center keeps its native element, name and state" do
+      for disabled <- [false, true] do
+        button = Widget.new("Button", id: "b", label: "Send", disabled: disabled)
+
+        tree =
+          Widget.new("Container", [padding: 8], [
+            Widget.new("Padding", [padding: 4], [Widget.new("Center", [], [button])])
+          ])
+
+        bare = html!(button)
+        assert bare =~ ~s(<button id="b" class="lvn-button lvn-button--filled" type="button")
+        assert String.contains?(html!(tree), bare)
+
+        [element] = tree |> html!() |> Floki.parse_fragment!() |> Floki.find("button")
+        assert Floki.text(element) == "Send"
+        has_disabled = Floki.attribute(element, "disabled") != []
+        assert has_disabled == disabled
+      end
+    end
+
+    test "assert_accessible passes and only the Spacer is hidden in the accessibility tree" do
+      {:ok, state} = TestRenderer.render(all_boxes_tree(), defs: Widgets.core())
+      assert LiveViewNative.UI.Test.assert_accessible(state) == state
+
+      info = TestRenderer.accessibility(state)
+      assert [%{type: "Spacer", role: nil}] = Enum.filter(info, & &1.hidden)
+
+      exposed = Enum.reject(info, & &1.hidden)
+      assert %{role: :text, name: "Title"} = Enum.find(exposed, &(&1.type == "Text"))
+
+      assert %{role: :button, name: "Save", state: %{disabled: false}} =
+               Enum.find(exposed, &(&1.type == "Button"))
+
+      for entry <- exposed, entry.type in @box_types do
+        assert %{role: :generic, name: nil} = entry
+      end
+
+      assert Enum.sort(Enum.uniq(Enum.map(info, & &1.type))) ==
+               Enum.sort(["Column", "Row", "Text", "Button" | @box_types])
+    end
+
+    test "tab order of buttons inside Align, Expanded and Container is the tree order (2.4.3)" do
+      for alignment <- [:bottom_end, :top_start, :center_end] do
+        tree =
+          Widget.new("Column", [], [
+            Widget.new("Align", [alignment: alignment], [
+              Widget.new("Button", id: "one", label: "1")
+            ]),
+            row([
+              Widget.new("Expanded", [], [Widget.new("Button", id: "two", label: "2")])
+            ]),
+            Widget.new("Container", [color: :primary], [
+              Widget.new("Button", id: "three", label: "3")
+            ])
+          ])
+
+        ids =
+          tree
+          |> html!()
+          |> Floki.parse_fragment!()
+          |> Floki.find("button")
+          |> Enum.flat_map(&Floki.attribute(&1, "id"))
+
+        assert ids == ["one", "two", "three"]
+      end
+    end
+
+    test "the moduledoc documents the box layout contract" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, _} = Code.fetch_docs(HTMLRenderer)
+
+      for name <-
+            ~w(lvn-container lvn-container--surface lvn-padding lvn-align--bottom-end
+               lvn-sized-box lvn-spacer lvn-expanded lvn-flexible--tight --lvn-flex
+               --lvn-padding-x aria-hidden :too_many_children :not_in_flex_parent :out_of_range) do
+        assert moduledoc =~ name, name
+      end
+
+      refute moduledoc =~ "R-020 to R-034"
     end
   end
 end

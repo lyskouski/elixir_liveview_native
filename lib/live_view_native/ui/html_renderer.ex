@@ -17,7 +17,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   ## Mapping
 
-  The element names, class names and the `--lvn-spacing` custom property
+  The element names, class names and the `--lvn-*` custom properties below
   are a stable public contract. Renaming any of them is a breaking change.
 
   | Widget | Output | Prop → attribute |
@@ -27,8 +27,31 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `Text` | `<span class="lvn-text">…children…</span>` | `font_size: n` → `style="font-size:<n/16>rem"` |
   | `Button` | `<button class="lvn-button lvn-button--<variant>" type="button">label</button>` | `disabled: true` → `disabled`; `width: n` → `style="width:<n/16>rem"`; `action: "id"` with an effective `:web` hotkey → `aria-keyshortcuts="<aria>"` and `label<kbd class="lvn-hotkey" aria-hidden="true"><hint></kbd>` |
 
+  | `Container` | `<div class="lvn-container">…child…</div>` | `color: c` → class `lvn-container--<c>`; `padding`, `padding_x`, `padding_y`, `margin`, `margin_x`, `margin_y`, `width`, `height`, `border`, `radius` → `style="--lvn-<prop with _ as ->:<n/16>rem;…"`, in this order, only when set |
+  | `Padding` | `<div class="lvn-padding">…child…</div>` | `padding`, `padding_x`, `padding_y` → `--lvn-padding`, `--lvn-padding-x`, `--lvn-padding-y` in `style` |
+  | `Center` | `<div class="lvn-align lvn-align--center">…child…</div>` | none |
+  | `Align` | `<div class="lvn-align lvn-align--<alignment>">…child…</div>` | `alignment` with `_` replaced by `-` (`bottom_end` → `lvn-align--bottom-end`) |
+  | `SizedBox` | `<div class="lvn-sized-box">…child…</div>` | `width`, `height` → `--lvn-width`, `--lvn-height` in `style` |
+  | `Spacer` | `<div class="lvn-spacer" aria-hidden="true" style="--lvn-flex:<flex>"></div>` | `flex: n` → `--lvn-flex:<n>` |
+  | `Expanded` | `<div class="lvn-expanded" style="--lvn-flex:<flex>">…child…</div>` | `flex: n` → `--lvn-flex:<n>` |
+  | `Flexible` | `<div class="lvn-flexible lvn-flexible--<fit>" style="--lvn-flex:<flex>">…child…</div>` | `flex: n` → `--lvn-flex:<n>` |
+
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
-  `lvn-button--filled`, `lvn-button--outlined` and `lvn-hotkey`.
+  `lvn-button--filled`, `lvn-button--outlined`, `lvn-hotkey`,
+  `lvn-container`, `lvn-container--background`, `lvn-container--surface`,
+  `lvn-container--primary`, `lvn-padding`, `lvn-align`, `lvn-align--top-start`,
+  `lvn-align--top-center`, `lvn-align--top-end`, `lvn-align--center-start`,
+  `lvn-align--center`, `lvn-align--center-end`, `lvn-align--bottom-start`,
+  `lvn-align--bottom-center`, `lvn-align--bottom-end`, `lvn-sized-box`,
+  `lvn-spacer`, `lvn-expanded`, `lvn-flexible`, `lvn-flexible--loose` and
+  `lvn-flexible--tight`.
+
+  Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
+  `--lvn-padding-y`, `--lvn-margin`, `--lvn-margin-x`, `--lvn-margin-y`,
+  `--lvn-width`, `--lvn-height`, `--lvn-border`, `--lvn-radius` and
+  `--lvn-flex`, plus the color token `--lvn-color-surface`. The stylesheet's
+  `--lvn-base-text` and `--lvn-base-focus` are internal. See
+  `docs/adr/R-020.md`.
 
   ### Screen transitions
 
@@ -56,7 +79,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `prefers-reduced-motion: reduce`.
 
     * **Attributes** come in a fixed order, `id`, `class`, `type`,
-      `disabled`, `style`, `aria-keyshortcuts`, `phx-click`,
+      `disabled`, `aria-hidden`, `style`, `aria-keyshortcuts`, `phx-click`,
       `phx-value-lvn_widget`, `phx-value-lvn_event`, each only when
       present. Values are
       double-quoted. `disabled` is written as the bare word.
@@ -105,6 +128,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       with `:action_without_on_press` when `on_press` is not bound, and
       with `:duplicate_action` when an earlier widget in pre-order names
       the same action. See `docs/adr/R-061.md`.
+    * **Layout rules** (`docs/adr/R-020.md`). `Container`, `Padding`,
+      `Center`, `Align`, `SizedBox`, `Expanded` and `Flexible` hold at most
+      one child (`:too_many_children`); a `Spacer` holds none
+      (`:children_not_allowed`). `Spacer`, `Expanded` and `Flexible` must
+      be a direct child of a `Column` or a `Row` (`:not_in_flex_parent`).
+      Sizes, padding, margins, borders and radii must be `0` or more and
+      `flex` `1` or more (`:out_of_range`, with the `prop`).
 
   The styles for these classes are in
   `priv/static/live_view_native_ui.css`; `stylesheet_path/0` returns its
@@ -144,8 +174,18 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * **Role, name and state (1.3.1, 4.1.2).** `Button` is a native
       `<button>`, named by its text content (the `label`), with the native
       `disabled` attribute. `Text` is a `<span>` whose text is read in
-      place. `Column` and `Row` are `<div>` with no role of their own. No
-      `role` and no `aria-label` attribute is emitted.
+      place. `Column`, `Row` and the box layout widgets `Container`,
+      `Padding`, `Center`, `Align`, `SizedBox`, `Expanded` and `Flexible`
+      are `<div>` with no role of their own, so their children are read as
+      without them. No `role` and no `aria-label` attribute is emitted.
+    * **Decorative widgets (1.1.1, 1.3.1).** `Spacer` is the only
+      decorative widget and gets `aria-hidden="true"`. It can have no
+      children, so `aria-hidden` never hides content.
+    * **Box colors (1.4.3, 1.4.11, 1.4.1).** A `Container`'s `color` is one
+      of three tokens. Each sets the background and redefines
+      `--lvn-color-text` and `--lvn-color-focus` for everything inside, so
+      text keeps at least 4.5:1 and the focus ring at least 3:1 against
+      the box. `color` never carries meaning by itself.
     * **Label in name (2.5.3).** A `Button`'s visible text is exactly its
       `label`, which is its accessible name. A blank `label` is rejected,
       so no button is rendered without a name (4.1.2).
@@ -159,7 +199,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       A disabled button emits no `phx-*` attribute, and its events are also
       rejected on the server (`LiveViewNative.UI.Event`).
     * **Meaningful order (1.3.2, 2.4.3).** Document order, and so tab order,
-      is the widget tree's pre-order.
+      is the widget tree's pre-order. `Align` and `Center` move their one
+      child visually only; the stylesheet uses no `order` and no reversed
+      flex direction.
     * **Hotkeys (2.1.4, 4.1.2).** With a keymap, a `Button` bound to an
       action exposes its effective `:web` hotkey as `aria-keyshortcuts` and
       shows it in a `<kbd class="lvn-hotkey" aria-hidden="true">` hint. The
@@ -182,7 +224,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       1.4.3, 1.4.11, 1.4.1, 1.4.4, 1.4.10).** The stylesheet gives buttons a
       2px focus outline, colors with at least 4.5:1 for text and 3:1 for
       boundaries and the focus ring, a dashed border for disabled buttons,
-      sizes in `rem`, no fixed button height and wrapping rows. The hotkey
+      sizes in `rem`, no fixed button height and wrapping rows. Box layout
+      sizes are `rem`, a box `height` is a `min-height`, boxes have
+      `max-width: 100%`, and no box rule sets `overflow` or `outline`, so
+      focus outlines inside a box are never clipped. The hotkey
       hint inherits the label's color and size, has no opacity and sizes
       only in `em`, so its contrast and reflow are the label's.
 
@@ -200,8 +245,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `LiveViewNative.UI.App`
       delivers the HTML through LiveView's DOM patching, which matches
       elements by `id`.
-    * Decorative widgets (`aria-hidden`): R-020 to R-034. None of the four
-      core widgets is decorative.
+    * **Hotkeys for layout (2.1.4)** are not applicable: the box layout
+      widgets have no events and no actions.
     * A reusable check: `LiveViewNative.UI.Test.assert_accessible/1`. Dark
       mode and themes: R-029.
   """
@@ -235,7 +280,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           optional(:first_path) => Widget.path()
         }
 
-  @typedoc "Returned for a `Button` that has children."
+  @typedoc "Returned for a `Button` or a `Spacer` that has children."
   @type children_error :: %{
           path: Widget.path(),
           field: :children,
@@ -249,6 +294,40 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           field: :props,
           reason: :blank_label,
           prop: :label,
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for a negative size, padding, margin, border or radius, or a
+  `flex` below `1`, of a box layout widget.
+  """
+  @type range_error :: %{
+          path: Widget.path(),
+          field: :props,
+          reason: :out_of_range,
+          prop: atom(),
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for a `Container`, `Padding`, `Center`, `Align`, `SizedBox`,
+  `Expanded` or `Flexible` with more than one child.
+  """
+  @type too_many_children_error :: %{
+          path: Widget.path(),
+          field: :children,
+          reason: :too_many_children,
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for a `Spacer`, `Expanded` or `Flexible` that is the root or
+  whose parent is not a `Column` or a `Row`.
+  """
+  @type not_in_flex_parent_error :: %{
+          path: Widget.path(),
+          field: :type,
+          reason: :not_in_flex_parent,
           message: String.t()
         }
 
@@ -268,6 +347,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           | children_error()
           | action_error()
           | missing_id_error()
+          | range_error()
+          | too_many_children_error()
+          | not_in_flex_parent_error()
 
   @typedoc "Returned by `apply_ops/2` when the ops apply but leave an invalid tree."
   @type invalid_tree_error :: %{
@@ -286,6 +368,36 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # The Web binding for each declared event of a core widget.
   @dom_bindings %{{"Button", :on_press} => :"phx-click"}
 
+  # Box layout rules (docs/adr/R-020.md). The size props of a `Container`,
+  # in declaration order, which is also the order of `style` and of
+  # `:out_of_range` errors.
+  @size_props [
+    :padding,
+    :padding_x,
+    :padding_y,
+    :margin,
+    :margin_x,
+    :margin_y,
+    :width,
+    :height,
+    :border,
+    :radius
+  ]
+
+  # Range-checked props per type, in declaration order, with their minimum.
+  @range_props %{
+    "Container" => Enum.map(@size_props, &{&1, 0}),
+    "Padding" => [padding: 0, padding_x: 0, padding_y: 0],
+    "SizedBox" => [width: 0, height: 0],
+    "Spacer" => [flex: 1],
+    "Expanded" => [flex: 1],
+    "Flexible" => [flex: 1]
+  }
+
+  @single_child_types ~w(Container Padding Center Align SizedBox Expanded Flexible)
+  @flex_child_types ~w(Spacer Expanded Flexible)
+  @flex_parent_types ~w(Column Row)
+
   @doc """
   Renders `tree` from scratch and returns a new state.
 
@@ -296,8 +408,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   The tree is checked with `LiveViewNative.UI.WidgetDef.validate_tree/2`
   against `LiveViewNative.UI.Widgets.core/0`, then every `Button` is checked
-  for a blank `label`, for children and for its `action`, and every widget
-  with events for an `id`.
+  for a blank `label`, for children and for its `action`, every widget
+  with events for an `id`, and every box layout widget for the layout rules
+  (see "Layout rules" in the module documentation).
 
   Returns `{:ok, state}`, whose tree is `tree` as given, or
   `{:error, errors}`: the `validate_tree/2` errors unchanged, or these
@@ -312,7 +425,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `%{..., reason: :duplicate_action, first_path: first_path}` for an
   `action` an earlier widget already names, and `%{path: path, field:
   :events, reason: :missing_id, message: message}` for a widget with events
-  and no `id`.
+  and no `id`. Then the box layout errors: `%{path: path, field: :props,
+  reason: :out_of_range, prop: prop, message: message}` per negative size
+  or `flex` below `1`, in prop declaration order; `%{path: path, field:
+  :children, reason: :too_many_children, message: message}` for a
+  single-child widget with two or more children, or `:children_not_allowed`
+  for a `Spacer` with any child; and `%{path: path, field: :type, reason:
+  :not_in_flex_parent, message: message}` for a `Spacer`, `Expanded` or
+  `Flexible` that is not a direct child of a `Column` or `Row`.
 
   Raises `ArgumentError` for any other `opts`: another key, a repeated key,
   a value that is not a keyword list, or a `keymap` that is neither `nil`
@@ -460,7 +580,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp validate(tree, keymap) do
     with {:ok, filled} <- WidgetDef.validate_tree(tree, Widgets.core()) do
-      {errors, _seen} = node_errors(filled, [], {[], %{}}, keymap)
+      {errors, _seen} = node_errors(filled, [], {[], %{}}, keymap, nil)
 
       case Enum.reverse(errors) do
         [] -> {:ok, filled}
@@ -471,9 +591,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   # Collects the errors of every node in pre-order, prepended to `acc`. `seen`
   # maps each `action` string already named to the path of the first widget
-  # that named it. Per node: the `Button` checks, then the `action` checks,
-  # then `:missing_id`, then the children.
-  defp node_errors(%Widget{} = widget, path, {acc, seen}, keymap) do
+  # that named it. `parent` is the parent's type, or `nil` for the root. Per
+  # node: the `Button` checks, then the `action` checks, then `:missing_id`,
+  # then the box layout checks, then the children.
+  defp node_errors(%Widget{} = widget, path, {acc, seen}, keymap, parent) do
     acc = button_errors(widget, path, acc)
     {acc, seen} = action_errors(widget, path, {acc, seen}, keymap)
 
@@ -493,14 +614,93 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         acc
       end
 
+    acc = box_errors(widget, path, parent, acc)
+
     widget.children
     |> Enum.with_index()
     |> Enum.reduce({acc, seen}, fn {child, i}, state ->
-      node_errors(child, path ++ [i], state, keymap)
+      node_errors(child, path ++ [i], state, keymap, widget.type)
     end)
   end
 
-  defp node_errors(_text, _path, state, _keymap), do: state
+  defp node_errors(_text, _path, state, _keymap, _parent), do: state
+
+  # The box layout errors of one node (R-020), prepended to `acc`, in this
+  # order: `:out_of_range` per prop in declaration order, then
+  # `:too_many_children` or `:children_not_allowed`, then
+  # `:not_in_flex_parent`.
+  defp box_errors(%Widget{type: type, props: props, children: children}, path, parent, acc) do
+    acc =
+      @range_props
+      |> Map.get(type, [])
+      |> Enum.reduce(acc, fn {prop, min}, acc ->
+        case props do
+          %{^prop => value} when is_number(value) and value < min ->
+            [range_error(path, prop, min, value) | acc]
+
+          _in_range_or_unset ->
+            acc
+        end
+      end)
+
+    acc = child_count_errors(type, children, path, acc)
+
+    if type in @flex_child_types and parent not in @flex_parent_types do
+      where = if parent, do: "inside a #{parent}", else: "the root"
+
+      error = %{
+        path: path,
+        field: :type,
+        reason: :not_in_flex_parent,
+        message:
+          "a #{type} takes a share of the free space of its Column or Row, but it is " <>
+            "#{where}; place it directly in a Column or a Row"
+      }
+
+      [error | acc]
+    else
+      acc
+    end
+  end
+
+  defp child_count_errors(type, [_, _ | _] = children, path, acc)
+       when type in @single_child_types do
+    error = %{
+      path: path,
+      field: :children,
+      reason: :too_many_children,
+      message:
+        "a #{type} holds at most one child, got: #{length(children)}; wrap the children " <>
+          "in a Column or a Row"
+    }
+
+    [error | acc]
+  end
+
+  defp child_count_errors("Spacer", [_ | _], path, acc) do
+    error = %{
+      path: path,
+      field: :children,
+      reason: :children_not_allowed,
+      message:
+        "a Spacer is empty space and is hidden from screen readers, so it cannot hold " <>
+          "content; move the children out of the Spacer"
+    }
+
+    [error | acc]
+  end
+
+  defp child_count_errors(_type, _children, _path, acc), do: acc
+
+  defp range_error(path, prop, min, value) do
+    %{
+      path: path,
+      field: :props,
+      reason: :out_of_range,
+      prop: prop,
+      message: "#{inspect(prop)} must be #{min} or more, got: #{inspect(value)}"
+    }
+  end
 
   # The errors of one `Button`, prepended to `acc`: a blank label (no
   # accessible name, WCAG 4.1.2) and then children (WCAG 2.5.3).
@@ -677,6 +877,45 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     ["<button", attrs(attrs), ">", escape(props.label), hint, "</button>"]
   end
 
+  defp render_node(%Widget{type: "Container", props: props} = widget, keymap) do
+    class =
+      case props[:color] do
+        nil -> "lvn-container"
+        color -> "lvn-container lvn-container--#{color}"
+      end
+
+    box(widget, class, size_pairs(props, @size_props), [], keymap)
+  end
+
+  defp render_node(%Widget{type: "Padding", props: props} = widget, keymap) do
+    pairs = size_pairs(props, [:padding, :padding_x, :padding_y])
+    box(widget, "lvn-padding", pairs, [], keymap)
+  end
+
+  defp render_node(%Widget{type: "Center"} = widget, keymap) do
+    box(widget, "lvn-align lvn-align--center", [], [], keymap)
+  end
+
+  defp render_node(%Widget{type: "Align", props: props} = widget, keymap) do
+    box(widget, "lvn-align lvn-align--#{css_name(props.alignment)}", [], [], keymap)
+  end
+
+  defp render_node(%Widget{type: "SizedBox", props: props} = widget, keymap) do
+    box(widget, "lvn-sized-box", size_pairs(props, [:width, :height]), [], keymap)
+  end
+
+  defp render_node(%Widget{type: "Spacer", props: props} = widget, keymap) do
+    box(widget, "lvn-spacer", flex_pairs(props), ["aria-hidden": "true"], keymap)
+  end
+
+  defp render_node(%Widget{type: "Expanded", props: props} = widget, keymap) do
+    box(widget, "lvn-expanded", flex_pairs(props), [], keymap)
+  end
+
+  defp render_node(%Widget{type: "Flexible", props: props} = widget, keymap) do
+    box(widget, "lvn-flexible lvn-flexible--#{props.fit}", flex_pairs(props), [], keymap)
+  end
+
   defp container(tag, %Widget{id: id, children: children}, class, style, keymap) do
     [
       "<",
@@ -689,6 +928,39 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       ">"
     ]
   end
+
+  # A box layout `<div>` (R-020). `pairs` are `{custom_property, value}`
+  # strings, `nil` values dropped, joined with `;`; no pairs left means no
+  # `style`. `extra` is `[]` or `["aria-hidden": "true"]`, which goes
+  # before `style`, as in the exact `Spacer` output of docs/adr/R-020.md.
+  defp box(%Widget{id: id, children: children}, class, pairs, extra, keymap) do
+    style =
+      case for({property, value} <- pairs, value != nil, do: "#{property}:#{value}") do
+        [] -> nil
+        declarations -> Enum.join(declarations, ";")
+      end
+
+    [
+      "<div",
+      attrs([id: id, class: class] ++ extra ++ [style: style]),
+      ">",
+      Enum.map(children, &render_node(&1, keymap)),
+      "</div>"
+    ]
+  end
+
+  # `{"--lvn-<prop>", "<n/16>rem"}` for each of `names`, `nil` when unset.
+  defp size_pairs(props, names) do
+    for name <- names do
+      value = if props[name], do: "#{__rem__(props[name])}rem"
+      {"--lvn-#{css_name(name)}", value}
+    end
+  end
+
+  # The flex factor is a unitless integer; the default `1` is already filled.
+  defp flex_pairs(props), do: [{"--lvn-flex", Integer.to_string(props.flex)}]
+
+  defp css_name(atom), do: atom |> Atom.to_string() |> String.replace("_", "-")
 
   # `{aria_keyshortcuts, hint_iodata}` for a `Button`'s `action`, or
   # `{nil, []}` when there is no effective `:web` hotkey. Both values come
