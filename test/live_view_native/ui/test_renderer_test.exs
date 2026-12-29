@@ -72,6 +72,22 @@ defmodule LiveViewNative.UI.TestRendererTest do
       assert_raise ArgumentError, fn -> TestRenderer.render(w("Column"), :bad) end
       assert_raise ArgumentError, fn -> TestRenderer.render(w("Column"), [:defs]) end
     end
+
+    test "raises ArgumentError when :defs is not a list of widget definitions" do
+      assert_raise ArgumentError, fn -> TestRenderer.render(w("Column"), defs: :x) end
+      assert_raise ArgumentError, fn -> TestRenderer.render(w("Column"), defs: nil) end
+      assert_raise ArgumentError, fn -> TestRenderer.render(w("Column"), defs: [String]) end
+    end
+
+    test "returns the validator's error, without raising, for a tree that is not a widget" do
+      for tree <- [nil, "text", %{}] do
+        assert {:error, [_ | _]} = TestRenderer.render(tree, [])
+        assert TestRenderer.render(tree, []) == Widget.validate(tree)
+
+        assert TestRenderer.render(tree, defs()) ==
+                 WidgetDef.validate_tree(tree, TestWidgets.all())
+      end
+    end
   end
 
   describe "apply_ops/2" do
@@ -155,6 +171,31 @@ defmodule LiveViewNative.UI.TestRendererTest do
 
       for ops <- bad, s <- [state, focused] do
         assert {:error, %{reason: _}} = TestRenderer.apply_ops(s, ops), inspect(ops)
+      end
+    end
+
+    test "for an inserted widget that is malformed, with and without focus and defs" do
+      malformed = [
+        %Widget{type: "Text", children: :x},
+        %Widget{type: "Text", children: [:atom]},
+        %Widget{type: 1},
+        %Widget{type: "Button", props: :x}
+      ]
+
+      for opts <- [[], defs()], child <- malformed do
+        state = render!(w("Column", [id: "c"], [w("Text", id: "t")]), opts)
+        {:ok, focused} = TestRenderer.focus(state, "t")
+
+        for s <- [state, focused] do
+          # Diff.patch/2 rejects some malformed children itself
+          # (:invalid_child); the rest fail the final-tree validation.
+          assert {:error, %{reason: reason}} =
+                   TestRenderer.apply_ops(s, [{:insert, [1], child}]),
+                 inspect({opts, child})
+
+          assert reason in [:invalid_child, :invalid_tree],
+                 inspect({opts, child})
+        end
       end
     end
   end

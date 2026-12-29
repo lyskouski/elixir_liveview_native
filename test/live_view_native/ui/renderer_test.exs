@@ -29,6 +29,9 @@ defmodule LiveViewNative.UI.RendererTest do
         ops = Diff.diff(old, new)
         assert {:ok, state} = TestRenderer.apply_ops(state, ops), replay
         assert TestRenderer.tree(state) == new, replay
+        assert {:ok, fresh} = TestRenderer.render(new, []), replay
+        assert TestRenderer.tree(state) == TestRenderer.tree(fresh), replay
+        assert TestRenderer.text(state) == TestRenderer.text(fresh), replay
         assert List.last(TestRenderer.log(state)) == {:apply_ops, ops}, replay
       end
     end
