@@ -4,7 +4,7 @@ Status: Accepted
 
 Date: 2026-12-28
 
-Revised: 2026-12-29. Mobile is now offline first: Elixir runs on the device. The first version of this record had mobile apps connect to an Elixir server. The mobile WebView is served in-process, without a local web server, after a comparison with other WebView frameworks.
+Revised: 2026-12-29. Mobile is now offline first: Elixir runs on the device. The first version of this record had mobile apps connect to an Elixir server. The mobile WebView is served in-process, without a local web server, after a comparison with other WebView frameworks. The goal now requires a single code base for all platforms, see "One code base".
 
 Roadmap item: R-001. The pipeline's working record for this decision is `docs/adr/R-001.md`.
 
@@ -15,6 +15,8 @@ Roadmap item: R-001. The pipeline's working record for this decision is `docs/ad
 The goal is stated in `docs/ABOUT.md`, which takes priority over `README.md`:
 
 > The goal of the solution is to create framework on Elixir that will be similar to Kivy framework regarding the screen manipulation and powerful as Flutter (variations of components). That will help to create an application for desktop (Windows, Linux, macOS), mobile (iOS, Android), and Web.
+>
+> An application is written once. Desktop, mobile and Web are built from a single code base: the screens, components, application logic and tests are the same sources for every platform. The framework handles the differences between platforms. An application needs platform-specific code only when it chooses to use or adjust a feature of one platform.
 
 ### What the repository is today
 
@@ -31,6 +33,7 @@ The goal is stated in `docs/ABOUT.md`, which takes priority over `README.md`:
 3. Six targets must be covered by a small team. Writing a full renderer per platform from scratch is not affordable.
 4. Later roadmap items (R-002 onward) need fixed names and paths so they do not reopen these questions.
 5. Installed apps (desktop and mobile) must start and work without a network connection.
+6. An app must be written once and built for every platform from the same sources.
 
 ## Decision
 
@@ -43,13 +46,34 @@ Mobile gets there in two steps:
 1. **WebView first, in the way NativePHP for Mobile started.** The iOS or Android app is a thin shell that contains the Erlang/OTP runtime and the compiled Elixir app. It shows the app in the system WebView (`WKWebView` on iOS, `android.webkit.WebView` on Android) and answers the WebView's requests in-process, without opening a network port (see "How the mobile WebView is served"). It uses the same HTML renderer, widgets and tests as the Web and desktop. Device features go through a native bridge (R-068, R-069).
 2. **Native rendering second.** The widget tree is translated to SwiftUI and Jetpack markup for the existing clients, which talk to the Elixir app on the device instead of a remote server. An app can move to native rendering without changing its screens.
 
+**Every app has one code base.** One Mix project with one set of screens is built for all six platforms (see "One code base").
+
 Rejected or deferred alternatives, in short:
 
 - Native wxWidgets controls for desktop: deferred. It would be a third full renderer and could only be tested under a display. It can be added later as another `LiveViewNative.UI.Renderer` implementation.
 - Mobile clients that connect to a remote Elixir server: rejected as the default, because the app is unusable without a connection. This was the first version of this decision.
 - Native SwiftUI and Jetpack rendering as the first mobile step: deferred to step 2. It needs a second and third renderer before any app runs on a phone.
 - A Phoenix web server on a loopback port inside the mobile app: rejected for step 1. It is the simplest option and the elixir-desktop project uses it, but iOS can take the listening socket away while the app is suspended, other apps on the phone can reach the port, and it needs a token to stay safe.
+- A separate template or render module per platform, as LiveView Native does with `render_component` and a `format`: rejected for `LiveViewNative.UI` apps, because every screen would be written several times. It stays available to existing LiveView Native users.
 - A separate new framework and package: rejected. It throws away working, tested code and breaks current users.
+
+### One code base
+
+| Part of an app | Written once | May differ per platform |
+|---|---|---|
+| Screens, components, events and navigation | Yes. Screens are `LiveViewNative.UI` widget trees and contain no HTML, SwiftUI, Jetpack or `:wx` code | Optional overrides, always with a default that works everywhere (R-049) |
+| Layout | Yes. Adaptive widgets react to the available space and input type, not to the platform's name (R-093) | Safe areas and window controls, handled by the framework |
+| Application logic and data access | Yes. The storage API is the same wherever the data is kept (R-073, R-076) | Where the data is kept |
+| Device features | One Elixir API per feature (R-067) | The implementation, in the framework or in an extension |
+| App name, identifier, version, icon and permissions | Declared once in the project (R-092) | Signing and store settings |
+| Tests and UI scenarios | Yes. The same scenarios run on each platform (R-081 to R-084) | The driver that runs them |
+
+Rules:
+
+- A screen that uses no override must work on every platform. A feature that a platform lacks reports `:unsupported`, and the screen still works.
+- Platform code belongs in the framework, in its shells under native/, or in an extension that implements a `LiveViewNative.UI.Native` contract. It never belongs in a screen.
+- An app must not assume where Elixir runs. On desktop and mobile there is one user and Elixir is on the device. On the Web, one server runs the app for many users at once, so data and processes are always scoped to a user or a session, and a storage call can be answered later by the browser.
+- `mix ui.check` (R-094) finds violations of these rules.
 
 ### How the mobile WebView is served
 
@@ -134,6 +158,7 @@ flowchart LR
 
 **Positive**
 
+- An app is written, tested and fixed once for all six platforms.
 - Installed apps are offline first: they start and work without a network, answer without a round trip to a server, and keep their data on the device.
 - The Web, desktop and the first mobile step share one renderer, one theme and one set of snapshot tests. Every widget that works on the Web can run on a phone before any native renderer exists.
 - In mobile step 1 no port is open, so no other app can connect, no token is needed, and there is no listening socket for iOS to take away.
@@ -145,6 +170,8 @@ flowchart LR
 
 **Negative**
 
+- A component can only offer what every platform can do or replace with a fallback. Features of one platform need an override or an extension.
+- App code has to work both for one user on a device and for many users on a server. This rules out shortcuts such as global state in a single process.
 - Desktop UI is web-rendered inside a WebView, not built from native wx controls. Look, feel and the accessibility tree come from the WebView.
 - Until step 2, the same is true of mobile: a WebView app can feel less native than SwiftUI or Jetpack views.
 - Desktop runs a local HTTP endpoint. Its safety depends on binding to loopback and on the per-launch token (R-038).

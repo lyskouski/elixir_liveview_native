@@ -1,1 +1,3 @@
 The goal of the solution is to create framework on Elixir that will be similar to Kivy framework regarding the screen manipulation and powerful as Flutter (variations of components). That will help to create an application for desktop (Windows, Linux, macOS), mobile (iOS, Android), and Web.
+
+An application is written once. Desktop, mobile and Web are built from a single code base: the screens, components, application logic and tests are the same sources for every platform. The framework handles the differences between platforms. An application needs platform-specific code only when it chooses to use or adjust a feature of one platform.
