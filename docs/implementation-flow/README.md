@@ -21,6 +21,7 @@
 - [R-021: stack layout widgets `Stack`, `Positioned` and `Wrap`](R-021.md)
 - [R-022: scrolling lists, `ScrollView` and `ListView` with items backed by LiveView streams](R-022.md)
 - [R-023: `GridView` with fixed column count and max item extent layouts](R-023.md)
+- [R-093: `Adaptive` and `SafeArea`, one screen for phone, tablet and desktop sizes](R-093.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
 - [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)

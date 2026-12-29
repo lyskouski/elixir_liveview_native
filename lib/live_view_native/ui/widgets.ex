@@ -39,15 +39,24 @@ defmodule LiveViewNative.UI.Widgets do
       items, given as children or built from a LiveView stream.
     * `LiveViewNative.UI.Widgets.GridView` (`"GridView"`): keyed items in a
       fixed number of columns or in as many columns as fit.
+    * `LiveViewNative.UI.Widgets.Adaptive` (`"Adaptive"`): several layouts
+      of the same content, of which the one chosen for the screen's width
+      class and input type is shown.
+    * `LiveViewNative.UI.Widgets.AdaptiveLayout` (`"AdaptiveLayout"`): one
+      layout of an `Adaptive`, with its conditions.
+    * `LiveViewNative.UI.Widgets.SafeArea` (`"SafeArea"`): one child padded
+      clear of the notch and system bars.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
   renderer that accepts definitions. Later widget items (R-024 to R-034)
   extend `core/0` and the renderers' mappings. See `docs/adr/R-007.md`,
-  `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md` and
-  `docs/adr/R-023.md`.
+  `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
+  `docs/adr/R-023.md` and `docs/adr/R-093.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
+    Adaptive,
+    AdaptiveLayout,
     Align,
     Button,
     Center,
@@ -60,6 +69,7 @@ defmodule LiveViewNative.UI.Widgets do
     Padding,
     Positioned,
     Row,
+    SafeArea,
     ScrollView,
     SizedBox,
     Spacer,
@@ -92,7 +102,10 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.Wrap,
         LiveViewNative.UI.Widgets.ScrollView,
         LiveViewNative.UI.Widgets.ListView,
-        LiveViewNative.UI.Widgets.GridView
+        LiveViewNative.UI.Widgets.GridView,
+        LiveViewNative.UI.Widgets.Adaptive,
+        LiveViewNative.UI.Widgets.AdaptiveLayout,
+        LiveViewNative.UI.Widgets.SafeArea
       ]
 
   """
@@ -116,6 +129,9 @@ defmodule LiveViewNative.UI.Widgets do
       Wrap,
       ScrollView,
       ListView,
-      GridView
+      GridView,
+      Adaptive,
+      AdaptiveLayout,
+      SafeArea
     ]
 end

@@ -41,6 +41,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `ScrollView` | `<div class="lvn-scroll-view lvn-scroll-view--<direction>" role="group" aria-label="<label>" tabindex="0">…children…</div>` | `height` → `style="--lvn-height:<n/16>rem"` |
   | `ListView` | `<ul class="lvn-list-view" role="list" aria-label="<label>">` and per child `<li id="<child id>" class="lvn-list-view__item">…child without its id…</li>` | `height` → class `lvn-list-view--scroll`; `spacing`, `height` → `--lvn-spacing`, `--lvn-height` in `style`; bound `on_select` → each child inside `<button class="lvn-list-view__select" type="button" value="<child id>" phx-click="<handler>" phx-value-lvn_widget="<list id>" phx-value-lvn_event="on_select">`; `stream` → `phx-update="stream"` and no children (filled by `LiveViewNative.UI.App`) |
   | `GridView` | `<ul class="lvn-grid-view lvn-grid-view--<columns\\|extent>" role="list" aria-label="<label>">` and per child `<li id="<child id>" class="lvn-grid-view__item">…child without its id…</li>` | `columns: n` → class `lvn-grid-view--columns` and `--lvn-columns:<n>`; `max_item_extent: n` → class `lvn-grid-view--extent` and `--lvn-max-extent:<n/16>rem`; `spacing`, `run_spacing` → `--lvn-spacing`, `--lvn-run-spacing`; all in `style`, in this order, only when set |
+  | `Adaptive` | `<div id="<id>" class="lvn-adaptive" data-lvn-width="<compact\\|medium\\|expanded>" data-lvn-input="<touch\\|pointer>">…chosen layout only…</div>` | the width class and input of the `environment:` option; layouts that are not chosen are not rendered at all |
+  | `AdaptiveLayout` | `<div class="lvn-adaptive-layout">…child…</div>` | none (`min_width` and `input` only choose the layout) |
+  | `SafeArea` | `<div class="lvn-safe-area">…child…</div>` | each of `top`, `right`, `bottom`, `left` set to `false` → class `lvn-safe-area--no-<edge>`, in this order; `minimum: n` above `0` → `style="--lvn-safe-minimum:<n/16>rem"` |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-hotkey`,
@@ -62,19 +65,23 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-scroll-view--vertical`, `lvn-scroll-view--horizontal`,
   `lvn-list-view`, `lvn-list-view--scroll`, `lvn-list-view__item`,
   `lvn-list-view__select`, `lvn-grid-view`, `lvn-grid-view--columns`,
-  `lvn-grid-view--extent` and `lvn-grid-view__item`.
+  `lvn-grid-view--extent`, `lvn-grid-view__item`, `lvn-adaptive`,
+  `lvn-adaptive-layout`, `lvn-safe-area`, `lvn-safe-area--no-top`,
+  `lvn-safe-area--no-right`, `lvn-safe-area--no-bottom` and
+  `lvn-safe-area--no-left`.
 
   Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
   `--lvn-padding-y`, `--lvn-margin`, `--lvn-margin-x`, `--lvn-margin-y`,
   `--lvn-width`, `--lvn-height`, `--lvn-border`, `--lvn-radius`,
   `--lvn-flex`, `--lvn-top`, `--lvn-bottom`, `--lvn-start`, `--lvn-end`,
   `--lvn-run-spacing`, `--lvn-columns` (a unitless integer, like
-  `--lvn-flex`) and `--lvn-max-extent`, plus the color token
-  `--lvn-color-surface`. `ScrollView` and `ListView` reuse `--lvn-height`
-  and `--lvn-spacing`; `GridView` reuses `--lvn-spacing` and
-  `--lvn-run-spacing`. The stylesheet's `--lvn-base-text` and
-  `--lvn-base-focus` are internal. See `docs/adr/R-020.md`,
-  `docs/adr/R-021.md`, `docs/adr/R-022.md` and `docs/adr/R-023.md`.
+  `--lvn-flex`), `--lvn-max-extent` and `--lvn-safe-minimum`, plus the
+  color token `--lvn-color-surface`. `ScrollView` and `ListView` reuse
+  `--lvn-height` and `--lvn-spacing`; `GridView` reuses `--lvn-spacing` and
+  `--lvn-run-spacing`. The stylesheet's `--lvn-base-text`,
+  `--lvn-base-focus` and `--lvn-safe-inset-top|right|bottom|left` are
+  internal. See `docs/adr/R-020.md`, `docs/adr/R-021.md`,
+  `docs/adr/R-022.md`, `docs/adr/R-023.md` and `docs/adr/R-093.md`.
 
   ### Screen transitions
 
@@ -103,7 +110,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
     * **Attributes** come in a fixed order, `id`, `class`, `type`, `role`,
       `aria-label`, `tabindex`, `value`, `disabled`, `aria-hidden`,
-      `style`, `aria-keyshortcuts`, `phx-update`, `phx-click`,
+      `style`, `data-lvn-width`, `data-lvn-input`, `aria-keyshortcuts`,
+      `phx-update`, `phx-click`,
       `phx-value-lvn_widget`, `phx-value-lvn_event`, each only when
       present. Values are
       double-quoted. `disabled` is written as the bare word.
@@ -188,7 +196,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       and `spacing` and `run_spacing` `0` or more (`:out_of_range`); and
       exactly one of `columns` and `max_item_extent` must be set
       (`:invalid_grid_layout`, with `field: :props`, right after
-      `:not_in_stack`).
+      `:not_in_stack`). `docs/adr/R-093.md` adds: an `AdaptiveLayout` or a
+      `SafeArea` holds at most one child (`:too_many_children`); a
+      `SafeArea` `minimum` must be `0` or more (`:out_of_range`); a
+      `ListView` with `stream` set inside an `AdaptiveLayout` is
+      `:stream_in_adaptive`, and an `Adaptive` or `AdaptiveLayout` inside a
+      stream item is `:adaptive_in_stream_item`, both after
+      `:events_in_stream_item`; and the structure rules of
+      `LiveViewNative.UI.Adaptive.resolve/2`, checked once every other
+      rule passes.
 
   The styles for these classes are in
   `priv/static/live_view_native_ui.css`; `stylesheet_path/0` returns its
@@ -339,6 +355,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       columns and items with `min-width: 0` and `overflow-wrap: anywhere`,
       and its `max_item_extent` layout drops to one full-width column on
       a narrow screen, so it never scrolls sideways at 320 CSS pixels.
+    * **Adaptive layouts and safe areas (1.3.1, 1.3.4, 1.4.4, 1.4.10,
+      2.1.1, 2.1.4, 2.4.3, 2.4.7, 4.1.2).** `Adaptive`, `AdaptiveLayout`
+      and `SafeArea` are `<div>`s with no `role`, `aria-*` or `tabindex`.
+      Only the chosen layout is rendered, so layouts that are not chosen
+      never reach a screen reader and hold no hidden control. The same
+      `id` and `action` may be used in every layout, so the `LvnEnvironment`
+      hook can put focus back on the same control after a switch, and its
+      hotkey keeps working. Selection reads width class and input only,
+      never orientation, and 320 CSS pixels is `:compact`. The stylesheet
+      rules for them set no color, background, overflow, outline, order or
+      display; `minimum` is in `rem`. See `docs/adr/R-093.md`.
     * **Hotkeys for lists (2.1.4).** `ScrollView`, `ListView` and
       `GridView` have no `action` prop, because a hotkey can't name one
       item of a changing list. A `Button` with `action` inside a
@@ -376,17 +403,22 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @behaviour LiveViewNative.UI.Renderer
 
-  alias LiveViewNative.UI.{Diff, Transition, Widget, WidgetDef, Widgets}
+  alias LiveViewNative.UI.{Adaptive, Diff, Environment, Transition, Widget, WidgetDef, Widgets}
   alias LiveViewNative.UI.Action.Keymap
   alias LiveViewNative.UI.Transition.{FadeTransition, SlideTransition, SwapTransition}
 
-  defstruct tree: nil, html: "", keymap: nil
+  defstruct tree: nil, html: "", keymap: nil, environment: %Environment{}
 
   @typedoc """
   The renderer state: the tree as given or patched, its HTML, and the keymap
-  it was rendered with, which `apply_ops/2` reuses.
+  and environment it was rendered with, which `apply_ops/2` reuses.
   """
-  @type t :: %__MODULE__{tree: Widget.t(), html: String.t(), keymap: Keymap.t() | nil}
+  @type t :: %__MODULE__{
+          tree: Widget.t(),
+          html: String.t(),
+          keymap: Keymap.t() | nil,
+          environment: Environment.t()
+        }
 
   @typedoc """
   Returned for a `Button` whose `action` cannot be used: `:unknown_action`
@@ -523,10 +555,38 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           message: String.t()
         }
 
+  @typedoc """
+  Returned for an `Adaptive` or `AdaptiveLayout` inside a stream item of a
+  `ListView` (`field: :type`). Stream items are rendered once and never
+  resolved again, so a layout could not follow the screen size.
+  """
+  @type adaptive_in_stream_item_error :: %{
+          path: Widget.path(),
+          field: :type,
+          reason: :adaptive_in_stream_item,
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for a `ListView` with `stream` set anywhere inside an
+  `AdaptiveLayout`. A layout switch would replace the stream container,
+  and the server keeps no stream items to fill the new one.
+  """
+  @type stream_in_adaptive_error :: %{
+          path: Widget.path(),
+          field: :props,
+          reason: :stream_in_adaptive,
+          prop: :stream,
+          message: String.t()
+        }
+
   @typedoc "A `render/2` error."
   @type render_error ::
           Widget.error()
           | WidgetDef.error()
+          | Adaptive.error()
+          | adaptive_in_stream_item_error()
+          | stream_in_adaptive_error()
           | blank_label_error()
           | children_error()
           | action_error()
@@ -584,17 +644,28 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     "Wrap" => [spacing: 0, run_spacing: 0],
     "ScrollView" => [height: 0],
     "ListView" => [spacing: 0, height: 0],
-    "GridView" => [columns: 1, max_item_extent: 1, spacing: 0, run_spacing: 0]
+    "GridView" => [columns: 1, max_item_extent: 1, spacing: 0, run_spacing: 0],
+    "SafeArea" => [minimum: 0]
   }
 
   # Scrolling lists (docs/adr/R-022.md). The context of a node while its
   # errors are collected: the parent's type, whether it is an item of a
   # static `ListView` (and so needs an `id`), whether it is inside an item
-  # of a `ListView` that binds `on_select` (so inside a button), and
-  # whether it is inside a stream item.
-  @root_ctx %{parent: nil, list_item?: false, select_item?: false, stream_item?: false}
+  # of a `ListView` that binds `on_select` (so inside a button), whether
+  # it is inside a stream item, and whether it is inside an
+  # `AdaptiveLayout` (docs/adr/R-093.md, D6).
+  @root_ctx %{
+    parent: nil,
+    list_item?: false,
+    select_item?: false,
+    stream_item?: false,
+    in_adaptive?: false
+  }
 
-  @single_child_types ~w(Container Padding Center Align SizedBox Expanded Flexible Positioned)
+  @single_child_types ~w(Container Padding Center Align SizedBox Expanded Flexible Positioned
+                         AdaptiveLayout SafeArea)
+
+  @safe_edges [:top, :right, :bottom, :left]
   @flex_child_types ~w(Spacer Expanded Flexible)
   @flex_parent_types ~w(Column Row)
 
@@ -661,21 +732,45 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   or neither of `columns` and `max_item_extent`, right after
   `:not_in_stack`.
 
+  Adaptive layouts and safe areas (`docs/adr/R-093.md`) add the option
+  `environment:`, a `%LiveViewNative.UI.Environment{}` (default
+  `LiveViewNative.UI.Environment.default/0`). The whole tree, every layout
+  included, is checked first, so an error never depends on the
+  environment. Then `LiveViewNative.UI.Adaptive.resolve/2` keeps only the
+  chosen layout of every `Adaptive`, and only that layout is rendered; its
+  structure errors (`:missing_id`, `:invalid_adaptive_child`,
+  `:missing_default_layout`, `:multiple_default_layouts`,
+  `:duplicate_layout_conditions`, `:not_in_adaptive`) are returned when the
+  checks above pass. The checks add: `:out_of_range` for a negative
+  `SafeArea` `minimum`; `:too_many_children` for an `AdaptiveLayout` or a
+  `SafeArea` with two or more children; and `%{path: path, field: :props,
+  reason: :stream_in_adaptive, prop: :stream, message: message}` for a
+  `ListView` with `stream` set inside an `AdaptiveLayout`, right after
+  `:events_in_stream_item`. `render_list_item/3` adds `%{path: path, field:
+  :type, reason: :adaptive_in_stream_item, message: message}` for an
+  `Adaptive` or `AdaptiveLayout` inside a stream item. `:duplicate_action`
+  is checked per layout: the same `action` may be named once in each
+  layout of one `Adaptive`.
+
   Raises `ArgumentError` for any other `opts`: another key, a repeated key,
-  a value that is not a keyword list, or a `keymap` that is neither `nil`
-  nor a `%LiveViewNative.UI.Action.Keymap{}`.
+  a value that is not a keyword list, a `keymap` that is neither `nil`
+  nor a `%LiveViewNative.UI.Action.Keymap{}`, or an `environment` that is
+  not a valid `%LiveViewNative.UI.Environment{}`.
   """
   @impl LiveViewNative.UI.Renderer
   @spec render(Widget.t(), keyword()) :: {:ok, t()} | {:error, [render_error(), ...]}
   def render(tree, opts) do
-    keymap = check_opts!(opts)
+    {keymap, environment} = check_opts!(opts)
 
-    case validate(tree, keymap) do
-      {:ok, filled} ->
-        {:ok, %__MODULE__{tree: tree, html: to_html(filled, keymap), keymap: keymap}}
-
-      {:error, _errors} = error ->
-        error
+    with {:ok, filled} <- validate(tree, keymap),
+         {:ok, resolved} <- Adaptive.resolve(filled, environment) do
+      {:ok,
+       %__MODULE__{
+         tree: tree,
+         html: to_html(resolved, keymap, environment),
+         keymap: keymap,
+         environment: environment
+       }}
     end
   end
 
@@ -683,8 +778,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   Applies `ops` in list order and returns the new state.
 
   Uses `LiveViewNative.UI.Diff.patch/2`, then checks the final tree the same
-  way `render/2` does, and renders it with the keymap the state was
-  rendered with.
+  way `render/2` does, resolves it with the environment the state was
+  rendered with and renders it with the state's keymap.
 
   Returns the `patch/2` error unchanged when an op cannot be applied, and
   `{:error, %{op: nil, index: nil, reason: :invalid_tree, errors: errors,
@@ -693,14 +788,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   """
   @impl LiveViewNative.UI.Renderer
   @spec apply_ops(t(), [Diff.op()]) :: {:ok, t()} | {:error, error()}
-  def apply_ops(%__MODULE__{tree: tree, keymap: keymap}, ops) do
+  def apply_ops(%__MODULE__{tree: tree, keymap: keymap, environment: environment} = state, ops) do
     with {:ok, new_tree} <- Diff.patch(tree, ops) do
-      case validate(new_tree, keymap) do
-        {:ok, filled} ->
-          {:ok, %__MODULE__{tree: new_tree, html: to_html(filled, keymap), keymap: keymap}}
-
-        {:error, errors} ->
-          {:error, invalid_tree(errors)}
+      with {:ok, filled} <- validate(new_tree, keymap),
+           {:ok, resolved} <- Adaptive.resolve(filled, environment) do
+        {:ok, %{state | tree: new_tree, html: to_html(resolved, keymap, environment)}}
+      else
+        {:error, errors} -> {:error, invalid_tree(errors)}
       end
     end
   end
@@ -747,7 +841,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   @spec render_list_item(Widget.t(), Widget.t() | term(), keyword()) ::
           {:ok, iodata()} | {:error, [render_error(), ...]}
   def render_list_item(%Widget{type: "ListView"} = list, item, opts) do
-    keymap = check_opts!(opts, "render_list_item/3")
+    {keymap, _environment} = check_opts!(opts, "render_list_item/3")
     ctx = %{@root_ctx | parent: "ListView", list_item?: true, stream_item?: true}
     ctx = %{ctx | select_item?: is_map(list.events) and is_map_key(list.events, :on_select)}
 
@@ -771,10 +865,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # without such a list gives `[html(state)]`. Read by
   # `LiveViewNative.UI.App` (docs/adr/R-022.md, D4).
   @spec __segments__(t()) :: [String.t() | {:stream, map()}, ...]
-  def __segments__(%__MODULE__{tree: tree, html: html, keymap: keymap}) do
+  def __segments__(%__MODULE__{tree: tree, html: html, keymap: keymap} = state) do
     if stream_list?(tree) do
       {:ok, filled} = validate(tree, keymap)
-      filled |> render_node(keymap) |> segments()
+      {:ok, resolved} = Adaptive.resolve(filled, state.environment)
+      resolved |> mark_adaptive(state.environment) |> render_node(keymap) |> segments()
     else
       [html]
     end
@@ -862,16 +957,46 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   # Options and validation
 
-  # Returns the keymap (or nil). `[]` and `[keymap: nil]` are the same.
-  defp check_opts!(opts, fun \\ "render/2")
-  defp check_opts!([], _fun), do: nil
-  defp check_opts!([keymap: nil], _fun), do: nil
-  defp check_opts!([keymap: %Keymap{} = keymap], _fun), do: keymap
+  # Returns `{keymap, environment}`. `[]` and `[keymap: nil]` are the same.
+  # Each of `:keymap` and `:environment` may appear once, in any order.
+  defp check_opts!(opts, fun \\ "render/2") do
+    keys = if is_list(opts) and Keyword.keyword?(opts), do: Keyword.keys(opts), else: nil
 
-  defp check_opts!(opts, fun) do
+    with [_ | _] = keys <- keys || [:invalid],
+         [] <- keys -- [:keymap, :environment],
+         true <- length(Enum.uniq(keys)) == length(keys),
+         {:ok, keymap} <- check_keymap(Keyword.get(opts, :keymap)),
+         {:ok, environment} <- check_environment(Keyword.get(opts, :environment)) do
+      {keymap, environment}
+    else
+      [] when opts == [] -> {nil, Environment.default()}
+      _invalid -> raise_opts!(opts, fun)
+    end
+  end
+
+  defp check_keymap(nil), do: {:ok, nil}
+  defp check_keymap(%Keymap{} = keymap), do: {:ok, keymap}
+  defp check_keymap(_other), do: :error
+
+  # A struct whose fields `Environment.new/1` would reject is as wrong as any
+  # other value (docs/adr/R-093.md, D5).
+  defp check_environment(nil), do: {:ok, Environment.default()}
+
+  defp check_environment(%Environment{width: width, input: input, insets: insets} = env) do
+    case Environment.new(width: width, input: input, insets: insets) do
+      {:ok, ^env} -> {:ok, env}
+      _invalid -> :error
+    end
+  end
+
+  defp check_environment(_other), do: :error
+
+  defp raise_opts!(opts, fun) do
     raise ArgumentError,
-          "#{inspect(__MODULE__)}.#{fun} takes no options other than :keymap, expected [] " <>
-            "or [keymap: %LiveViewNative.UI.Action.Keymap{} | nil], got: #{inspect(opts)}"
+          "#{inspect(__MODULE__)}.#{fun} takes no options other than :keymap and " <>
+            ":environment, expected a keyword list with at most one keymap: " <>
+            "%LiveViewNative.UI.Action.Keymap{} | nil and at most one environment: " <>
+            "%LiveViewNative.UI.Environment{}, got: #{inspect(opts)}"
   end
 
   defp validate(tree, keymap) do
@@ -907,13 +1032,28 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     acc = box_errors(widget, path, ctx.parent, acc)
     acc = grid_errors(widget, path, acc)
     acc = item_errors(widget, path, ctx, acc)
+    acc = adaptive_errors(widget, path, ctx, acc)
     child_ctx = child_ctx(widget, ctx)
 
-    widget.children
-    |> Enum.with_index()
-    |> Enum.reduce({acc, seen}, fn {child, i}, state ->
-      node_errors(child, path ++ [i], state, keymap, child_ctx)
-    end)
+    case widget.type do
+      # Each layout of an `Adaptive` starts from the same `seen` map, so one
+      # action may be named once per layout (docs/adr/R-093.md, D3). The
+      # maps are merged afterwards, keeping the first path of each action.
+      "Adaptive" ->
+        widget.children
+        |> Enum.with_index()
+        |> Enum.reduce({acc, seen}, fn {child, i}, {acc, merged} ->
+          {acc, child_seen} = node_errors(child, path ++ [i], {acc, seen}, keymap, child_ctx)
+          {acc, Map.merge(child_seen, merged)}
+        end)
+
+      _other ->
+        widget.children
+        |> Enum.with_index()
+        |> Enum.reduce({acc, seen}, fn {child, i}, state ->
+          node_errors(child, path ++ [i], state, keymap, child_ctx)
+        end)
+    end
   end
 
   # A text item of a static `ListView` or a `GridView` has no `id`, so it
@@ -949,7 +1089,50 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp child_ctx(%Widget{type: "GridView"}, ctx),
     do: %{ctx | parent: "GridView", list_item?: true}
 
+  # Everything below an `AdaptiveLayout` may be replaced by a layout switch
+  # (docs/adr/R-093.md, D6).
+  defp child_ctx(%Widget{type: "AdaptiveLayout"}, ctx),
+    do: %{ctx | parent: "AdaptiveLayout", list_item?: false, in_adaptive?: true}
+
   defp child_ctx(%Widget{type: type}, ctx), do: %{ctx | parent: type, list_item?: false}
+
+  # `:adaptive_in_stream_item` and then `:stream_in_adaptive` of one node,
+  # prepended to `acc` (docs/adr/R-093.md, D6).
+  defp adaptive_errors(%Widget{type: type, props: props}, path, ctx, acc) do
+    acc =
+      if ctx.stream_item? and type in ["Adaptive", "AdaptiveLayout"] do
+        error = %{
+          path: path,
+          field: :type,
+          reason: :adaptive_in_stream_item,
+          message:
+            "an #{type} can't be used inside a stream item, because stream items are " <>
+              "rendered once and never re-resolved; choose the layout outside the ListView"
+        }
+
+        [error | acc]
+      else
+        acc
+      end
+
+    if ctx.in_adaptive? and type == "ListView" and is_binary(props[:stream]) do
+      error = %{
+        path: path,
+        field: :props,
+        reason: :stream_in_adaptive,
+        prop: :stream,
+        message:
+          "a ListView with :stream #{inspect(props[:stream])} can't be inside an " <>
+            "AdaptiveLayout, because a layout switch would replace the list and the server " <>
+            "keeps no stream items to fill it again; put the stream ListView outside the " <>
+            "Adaptive"
+      }
+
+      [error | acc]
+    else
+      acc
+    end
+  end
 
   # The widget named in a `:missing_id` message for an item.
   defp item_owner("GridView"), do: "GridView"
@@ -1392,8 +1575,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # A tree without a stream-mode `ListView` takes the plain path; otherwise
   # the iodata holds `{:stream_list, list, attrs}` markers (see
   # `segments/1`), each written as an empty `<ul>`.
-  defp to_html(tree, keymap) do
-    iodata = render_node(tree, keymap)
+  defp to_html(tree, keymap, environment) do
+    iodata = tree |> mark_adaptive(environment) |> render_node(keymap)
 
     if stream_list?(tree) do
       iodata |> segments() |> Enum.map(&segment_html/1) |> IO.iodata_to_binary()
@@ -1401,6 +1584,22 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       IO.iodata_to_binary(iodata)
     end
   end
+
+  # Gives every `Adaptive` of a resolved tree the environment's width class
+  # and input, under internal prop keys that no widget definition declares,
+  # so its `render_node/2` clause can write `data-lvn-width` and
+  # `data-lvn-input`. Only the renderer's private copy is marked; the
+  # state keeps the tree as given.
+  defp mark_adaptive(%Widget{type: "Adaptive", children: children} = widget, environment) do
+    props = %{__lvn_width__: environment.width_class, __lvn_input__: environment.input}
+    %{widget | props: props, children: Enum.map(children, &mark_adaptive(&1, environment))}
+  end
+
+  defp mark_adaptive(%Widget{children: children} = widget, environment) do
+    %{widget | children: Enum.map(children, &mark_adaptive(&1, environment))}
+  end
+
+  defp mark_adaptive(text, _environment), do: text
 
   defp stream_list?(%Widget{type: "ListView", props: %{stream: stream}}) when is_binary(stream),
     do: true
@@ -1517,6 +1716,37 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         "lvn-wrap--cross-#{props.cross_alignment}"
 
     box(widget, class, size_pairs(props, [:spacing, :run_spacing]), [], keymap)
+  end
+
+  # Adaptive layouts and safe areas (docs/adr/R-093.md, D6). The tree is
+  # already resolved, so an `Adaptive` holds only the chosen layout.
+  defp render_node(%Widget{type: "Adaptive", props: props} = widget, keymap) do
+    attrs = [
+      id: widget.id,
+      class: "lvn-adaptive",
+      "data-lvn-width": Atom.to_string(props.__lvn_width__),
+      "data-lvn-input": Atom.to_string(props.__lvn_input__)
+    ]
+
+    ["<div", attrs(attrs), ">", Enum.map(widget.children, &render_node(&1, keymap)), "</div>"]
+  end
+
+  defp render_node(%Widget{type: "AdaptiveLayout"} = widget, keymap) do
+    box(widget, "lvn-adaptive-layout", [], [], keymap)
+  end
+
+  defp render_node(%Widget{type: "SafeArea", props: props} = widget, keymap) do
+    class =
+      Enum.join(
+        [
+          "lvn-safe-area"
+          | for(edge <- @safe_edges, !props[edge], do: "lvn-safe-area--no-#{edge}")
+        ],
+        " "
+      )
+
+    minimum = if props.minimum > 0, do: "#{__rem__(props.minimum)}rem"
+    box(widget, class, [{"--lvn-safe-minimum", minimum}], [], keymap)
   end
 
   defp render_node(%Widget{type: "ScrollView", props: props} = widget, keymap) do

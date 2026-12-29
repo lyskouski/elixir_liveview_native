@@ -45,15 +45,18 @@ defmodule LiveViewNative.UI.Test do
 
     * a `%Phoenix.LiveViewTest.View{}` of a LiveView that uses
       `LiveViewNative.UI.App`. The helpers see the same tree the app renders
-      and decodes events against: validated, with prop defaults filled in
-      and with disabled actions applied. Every helper works on it.
+      and decodes events against: validated, with prop defaults filled in,
+      with disabled actions applied and with only the chosen layout of each
+      `Adaptive` (change the screen size with `set_environment/2`). Every
+      helper works on it.
       `assert_accessible/2` and `accessibility_problems/2` also use the
       app's `:widgets` and the keymap from its
       `c:LiveViewNative.UI.App.keymap/1`, and take no options.
     * a `%LiveViewNative.UI.TestRenderer{}` state. `find/2`,
       `assert_widget/2`, `assert_accessible/2` and `accessibility_problems/2`
-      work on it, and they see the tree exactly as given to
-      `LiveViewNative.UI.TestRenderer.render/2`, without defaults. The
+      work on it, and they see `LiveViewNative.UI.TestRenderer.tree/1`: the
+      tree as given to `LiveViewNative.UI.TestRenderer.render/2`, without
+      defaults, with only the chosen layout of each `Adaptive`. The
       accessibility checks need the state's `:defs`. A renderer state has
       no app, so the hotkey checks run only with the `keymap:` option (a
       `%LiveViewNative.UI.Action.Keymap{}` or `nil`, the default). A
@@ -448,6 +451,55 @@ defmodule LiveViewNative.UI.Test do
     view
     |> Phoenix.LiveViewTest.render_hook(widget.events.on_change, __change_params__(id, text))
     |> result(view)
+  end
+
+  @doc """
+  Reports a new screen size and input type to a running UI App, the way
+  the `LvnEnvironment` hook of a browser does.
+
+  `opts` must be exactly `width:` (a non-negative number of logical
+  pixels) and `input:` (`:touch` or `:pointer`), in any order. It sends
+  `"lvn:environment"` with `%{"width" => width, "input" => "touch" |
+  "pointer"}` through `Phoenix.LiveViewTest.render_hook/3`, so the app
+  re-renders with the layouts chosen for that size, and the other helpers
+  then see that layout. Returns `view`.
+
+  Insets are not accepted, because a browser never sends them; use
+  `LiveViewNative.UI.TestRenderer.render/2` with an `:environment` built by
+  `LiveViewNative.UI.Environment.new/1` to test them. See
+  `docs/adr/R-093.md`.
+
+  Raises `ArgumentError` for any other `opts`, and for a target that is not
+  a UI App view.
+
+      view
+      |> set_environment(width: 1280, input: :pointer)
+      |> assert_widget(id: "detail", role: :text)
+  """
+  @spec set_environment(%Phoenix.LiveViewTest.View{}, keyword()) ::
+          %Phoenix.LiveViewTest.View{}
+  def set_environment(view, opts) do
+    {view, _module, _tree} = view_target!(view, "set_environment/2")
+
+    {width, input} =
+      with true <- is_list(opts) and Keyword.keyword?(opts),
+           [:input, :width] <- opts |> Keyword.keys() |> Enum.sort(),
+           width when is_number(width) and width >= 0 <- Keyword.fetch!(opts, :width),
+           input when input in [:touch, :pointer] <- Keyword.fetch!(opts, :input) do
+        {width, input}
+      else
+        _invalid ->
+          raise ArgumentError,
+                "set_environment/2 expects exactly width: (a non-negative number) and " <>
+                  "input: (:touch or :pointer), got: #{inspect(opts)}"
+      end
+
+    Phoenix.LiveViewTest.render_hook(view, "lvn:environment", %{
+      "width" => width,
+      "input" => Atom.to_string(input)
+    })
+
+    view
   end
 
   @doc false

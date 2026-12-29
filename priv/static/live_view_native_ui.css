@@ -567,6 +567,69 @@
 }
 
 /*
+ * Adaptive layouts and safe areas (R-093, docs/adr/R-093.md). The server
+ * puts only the chosen layout of an Adaptive in the page, so these rules
+ * never hide anything. A SafeArea pads each enabled edge by the larger of
+ * the system inset (CSS env(), 0px in a desktop window) and its minimum.
+ * The edges are physical, because notches and system bars are physical.
+ * `0px` is used inside max(), because a unitless 0 is invalid next to
+ * lengths. An enabled edge sets --lvn-safe-inset-<edge> to 0px for the
+ * widgets inside, so a nested SafeArea does not pad the notch twice. The
+ * rules set no color, background, overflow, outline, order or display.
+ */
+.lvn-adaptive {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lvn-adaptive-layout {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lvn-safe-area {
+  --lvn-safe-minimum: initial;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding-top: max(var(--lvn-safe-inset-top, env(safe-area-inset-top, 0px)), var(--lvn-safe-minimum, 0px));
+  padding-right: max(var(--lvn-safe-inset-right, env(safe-area-inset-right, 0px)), var(--lvn-safe-minimum, 0px));
+  padding-bottom: max(var(--lvn-safe-inset-bottom, env(safe-area-inset-bottom, 0px)), var(--lvn-safe-minimum, 0px));
+  padding-left: max(var(--lvn-safe-inset-left, env(safe-area-inset-left, 0px)), var(--lvn-safe-minimum, 0px));
+}
+
+.lvn-safe-area--no-top {
+  padding-top: 0;
+}
+
+.lvn-safe-area--no-right {
+  padding-right: 0;
+}
+
+.lvn-safe-area--no-bottom {
+  padding-bottom: 0;
+}
+
+.lvn-safe-area--no-left {
+  padding-left: 0;
+}
+
+.lvn-safe-area:not(.lvn-safe-area--no-top) > * {
+  --lvn-safe-inset-top: 0px;
+}
+
+.lvn-safe-area:not(.lvn-safe-area--no-right) > * {
+  --lvn-safe-inset-right: 0px;
+}
+
+.lvn-safe-area:not(.lvn-safe-area--no-bottom) > * {
+  --lvn-safe-inset-bottom: 0px;
+}
+
+.lvn-safe-area:not(.lvn-safe-area--no-left) > * {
+  --lvn-safe-inset-left: 0px;
+}
+
+/*
  * Screen switches (docs/adr/R-063.md). The live region of
  * LiveViewNative.UI.ScreenHost is hidden with the clip pattern, not with
  * `display: none` or `visibility: hidden`, so screen readers still read it.

@@ -465,4 +465,289 @@ defmodule LiveViewNative.UI.TestRendererTest do
       assert TestRenderer.focused(s) == "line"
     end
   end
+
+  describe "adaptive (R-093)" do
+    alias LiveViewNative.UI.{Adaptive, Environment, Widgets}
+    alias LiveViewNativeTest.UI.AdaptiveAppLive
+
+    import LiveViewNative.UI.Test, only: [assert_accessible: 2, accessibility_problems: 2]
+
+    defp env(width, input, insets \\ %{}) do
+      {:ok, env} = Environment.new(width: width, input: input, insets: insets)
+      env
+    end
+
+    defp phone, do: env(360, :touch, %{top: 47, bottom: 34})
+    defp tablet, do: env(800, :touch, %{top: 24, bottom: 20})
+    defp desktop, do: env(1280, :pointer)
+
+    defp sizes, do: [phone: phone(), tablet: tablet(), desktop: desktop()]
+
+    defp render_env!(tree, env) do
+      {:ok, state} = TestRenderer.render(tree, defs: Widgets.core(), environment: env)
+      state
+    end
+
+    defp ids(%Widget{id: id, children: children}),
+      do: List.wrap(id) ++ Enum.flat_map(children, &ids/1)
+
+    defp ids(_text), do: []
+
+    @markers ~w(layout-default layout-medium layout-expanded layout-expanded-pointer)
+
+    defp markers(state), do: Enum.filter(ids(TestRenderer.tree(state)), &(&1 in @markers))
+
+    # The fixture with `fun` applied to the content of layout `index`.
+    defp edit_layout(index, fun) do
+      tree = AdaptiveAppLive.tree()
+      [adaptive] = tree.children
+      layout = Enum.at(adaptive.children, index)
+      [content] = layout.children
+      layout = %{layout | children: [fun.(content)]}
+
+      %{
+        tree
+        | children: [%{adaptive | children: List.replace_at(adaptive.children, index, layout)}]
+      }
+    end
+
+    defp append(%Widget{children: children} = widget, child),
+      do: %{widget | children: children ++ [child]}
+
+    test "render/2 keeps only the chosen layout and environment/1 returns the environment" do
+      for {name, env, marker} <- [
+            {:phone, phone(), "layout-default"},
+            {:tablet, tablet(), "layout-medium"},
+            {:desktop, desktop(), "layout-expanded-pointer"}
+          ] do
+        state = render_env!(AdaptiveAppLive.tree(), env)
+        assert markers(state) == [marker], inspect(name)
+        assert TestRenderer.environment(state) == env
+        assert {:ok, TestRenderer.tree(state)} == Adaptive.resolve(AdaptiveAppLive.tree(), env)
+        assert Enum.count(ids(TestRenderer.tree(state)), &(&1 == "save")) == 1
+        assert TestRenderer.log(state) == [{:render, AdaptiveAppLive.tree()}]
+      end
+    end
+
+    test "without :environment the default (compact touch) is used" do
+      {:ok, state} = TestRenderer.render(AdaptiveAppLive.tree(), defs: Widgets.core())
+      assert TestRenderer.environment(state) == Environment.default()
+      assert markers(state) == ["layout-default"]
+
+      {:ok, state} = TestRenderer.render(AdaptiveAppLive.tree(), [])
+      assert TestRenderer.environment(state) == Environment.default()
+    end
+
+    test "width 320 renders the compact layout (1.4.10)" do
+      assert markers(render_env!(AdaptiveAppLive.tree(), env(320, :touch))) == ["layout-default"]
+    end
+
+    test "a bad :environment raises ArgumentError" do
+      for bad <- [:bad, %{width: 360}, %Environment{width: -1}, %Environment{width: 1280}] do
+        assert_raise ArgumentError, ~r/:environment/, fn ->
+          TestRenderer.render(w("Column"), environment: bad)
+        end
+      end
+    end
+
+    test "the unknown-option message lists both options" do
+      assert_raise ArgumentError, ~r/:defs and :environment/, fn ->
+        TestRenderer.render(w("Column"), foo: 1)
+      end
+    end
+
+    test "a structure error of an Adaptive is returned after validation passes" do
+      tree = w("Adaptive", [id: "a"], [w("AdaptiveLayout", [min_width: :medium], [])])
+
+      assert {:error, [%{reason: :missing_default_layout, path: []}]} =
+               TestRenderer.render(tree, defs: Widgets.core())
+    end
+
+    test "round trip: apply_ops gives the resolved new tree, for an insert in either layout" do
+      old = AdaptiveAppLive.tree()
+      extra = w("Text", [id: "extra"], ["Extra"])
+
+      for index <- [0, 2], {_name, env} <- sizes() do
+        new = edit_layout(index, &append(&1, extra))
+        state = render_env!(old, env)
+
+        assert {:ok, state} = TestRenderer.apply_ops(state, Diff.diff(old, new))
+        assert {:ok, TestRenderer.tree(state)} == Adaptive.resolve(new, env)
+        assert TestRenderer.environment(state) == env
+      end
+
+      # The insert into the default layout shows on the phone only.
+      state = render_env!(old, phone())
+      new = edit_layout(0, &append(&1, extra))
+      {:ok, state} = TestRenderer.apply_ops(state, Diff.diff(old, new))
+      assert "extra" in ids(TestRenderer.tree(state))
+
+      state = render_env!(old, desktop())
+      {:ok, state} = TestRenderer.apply_ops(state, Diff.diff(old, new))
+      refute "extra" in ids(TestRenderer.tree(state))
+    end
+
+    test "focus on save survives an update of its label in the chosen layout" do
+      relabel = fn content ->
+        put_in(content.children, Enum.map(content.children, &relabel_save/1))
+      end
+
+      old = AdaptiveAppLive.tree()
+      new = edit_layout(0, relabel)
+      {:ok, state} = old |> render_env!(phone()) |> TestRenderer.focus("save")
+
+      ops = Diff.diff(old, new)
+      assert kinds(ops) == [:update]
+      assert {:ok, state} = TestRenderer.apply_ops(state, ops)
+      assert TestRenderer.focused(state) == "save"
+      assert {:ok, %Widget{props: %{label: "Save note"}}} = TestRenderer.find(state, "save")
+    end
+
+    test "apply_ops with an Adaptive structure error is :invalid_tree" do
+      old = AdaptiveAppLive.tree()
+      new = edit_layout(1, & &1)
+      [adaptive] = new.children
+      [_default | rest] = adaptive.children
+      new = %{new | children: [%{adaptive | children: rest}]}
+
+      state = render_env!(old, phone())
+
+      assert {:error, %{reason: :invalid_tree, errors: [%{reason: :missing_default_layout}]}} =
+               TestRenderer.apply_ops(state, Diff.diff(old, new))
+    end
+
+    test "safe_area_insets/2 gives the exact padding of each edge" do
+      tree = AdaptiveAppLive.tree()
+
+      assert TestRenderer.safe_area_insets(render_env!(tree, phone()), "safe") ==
+               %{top: 47, right: 0, bottom: 34, left: 0}
+
+      assert TestRenderer.safe_area_insets(render_env!(tree, tablet()), "safe") ==
+               %{top: 24, right: 0, bottom: 20, left: 0}
+
+      assert TestRenderer.safe_area_insets(render_env!(tree, desktop()), "safe") ==
+               %{top: 0, right: 0, bottom: 0, left: 0}
+
+      minimum = %{tree | props: %{minimum: 16}}
+
+      assert TestRenderer.safe_area_insets(render_env!(minimum, desktop()), "safe") ==
+               %{top: 16, right: 16, bottom: 16, left: 16}
+
+      # The larger of inset and minimum wins on each edge.
+      assert TestRenderer.safe_area_insets(render_env!(minimum, phone()), "safe") ==
+               %{top: 47, right: 16, bottom: 34, left: 16}
+
+      no_bottom = %{tree | props: %{bottom: false}}
+
+      assert TestRenderer.safe_area_insets(render_env!(no_bottom, phone()), "safe") ==
+               %{top: 47, right: 0, bottom: 0, left: 0}
+    end
+
+    test "a SafeArea inside a SafeArea pads only by its minimum on the edges the outer pads" do
+      tree =
+        w("SafeArea", [id: "outer", bottom: false], [
+          w("SafeArea", [id: "inner", minimum: 8], [w("Text", [], ["Hi"])])
+        ])
+
+      state = render_env!(tree, phone())
+
+      assert TestRenderer.safe_area_insets(state, "outer") == %{
+               top: 47,
+               right: 0,
+               bottom: 0,
+               left: 0
+             }
+
+      assert TestRenderer.safe_area_insets(state, "inner") == %{
+               top: 8,
+               right: 8,
+               bottom: 34,
+               left: 8
+             }
+    end
+
+    test "safe_area_insets/2 raises for an unknown id or a widget that is not a SafeArea" do
+      state = render_env!(AdaptiveAppLive.tree(), phone())
+
+      assert_raise ArgumentError, ~r/no widget has id "nope"/, fn ->
+        TestRenderer.safe_area_insets(state, "nope")
+      end
+
+      assert_raise ArgumentError, ~r/is a "Button"/, fn ->
+        TestRenderer.safe_area_insets(state, "save")
+      end
+
+      # A widget of a layout that is not chosen is not in the tree.
+      assert_raise ArgumentError, ~r/no widget has id "hint"/, fn ->
+        TestRenderer.safe_area_insets(state, "hint")
+      end
+    end
+
+    test "accessibility/1: the three wrappers are :generic, children keep their roles (1.3.1, 4.1.2)" do
+      for {_name, env} <- sizes() do
+        entries =
+          env |> then(&render_env!(AdaptiveAppLive.tree(), &1)) |> TestRenderer.accessibility()
+
+        for type <- ~w(SafeArea Adaptive AdaptiveLayout) do
+          assert [entry] = Enum.filter(entries, &(&1.type == type))
+          assert %{role: :generic, name: nil, value: nil, state: %{}, hidden: false} = entry
+        end
+
+        assert %{role: :button, name: "Save"} = Enum.find(entries, &(&1.id == "save"))
+        assert %{role: :list, name: "Notes"} = Enum.find(entries, &(&1.id == "notes"))
+        assert %{role: :text, name: "Milk"} = Enum.find(entries, &(&1.id == "note-1"))
+      end
+    end
+
+    test "nodes of layouts that are not chosen never appear in accessibility/1 (1.3.1, 4.1.2)" do
+      entries = AdaptiveAppLive.tree() |> render_env!(phone()) |> TestRenderer.accessibility()
+      ids = Enum.map(entries, & &1.id)
+
+      assert "layout-default" in ids
+
+      refute Enum.any?(
+               ids,
+               &(&1 in ~w(layout-medium layout-expanded layout-expanded-pointer hint))
+             )
+
+      assert Enum.count(ids, &(&1 == "save")) == 1
+      assert Enum.count(entries, &(&1.type == "AdaptiveLayout")) == 1
+    end
+
+    test "every size and input passes the accessibility check with the keymap (2.1.1, 2.1.4)" do
+      for width <- [320, 360, 800, 1280], input <- [:touch, :pointer] do
+        state = render_env!(AdaptiveAppLive.tree(), env(width, input))
+        assert accessibility_problems(state, keymap: AdaptiveAppLive.keymap()) == []
+        assert_accessible(state, keymap: AdaptiveAppLive.keymap())
+      end
+    end
+
+    test "the focus order of each chosen layout is its tree order (2.4.3)" do
+      expected = %{
+        "layout-default" => ~w(title notes note-1 note-2 save),
+        "layout-medium" => ~w(title notes note-1 note-2 detail save),
+        "layout-expanded" => ~w(notes note-1 note-2 detail save),
+        "layout-expanded-pointer" => ~w(notes note-1 note-2 detail hint save)
+      }
+
+      for {env, marker} <- [
+            {phone(), "layout-default"},
+            {tablet(), "layout-medium"},
+            {env(1280, :touch), "layout-expanded"},
+            {desktop(), "layout-expanded-pointer"}
+          ] do
+        order =
+          AdaptiveAppLive.tree()
+          |> render_env!(env)
+          |> TestRenderer.accessibility()
+          |> Enum.map(& &1.id)
+          |> Enum.reject(&(is_nil(&1) or &1 in ["safe", "main" | @markers]))
+
+        assert order == Map.fetch!(expected, marker), marker
+      end
+    end
+  end
+
+  defp relabel_save(%Widget{id: "save"} = button), do: put_in(button.props.label, "Save note")
+  defp relabel_save(other), do: other
 end

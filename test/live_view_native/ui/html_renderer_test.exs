@@ -36,7 +36,7 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
   defp html!(tree), do: tree |> render!() |> HTMLRenderer.html()
 
   describe "core widgets" do
-    test "core/0 returns the eighteen definitions in order" do
+    test "core/0 returns the twenty-one definitions in order" do
       assert Widgets.core() == [
                Widgets.Column,
                Widgets.Row,
@@ -55,7 +55,10 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.Wrap,
                Widgets.ScrollView,
                Widgets.ListView,
-               Widgets.GridView
+               Widgets.GridView,
+               Widgets.Adaptive,
+               Widgets.AdaptiveLayout,
+               Widgets.SafeArea
              ]
     end
 
@@ -2896,6 +2899,338 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
 
       assert moduledoc =~ "| `GridView` |"
       assert moduledoc =~ "three exceptions"
+    end
+  end
+
+  describe "adaptive and safe areas (R-093)" do
+    alias LiveViewNative.UI.{Action, Environment}
+    alias LiveViewNative.UI.Action.Keymap
+    alias LiveViewNativeTest.UI.AdaptiveAppLive
+
+    defp size(width, input, insets \\ %{}) do
+      {:ok, env} = Environment.new(width: width, input: input, insets: insets)
+      env
+    end
+
+    defp adaptive_html!(tree, env, keymap \\ nil) do
+      {:ok, state} = HTMLRenderer.render(tree, keymap: keymap, environment: env)
+      HTMLRenderer.html(state)
+    end
+
+    defp fixture_html!(env),
+      do: adaptive_html!(AdaptiveAppLive.tree(), env, AdaptiveAppLive.keymap())
+
+    defp two_layouts do
+      Widget.new("Adaptive", [id: "a"], [
+        Widget.new("AdaptiveLayout", [], [Widget.new("Text", [id: "d"], ["Narrow"])]),
+        Widget.new("AdaptiveLayout", [min_width: :expanded], [
+          Widget.new("Text", [id: "w"], ["Wide"])
+        ])
+      ])
+    end
+
+    defp safe(props, children \\ [Widget.new("Text", [], ["Hi"])]),
+      do: Widget.new("SafeArea", [id: "s"] ++ props, children)
+
+    defp wrappers(html) do
+      {:ok, doc} = Floki.parse_fragment(html)
+      Floki.find(doc, ".lvn-adaptive, .lvn-adaptive-layout, .lvn-safe-area")
+    end
+
+    defp layout_keymap do
+      {:ok, keymap} =
+        Keymap.new([Action.new!(id: :save, label: "Save", hotkeys: %{web: "Ctrl+S"})])
+
+      keymap
+    end
+
+    # `per_layout` Buttons naming the action "save" in the default layout
+    # (ids "save", "save-2", ...) and one in the expanded layout.
+    defp save_in_layouts(per_layout) do
+      button = fn id ->
+        Widget.new("Button", id: id, label: "Save", action: "save", events: [on_press: "save"])
+      end
+
+      ids =
+        Enum.map(1..per_layout, fn
+          1 -> "save"
+          n -> "save-#{n}"
+        end)
+
+      Widget.new("Adaptive", [id: "a"], [
+        Widget.new("AdaptiveLayout", [], [Widget.new("Column", [], Enum.map(ids, button))]),
+        Widget.new("AdaptiveLayout", [min_width: :expanded], [button.("save")])
+      ])
+    end
+
+    test "an Adaptive renders only the chosen layout, with the width class and input" do
+      assert adaptive_html!(two_layouts(), size(360, :touch)) ==
+               ~s(<div id="a" class="lvn-adaptive" data-lvn-width="compact" data-lvn-input="touch">) <>
+                 ~s(<div class="lvn-adaptive-layout"><span id="d" class="lvn-text">Narrow</span>) <>
+                 "</div></div>"
+
+      assert adaptive_html!(two_layouts(), size(800, :touch)) ==
+               ~s(<div id="a" class="lvn-adaptive" data-lvn-width="medium" data-lvn-input="touch">) <>
+                 ~s(<div class="lvn-adaptive-layout"><span id="d" class="lvn-text">Narrow</span>) <>
+                 "</div></div>"
+
+      assert adaptive_html!(two_layouts(), size(1280, :pointer)) ==
+               ~s(<div id="a" class="lvn-adaptive" data-lvn-width="expanded" ) <>
+                 ~s(data-lvn-input="pointer"><div class="lvn-adaptive-layout">) <>
+                 ~s(<span id="w" class="lvn-text">Wide</span></div></div>)
+    end
+
+    test "without :environment the compact touch layout is rendered" do
+      {:ok, state} = HTMLRenderer.render(two_layouts(), [])
+      assert state.environment == Environment.default()
+      assert HTMLRenderer.html(state) =~ ~s(data-lvn-width="compact" data-lvn-input="touch")
+      assert HTMLRenderer.html(state) =~ "Narrow"
+      assert HTMLRenderer.render_to_string(two_layouts()) == {:ok, HTMLRenderer.html(state)}
+    end
+
+    test "SafeArea with defaults, with disabled edges and with a minimum" do
+      assert adaptive_html!(safe([]), Environment.default()) ==
+               ~s(<div id="s" class="lvn-safe-area"><span class="lvn-text">Hi</span></div>)
+
+      assert adaptive_html!(safe(bottom: false, left: false), Environment.default()) ==
+               ~s(<div id="s" class="lvn-safe-area lvn-safe-area--no-bottom ) <>
+                 ~s(lvn-safe-area--no-left"><span class="lvn-text">Hi</span></div>)
+
+      assert adaptive_html!(safe(top: false, right: false), Environment.default()) =~
+               ~s(class="lvn-safe-area lvn-safe-area--no-top lvn-safe-area--no-right")
+
+      assert adaptive_html!(safe(minimum: 16), Environment.default()) ==
+               ~s(<div id="s" class="lvn-safe-area" style="--lvn-safe-minimum:1rem">) <>
+                 ~s(<span class="lvn-text">Hi</span></div>)
+
+      assert adaptive_html!(safe(minimum: 0), Environment.default()) =~
+               ~s(<div id="s" class="lvn-safe-area">)
+    end
+
+    test "the fixture at phone, tablet and desktop size holds only the chosen layout's widgets" do
+      for {env, marker, width, input} <- [
+            {size(360, :touch, %{top: 47, bottom: 34}), "layout-default", "compact", "touch"},
+            {size(800, :touch, %{top: 24, bottom: 20}), "layout-medium", "medium", "touch"},
+            {size(1280, :pointer), "layout-expanded-pointer", "expanded", "pointer"}
+          ] do
+        html = fixture_html!(env)
+        {:ok, doc} = Floki.parse_fragment(html)
+
+        assert [adaptive] = Floki.find(doc, "#main.lvn-adaptive")
+        assert Floki.attribute(adaptive, "data-lvn-width") == [width]
+        assert Floki.attribute(adaptive, "data-lvn-input") == [input]
+        assert length(Floki.find(doc, ".lvn-adaptive-layout")) == 1
+
+        ids = doc |> Floki.find("[id]") |> Enum.flat_map(&Floki.attribute(&1, "id"))
+        assert marker in ids
+
+        for other <- ~w(layout-default layout-medium layout-expanded layout-expanded-pointer),
+            other != marker do
+          refute other in ids, "#{marker}: #{other}"
+        end
+
+        # No id appears twice, and the Save hotkey appears once.
+        assert ids == Enum.uniq(ids)
+        assert length(Floki.find(doc, "[aria-keyshortcuts]")) == 1
+        assert Floki.attribute(Floki.find(doc, "#save"), "aria-keyshortcuts") == ["Control+S"]
+      end
+    end
+
+    test "the wrappers add no role, aria-*, tabindex or phx-* and no px (1.3.1, 2.4.3, 4.1.2)" do
+      for env <- [size(360, :touch), size(800, :touch), size(1280, :pointer)] do
+        html = fixture_html!(env)
+        nodes = wrappers(html)
+        assert length(nodes) == 3
+
+        for {_tag, attrs, _children} <- nodes, {name, _value} <- attrs do
+          refute name in ["role", "tabindex", "hidden", "style"], name
+          refute String.starts_with?(name, "aria-"), name
+          refute String.starts_with?(name, "phx-"), name
+        end
+      end
+
+      for props <- [[], [minimum: 16], [minimum: 8.5, top: false]] do
+        refute adaptive_html!(safe(props), Environment.default()) =~ "px"
+      end
+    end
+
+    test "layouts that are not chosen are absent from the HTML, not hidden (1.3.1, 4.1.2)" do
+      html = fixture_html!(size(360, :touch))
+      refute html =~ ~s(id="hint")
+      refute html =~ "display"
+      refute html =~ ~r/\shidden[\s>=]/
+      # The only aria-hidden is the visual hotkey hint inside the button.
+      assert Regex.scan(~r/aria-hidden="true"/, html) |> length() == 1
+      assert html =~ ~s(<kbd class="lvn-hotkey" aria-hidden="true">)
+      assert length(Regex.scan(~r/id="save"/, html)) == 1
+    end
+
+    test ":out_of_range for a negative SafeArea minimum" do
+      assert {:error, [%{path: [], field: :props, reason: :out_of_range, prop: :minimum}]} =
+               HTMLRenderer.render(safe(minimum: -1), [])
+    end
+
+    test ":too_many_children for a SafeArea and an AdaptiveLayout" do
+      two = [Widget.new("Text", [], ["a"]), Widget.new("Text", [], ["b"])]
+
+      assert {:error, [%{path: [], reason: :too_many_children}]} =
+               HTMLRenderer.render(safe([], two), [])
+
+      tree = Widget.new("Adaptive", [id: "a"], [Widget.new("AdaptiveLayout", [], two)])
+
+      assert {:error, [%{path: [0], field: :children, reason: :too_many_children}]} =
+               HTMLRenderer.render(tree, [])
+    end
+
+    test "Adaptive structure errors are render errors with the Adaptive's path" do
+      layout = fn props -> Widget.new("AdaptiveLayout", props, []) end
+
+      cases = [
+        {Widget.new("Adaptive", [id: "a"], [layout.(min_width: :medium)]),
+         :missing_default_layout},
+        {Widget.new("Adaptive", [id: "a"], [layout.([]), layout.([])]),
+         :multiple_default_layouts},
+        {Widget.new("Adaptive", [id: "a"], [
+           layout.([]),
+           layout.(input: :pointer),
+           layout.(input: :pointer)
+         ]), :duplicate_layout_conditions},
+        {Widget.new("Adaptive", [id: "a"], [layout.([]), Widget.new("Text", [], ["x"])]),
+         :invalid_adaptive_child},
+        {Widget.new("Adaptive", [], [layout.([])]), :missing_id}
+      ]
+
+      results =
+        Enum.map(cases, fn {adaptive, _reason} ->
+          tree = Widget.new("Column", [], [Widget.new("Text", [], ["t"]), adaptive])
+          {:error, errors} = HTMLRenderer.render(tree, [])
+          Enum.map(errors, &{&1.path, &1.reason})
+        end)
+
+      assert results == Enum.map(cases, fn {_adaptive, reason} -> [{[1], reason}] end)
+
+      assert {:error, [%{path: [0], reason: :not_in_adaptive}]} =
+               HTMLRenderer.render(Widget.new("Column", [], [layout.([])]), [])
+    end
+
+    test ":adaptive_in_stream_item via render_list_item/3" do
+      list = Widget.new("ListView", id: "notes", label: "Notes", stream: "notes")
+
+      item =
+        Widget.new("Adaptive", [id: "notes-1"], [
+          Widget.new("AdaptiveLayout", [], [Widget.new("Text", [], ["Milk"])])
+        ])
+
+      assert {:error, errors} = HTMLRenderer.render_list_item(list, item, [])
+
+      assert Enum.map(errors, &{&1.path, &1.field, &1.reason}) == [
+               {[], :type, :adaptive_in_stream_item},
+               {[0], :type, :adaptive_in_stream_item}
+             ]
+
+      assert hd(errors).message =~ "outside the ListView"
+    end
+
+    test ":stream_in_adaptive for a stream ListView inside an AdaptiveLayout" do
+      stream_list = Widget.new("ListView", id: "notes", label: "Notes", stream: "notes")
+
+      tree =
+        Widget.new("Adaptive", [id: "a"], [
+          Widget.new("AdaptiveLayout", [], [Widget.new("Column", [], [stream_list])])
+        ])
+
+      assert {:error, [error]} = HTMLRenderer.render(tree, [])
+
+      assert %{path: [0, 0, 0], field: :props, reason: :stream_in_adaptive, prop: :stream} =
+               error
+
+      assert error.message =~ "outside the Adaptive"
+
+      # A stream list next to the Adaptive is fine.
+      ok =
+        Widget.new("Column", [], [
+          stream_list,
+          Widget.new("Adaptive", [id: "a"], [Widget.new("AdaptiveLayout", [], [])])
+        ])
+
+      assert {:ok, _state} = HTMLRenderer.render(ok, [])
+    end
+
+    test "the same action in two layouts renders; twice in one layout is :duplicate_action" do
+      for env <- [size(360, :touch), size(1280, :pointer)] do
+        html = adaptive_html!(save_in_layouts(1), env, layout_keymap())
+        assert html =~ ~s(aria-keyshortcuts="Control+S")
+      end
+
+      assert {:error, [%{path: [0, 0, 1], reason: :duplicate_action, first_path: [0, 0, 0]}]} =
+               HTMLRenderer.render(save_in_layouts(2), keymap: layout_keymap())
+    end
+
+    test "an error in a layout that is not chosen is still reported, at every size" do
+      tree =
+        Widget.new("Adaptive", [id: "a"], [
+          Widget.new("AdaptiveLayout", [], [Widget.new("Text", [], ["ok"])]),
+          Widget.new("AdaptiveLayout", [min_width: :expanded], [Widget.new("Button", label: " ")])
+        ])
+
+      for env <- [size(360, :touch), size(1280, :pointer)] do
+        assert {:error, [%{path: [1, 0], reason: :blank_label}]} =
+                 HTMLRenderer.render(tree, environment: env)
+      end
+    end
+
+    test ":environment is checked; :keymap and :environment come in any order" do
+      tree = Widget.new("Column")
+
+      for bad <- [:bad, %{width: 360}, %Environment{width: -5}, %Environment{width: 2000}] do
+        assert_raise ArgumentError,
+                     ~r/takes no options other than :keymap and :environment/,
+                     fn ->
+                       HTMLRenderer.render(tree, environment: bad)
+                     end
+      end
+
+      assert_raise ArgumentError, fn ->
+        HTMLRenderer.render(tree, environment: Environment.default(), environment: nil)
+      end
+
+      env = size(1280, :pointer)
+      {:ok, a} = HTMLRenderer.render(tree, keymap: layout_keymap(), environment: env)
+      {:ok, b} = HTMLRenderer.render(tree, environment: env, keymap: layout_keymap())
+      assert a == b
+      assert a.environment == env
+    end
+
+    test "round trip: apply_ops re-resolves with the state's environment" do
+      old = two_layouts()
+
+      new =
+        Widget.new("Adaptive", [id: "a"], [
+          Widget.new("AdaptiveLayout", [], [Widget.new("Text", [id: "d"], ["Narrower"])]),
+          Widget.new("AdaptiveLayout", [min_width: :expanded], [
+            Widget.new("Text", [id: "w"], ["Wider"])
+          ])
+        ])
+
+      for env <- [size(360, :touch), size(1280, :pointer)] do
+        {:ok, state} = HTMLRenderer.render(old, environment: env)
+        {:ok, patched} = HTMLRenderer.apply_ops(state, Diff.diff(old, new))
+        {:ok, fresh} = HTMLRenderer.render(new, environment: env)
+        assert HTMLRenderer.html(patched) == HTMLRenderer.html(fresh)
+        assert patched.tree == new
+      end
+    end
+
+    test "the moduledoc documents the adaptive contract" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, _} = Code.fetch_docs(HTMLRenderer)
+
+      for name <-
+            ~w(lvn-adaptive lvn-adaptive-layout lvn-safe-area lvn-safe-area--no-top
+               --lvn-safe-minimum data-lvn-width data-lvn-input :stream_in_adaptive
+               :adaptive_in_stream_item docs/adr/R-093.md) ++
+              ["| `Adaptive` |", "| `SafeArea` |"] do
+        assert moduledoc =~ name, name
+      end
     end
   end
 end

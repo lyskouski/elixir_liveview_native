@@ -74,7 +74,9 @@ defmodule LiveViewNative.UI.Diff do
   `LiveViewNative.UI.WidgetDef.validate_tree/2`), to keep the per-update cost
   low. For trees that are not valid (duplicate ids, children that are neither
   widgets nor binaries, props that are not maps) the result is undefined and
-  it may raise.
+  it may raise. Ids repeated across the layouts of one `Adaptive`, as
+  `LiveViewNative.UI.Widget.validate/1` allows (`docs/adr/R-093.md`), are
+  never siblings, so matching stays well defined for them.
 
   Between two ops the tree may briefly hold the same id twice: a keyed node
   that changes parent can be inserted into its new parent before it is

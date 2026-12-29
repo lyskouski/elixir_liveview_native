@@ -9,8 +9,10 @@ defmodule LiveViewNative.UI.Widget do
       returned by `LiveViewNative.Template.Parser.parse_document/2`, for
       example `"Text"`, `"Column"` or `"Button"`. It is a string, not an atom,
       so that template input never creates atoms at runtime.
-    * `:id` - `nil` or a non-empty string. Non-nil ids must be unique across
-      the whole tree.
+    * `:id` - `nil` or a non-empty string. Ids must be unique in the tree,
+      except that different `AdaptiveLayout` children of one `Adaptive`
+      may reuse ids, because only one of them is ever rendered
+      (`docs/adr/R-093.md`).
     * `:props` - a map with atom keys. Values can be any term. The reserved
       keys `:id`, `:events` and `:children` must not appear in it.
     * `:children` - a list whose elements are either `%Widget{}` structs or
@@ -153,7 +155,10 @@ defmodule LiveViewNative.UI.Widget do
   `id`, `props`, `children`, `events`), then its children by index. Entries of
   `props` and `events` are checked in sorted key order.
 
-  A duplicate id is reported at the later node in pre-order. A value that is
+  A duplicate id is reported at the later node in pre-order. The children
+  of a widget of type `"Adaptive"` are alternative layouts: an id may
+  appear once in each of them, but still clashes with the same id anywhere
+  else in the tree. A value that is
   not a `%Widget{}` is reported as `:not_a_widget` and nothing else is
   checked. This function never raises.
 
@@ -200,7 +205,29 @@ defmodule LiveViewNative.UI.Widget do
     acc = check_props(widget.props, path, acc)
     acc = check_children_list(widget.children, path, acc)
     acc = check_events(widget.events, path, acc)
-    visit_children(widget.children, path, seen, acc)
+
+    case widget.type do
+      "Adaptive" -> visit_layouts(widget.children, path, seen, acc)
+      _other -> visit_children(widget.children, path, seen, acc)
+    end
+  end
+
+  # The children of an `"Adaptive"` are alternative layouts, of which only
+  # one is ever rendered (docs/adr/R-093.md, D3). Each child is walked from
+  # the same incoming `seen` set, so the same id may appear in two layouts,
+  # and the outgoing set is the union, so an id outside the `Adaptive`
+  # still clashes with every copy inside it.
+  defp visit_layouts(children, path, seen, acc) do
+    if proper_list?(children) do
+      children
+      |> Enum.with_index()
+      |> Enum.reduce({seen, acc}, fn {child, index}, {union, acc} ->
+        {child_seen, acc} = do_visit_children([{child, index}], path, seen, acc, :indexed)
+        {MapSet.union(union, child_seen), acc}
+      end)
+    else
+      {seen, acc}
+    end
   end
 
   defp check_type(type, _path, acc) when is_binary(type) and type != "", do: acc
@@ -275,8 +302,11 @@ defmodule LiveViewNative.UI.Widget do
   end
 
   defp do_visit_children(children, path, seen, acc) do
-    children
-    |> Enum.with_index()
+    do_visit_children(Enum.with_index(children), path, seen, acc, :indexed)
+  end
+
+  defp do_visit_children(indexed, path, seen, acc, :indexed) do
+    indexed
     |> Enum.reduce({seen, acc}, fn
       # Listing every field also rejects maps that carry `__struct__: Widget`
       # but lack fields, so walking them reports :invalid_child, not KeyError.

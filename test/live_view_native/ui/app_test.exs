@@ -12,6 +12,10 @@ defmodule LiveViewNative.UI.AppTest do
 
   @endpoint LiveViewNativeTest.Endpoint
 
+  # The hidden reporting element of the LvnEnvironment hook, rendered right
+  # after `.lvn-app` (docs/adr/R-093.md, D8).
+  @environment_element ~s(<div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>)
+
   @static_opts [
     at: "/live_view_native_ui",
     from: {:live_view_native, "priv/static"},
@@ -156,7 +160,7 @@ defmodule LiveViewNative.UI.AppTest do
       assert %Phoenix.LiveView.Rendered{} = rendered
 
       assert rendered |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary() ==
-               ~s(<div class="lvn-app">) <> expected_html(2) <> "</div>"
+               ~s(<div class="lvn-app">) <> expected_html(2) <> "</div>" <> @environment_element
     end
 
     test "a widget_tree/1 result that is not a tree raises ArgumentError" do
@@ -636,7 +640,8 @@ defmodule LiveViewNative.UI.AppTest do
       assert html ==
                ~s(<div class="lvn-app"><div class="lvn-column"><button id="ok" ) <>
                  ~s(class="lvn-button lvn-button--filled" type="button" phx-click="ok" ) <>
-                 ~s(phx-value-lvn_widget="ok" phx-value-lvn_event="on_press">OK</button></div></div>)
+                 ~s(phx-value-lvn_widget="ok" phx-value-lvn_event="on_press">OK</button></div></div>) <>
+                 @environment_element
     end
 
     test "HotkeyAppLive renders the hook wrapper with id and phx-hook", %{conn: conn} do
@@ -988,9 +993,12 @@ defmodule LiveViewNative.UI.AppTest do
       assigns = %{__changed__: nil, count: 2, disabled: MapSet.new()}
       rendered = CounterAppLive.render(assigns)
 
-      assert to_html(rendered) == ~s(<div class="lvn-app">) <> expected_html(2) <> "</div>"
-      # The one literal template of the plain path: one dynamic, the HTML.
-      assert rendered.static == [~s(<div class="lvn-app">), "</div>"]
+      assert to_html(rendered) ==
+               ~s(<div class="lvn-app">) <> expected_html(2) <> "</div>" <> @environment_element
+
+      # The one literal template of the plain path: one dynamic, the HTML,
+      # then the reporting element of the LvnEnvironment hook (R-093).
+      assert rendered.static == [~s(<div class="lvn-app">), "</div>" <> @environment_element]
     end
 
     test "an app with a static ListView takes the plain path too" do
