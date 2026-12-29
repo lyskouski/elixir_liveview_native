@@ -429,6 +429,21 @@ defmodule LiveViewNative.UI.WidgetDef do
         }
 
   @doc """
+  Returns the roles whose declaration must set `:name`.
+
+  This is the "`:name` is required" row of "Rules per role". The
+  compile-time check in `accessibility/1` and the run-time check in
+  `LiveViewNative.UI.Test.assert_accessible/1` both use this list.
+
+      iex> :button in LiveViewNative.UI.WidgetDef.name_required_roles()
+      true
+      iex> :text in LiveViewNative.UI.WidgetDef.name_required_roles()
+      false
+  """
+  @spec name_required_roles() :: [accessibility_role()]
+  def name_required_roles, do: @name_required_roles
+
+  @doc """
   Makes the calling module a widget definition for one widget type.
 
   The only option is `:type`, a non-empty string. Imports `prop/2`,

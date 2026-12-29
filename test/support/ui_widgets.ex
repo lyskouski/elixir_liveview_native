@@ -67,6 +67,17 @@ defmodule LiveViewNative.UI.TestWidgets do
     accessibility(role: :generic)
   end
 
+  # Not in `all/0`: a button that also has a gesture no keyboard can
+  # trigger, so `assert_accessible/1` reports it as pointer-only (R-062).
+  defmodule LongPress do
+    @moduledoc false
+    use LiveViewNative.UI.WidgetDef, type: "LongPress"
+    prop(:label, :string, required: true)
+    event(:on_press)
+    event(:on_long_press)
+    accessibility(role: :button, name: {:prop, :label})
+  end
+
   defmodule Divider do
     @moduledoc false
     use LiveViewNative.UI.WidgetDef, type: "Divider"
