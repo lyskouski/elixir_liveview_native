@@ -55,7 +55,6 @@ Accessibility is part of "done", not a later phase. Every component and every ac
 
 The architecture is written down and the platform-neutral widget tree exists. Developers can describe a screen with the existing `~LVN` sigil and get a validated widget tree they can inspect in tests.
 
-- [ ] **R-060** Actions and hotkeys: `LiveViewNative.UI.Action` defines a named action with a label, an enabled state and an optional hotkey per platform (for example Ctrl+S and Cmd+S), and a keymap that supports remapping and turning hotkeys off and reports conflicts, covered by unit tests
 
 ### Phase 2: First thin app on the Web
 
