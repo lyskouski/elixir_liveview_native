@@ -109,13 +109,14 @@ The same apps run in a native desktop window with menus and file dialogs. Linux 
 
 ### Phase 6: Mobile (Android, iOS)
 
-Mobile apps are offline first: Elixir, the app's assets and its data are on the phone, and a server is optional. The first step works the way NativePHP for Mobile started, with the app running on the device and shown in a WebView, so every existing widget is available at once. The second step renders the same screens with native SwiftUI and Jetpack views on the same on-device runtime.
+Mobile apps are offline first: Elixir, the app's assets and its data are on the phone, and a server is optional. The first step works the way NativePHP for Mobile started, with the app running on the device and shown in a WebView, so every existing widget is available at once. The WebView is served in-process and no network port is opened, as described in [ADR 0001](docs/adr/0001-architecture.md). The second step renders the same screens with native SwiftUI and Jetpack views on the same on-device runtime.
 
 - [ ] **R-085** Mobile runtime: a script in `native/runtime` provides the Erlang/OTP runtime for Android and iOS with pinned versions and checksums, after the ADR compares building it with reusing the runtimes of the elixir-desktop project, and records app size, supported processors and the store rules it relies on, with the Android runtime verified on Linux
-- [ ] **R-086** On-device app: `LiveViewNative.UI.Mobile` starts the app endpoint on a loopback port with a per-launch token as in R-038, keeps data in the app's private directory, and handles pause, resume and low-memory events from the shell, tested on Linux with a mock shell
-- [ ] **R-087** Android shell: a Kotlin project in `native/android` contains the runtime and the compiled app and shows it in a WebView, `mix ui.package android` builds an installable debug APK on Linux, and a script starts `examples/counter` in an emulator with the network off
-- [ ] **R-089** Offline guarantee: a packaged app starts and works with no network, loads no remote asset, and returns to the same screen and state after the system has stopped it, checked by tests that fail on any outside request
-- [ ] **R-088** iOS shell: a Swift project in `native/ios` does the same with `WKWebView`, and `mix ui.package ios` builds the app for the simulator and for a device (needs a person)
+- [ ] **R-091** In-app transport: page and asset requests reach the Phoenix endpoint through an in-process adapter with `server: false`, and LiveView messages go through a `Phoenix.Socket.Transport` process and a JavaScript class passed as the `LiveSocket` `transport`, tested on Linux with the real Phoenix client in Node, including request bodies, sessions, reconnects and a check that no TCP port is open
+- [ ] **R-086** On-device app: `LiveViewNative.UI.Mobile` starts the app on the transport from R-091, keeps data in the app's private directory, and handles pause, resume and low-memory events from the shell so that screens continue or rejoin without losing state, tested on Linux with a mock shell
+- [ ] **R-087** Android shell: a Kotlin project in `native/android` contains the runtime and the compiled app, answers the WebView's requests in `shouldInterceptRequest`, and carries request bodies and LiveView messages over `addWebMessageListener` for the app's own origin only, `mix ui.package android` builds an installable debug APK on Linux, and a script starts `examples/counter` in an emulator with the network off
+- [ ] **R-089** Offline guarantee: a packaged app starts and works with no network, opens no network port, loads no remote asset, keeps the bridge closed to any other page, and returns to the same screen and state after the system has stopped it, checked by tests that fail on any outside request
+- [ ] **R-088** iOS shell: a Swift project in `native/ios` does the same with `WKWebView`, a `WKURLSchemeHandler` for a custom scheme and script messages, and `mix ui.package ios` builds the app for the simulator and for a device (needs a person)
 - [ ] **R-045** SwiftUI translator, core: layout, text, image, button and input widgets translate to SwiftUI client markup (`VStack`, `HStack`, `Text`, `Button`, `TextField`, `Toggle` and so on), verified by markup tests
 - [ ] **R-046** SwiftUI translator, structure: ScreenManager, transitions, tab bars, dialogs and sheets translate to `NavigationStack`, `TabView`, `.sheet` and `.alert`, verified by markup tests
 - [ ] **R-047** Jetpack translator, core: the same core widgets translate to Jetpack Compose client markup (`Column`, `Row`, `Text`, `Button`, `TextField`, `Switch` and so on), verified by markup tests
@@ -170,7 +171,7 @@ These assumptions were made by the automated roadmap stage without human input:
 - The package keeps the `live_view_native` name and its current API, so existing tests keep passing. New framework code goes under `LiveViewNative.UI`, and a rename is left for a person to decide.
 - The Web is the first platform because it can be fully tested with `mix test` on Linux.
 - Desktop uses a local Phoenix endpoint shown in an OTP `:wx` WebView window, so it reuses the HTML renderer. Fully native wxWidgets controls are out of scope.
-- Installed apps are offline first. On mobile, as on desktop, Elixir runs inside the app and a server is optional. Mobile starts with the HTML renderer in a WebView, and native SwiftUI and Jetpack rendering follows on the same on-device runtime.
+- Installed apps are offline first. On mobile, as on desktop, Elixir runs inside the app and a server is optional. Mobile starts with the HTML renderer in a WebView that is served in-process, with no network port, and native SwiftUI and Jetpack rendering follows on the same on-device runtime.
 
 ## Getting started
 
