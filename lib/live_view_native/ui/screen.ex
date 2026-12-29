@@ -425,7 +425,7 @@ defmodule LiveViewNative.UI.Screen do
   Raises `ArgumentError` when `module` does not
   `use LiveViewNative.UI.Screen`, when `params` is not a map (also for a
   lazy screen), or when `c:mount/2` does not return `{:ok, screen}` with
-  the same module, name and title.
+  the same module, name, title, retain, lazy, mounted and params.
   """
   @spec new(module(), map()) :: {:ok, t()}
   def new(module, params \\ %{}) do
