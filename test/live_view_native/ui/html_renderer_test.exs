@@ -2770,6 +2770,15 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
       assert errors(tree) == [%{path: [0, 0], field: :type, reason: :nested_interactive}]
     end
 
+    test "a bound Button in a grid inside a stream item is still :events_in_stream_item" do
+      stream = list(id: "notes", label: "Notes", stream: "notes")
+      bound = Widget.new("Button", id: "x", label: "Delete", events: [on_press: "delete"])
+      inner = grid([id: "notes-1", label: "Tools", columns: 2], [bound])
+
+      assert {:error, [%{path: [0], field: :events, reason: :events_in_stream_item}]} =
+               HTMLRenderer.render_list_item(stream, inner, [])
+    end
+
     test "round trip: insert, delete and move of keyed items, and a switch of layout" do
       old = grid([id: "photos", label: "Photos", columns: 3], three_items())
       [a, b, c] = three_items()
