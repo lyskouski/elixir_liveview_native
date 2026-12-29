@@ -258,6 +258,46 @@ defmodule LiveViewNative.UI.TestTest do
       refute_received {:lvn_event, _, _}
     end
 
+    test "refuses a disabled widget without sending anything", %{conn: conn} do
+      {:ok, view, _html} =
+        live_isolated(conn, LiveViewNativeTest.UI.TextInputAppLive,
+          session: %{"disabled" => true, "observer" => self()}
+        )
+
+      assert find(view, "name").props.disabled == true
+
+      log =
+        capture_log(fn ->
+          error = assert_raise ExUnit.AssertionError, fn -> enter_text(view, "name", "x") end
+          assert error.message =~ "disabled"
+          assert error.message =~ ~s("name")
+        end)
+
+      refute log =~ "ignored a widget event"
+      refute_received {:lvn_event, _, _}
+    end
+
+    test "sends the params with render_hook/3 and returns the view", %{conn: conn} do
+      {:ok, view, _html} =
+        live_isolated(conn, LiveViewNativeTest.UI.TextInputAppLive,
+          session: %{"disabled" => false, "observer" => self()}
+        )
+
+      # The fixture's own process renders an unbound Text (see its comment),
+      # so the app's hook rejects the event. That proves enter_text/3 sent
+      # it; the full delivery to handle_event/3 waits for a core input
+      # widget (docs/adr/R-010.md, section 5).
+      log =
+        capture_log(fn ->
+          assert %Phoenix.LiveViewTest.View{} = enter_text(view, "name", "hello")
+        end)
+
+      assert log =~ "ignored a widget event"
+      assert log =~ ~s(lvn_widget="name")
+      assert log =~ ~s(lvn_event="on_change")
+      refute_received {:lvn_event, _, _}
+    end
+
     # No core widget declares on_change yet, so no routed UI App can bind it
     # (docs/adr/R-010.md, section 5). These two tests prove the params
     # enter_text/3 sends decode into the right event and reach the app's
