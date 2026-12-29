@@ -254,14 +254,18 @@ defmodule LiveViewNative.UI.Action.Hotkey do
   @spec cast(term()) :: {:ok, t()} | {:error, error()}
   def cast(%__MODULE__{modifiers: modifiers, key: key} = hotkey) do
     cond do
-      not (is_list(modifiers) and Enum.all?(modifiers, &(&1 in @modifiers))) ->
+      not (proper_list?(modifiers) and Enum.all?(modifiers, &(&1 in @modifiers))) ->
         error(
           :unknown_modifier,
           hotkey,
           "modifiers must be a list of #{inspect(@modifiers)}, got #{inspect(modifiers)}"
         )
 
-      not is_binary(key) ->
+      # The key must be one key name, not a whole combination such as "Ctrl+S"
+      # or a name padded with spaces, which parse/1 would otherwise accept
+      # through to_aria/1.
+      not (is_binary(key) and String.valid?(key) and
+               Map.has_key?(@key_lookup, String.downcase(key))) ->
         error(:unknown_key, hotkey, "key must be #{@key_help}, got #{inspect(key)}")
 
       true ->
@@ -443,6 +447,10 @@ defmodule LiveViewNative.UI.Action.Hotkey do
         end
     end
   end
+
+  defp proper_list?([]), do: true
+  defp proper_list?([_ | rest]), do: proper_list?(rest)
+  defp proper_list?(_other), do: false
 
   defp trim_plus(input), do: input |> String.trim() |> String.trim_trailing("+")
 

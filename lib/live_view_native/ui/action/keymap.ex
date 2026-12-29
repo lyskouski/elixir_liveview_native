@@ -159,20 +159,53 @@ defmodule LiveViewNative.UI.Action.Keymap do
   """
   @spec new(term()) :: {:ok, t()} | {:error, [error()]}
   def new(actions) when is_list(actions) do
-    shape_errors =
+    if proper_list?(actions), do: build(actions), else: invalid_actions(actions)
+  end
+
+  def new(actions), do: invalid_actions(actions)
+
+  defp invalid_actions(actions) do
+    {:error,
+     [
+       error(
+         nil,
+         nil,
+         nil,
+         :invalid_actions,
+         "actions must be a list of %LiveViewNative.UI.Action{}, got #{inspect(actions)}"
+       )
+     ]}
+  end
+
+  defp build(actions) do
+    # Every element goes through Action.new/1 again, so a hand-built or
+    # modified %Action{} with bad data is reported instead of crashing later,
+    # and hotkeys are stored in canonical form so conflicts compare equal.
+    {actions, shape_errors} =
       actions
       |> Enum.with_index()
-      |> Enum.reject(fn {action, _index} -> is_struct(action, Action) end)
-      |> Enum.map(fn {action, index} ->
-        error(
-          nil,
-          nil,
-          nil,
-          :invalid_actions,
-          "element #{index} is not a %LiveViewNative.UI.Action{}, build it with " <>
-            "LiveViewNative.UI.Action.new/1, got #{inspect(action)}"
-        )
+      |> Enum.map_reduce([], fn {action, index}, errors ->
+        case revalidate(action) do
+          {:ok, action} ->
+            {action, errors}
+
+          {:error, message} ->
+            error =
+              error(
+                nil,
+                nil,
+                nil,
+                :invalid_actions,
+                "element #{index} is not a valid %LiveViewNative.UI.Action{}, build it with " <>
+                  "LiveViewNative.UI.Action.new/1 (#{message}), got #{inspect(action)}"
+              )
+
+            {nil, [error | errors]}
+        end
       end)
+
+    shape_errors = Enum.reverse(shape_errors)
+    actions = Enum.reject(actions, &is_nil/1)
 
     ids = for %Action{id: id} <- actions, do: id
 
@@ -207,18 +240,18 @@ defmodule LiveViewNative.UI.Action.Keymap do
     end
   end
 
-  def new(actions) do
-    {:error,
-     [
-       error(
-         nil,
-         nil,
-         nil,
-         :invalid_actions,
-         "actions must be a list of %LiveViewNative.UI.Action{}, got #{inspect(actions)}"
-       )
-     ]}
+  defp revalidate(%Action{} = action) do
+    case action |> Map.from_struct() |> Action.new() do
+      {:ok, action} -> {:ok, action}
+      {:error, errors} -> {:error, Enum.map_join(errors, "; ", & &1.message)}
+    end
   end
+
+  defp revalidate(_other), do: {:error, "not an action struct"}
+
+  defp proper_list?([]), do: true
+  defp proper_list?([_ | rest]), do: proper_list?(rest)
+  defp proper_list?(_other), do: false
 
   @doc """
   Sets the user's hotkey for one action on one platform, or on every platform
@@ -412,9 +445,9 @@ defmodule LiveViewNative.UI.Action.Keymap do
           put_override(acc, id, platform, value)
         end)
 
-      case conflict_errors(candidate) do
+      case conflicts(candidate) do
         [] -> {:ok, candidate}
-        [first | _] -> {:error, first}
+        [first | _] -> {:error, override_conflict_error(candidate, first)}
       end
     end
   end
@@ -524,6 +557,21 @@ defmodule LiveViewNative.UI.Action.Keymap do
       [first | rest] = Enum.sort_by(group, fn id -> Enum.find_index(order, &(&1 == id)) end)
       Enum.map(rest, &conflict_error(first, &1, platform, hotkey))
     end)
+  end
+
+  # The error remap/4 would give for the same entry: `action` is the first
+  # action (in declaration order) whose override on that platform caused the
+  # clash, `conflicts_with` the first other action holding the same hotkey.
+  defp override_conflict_error(keymap, %{platform: platform, hotkey: hotkey, actions: group}) do
+    order = Enum.filter(ids(keymap), &(&1 in group))
+
+    id =
+      Enum.find(order, hd(order), fn id ->
+        keymap.overrides |> Map.get(id, %{}) |> Map.has_key?(platform)
+      end)
+
+    other = Enum.find(order, &(&1 != id))
+    conflict_error(id, other, platform, hotkey)
   end
 
   defp conflict_error(id, other, platform, hotkey) do

@@ -140,6 +140,19 @@ defmodule LiveViewNative.UI.Action.HotkeyTest do
 
       assert {:error, %{reason: :not_a_string}} = Hotkey.cast(42)
     end
+
+    test "rejects a key that is a whole combination or padded, and never raises" do
+      for key <- ["Ctrl+S", "S+D", " s", "Tab ", "", <<255>>] do
+        assert {:error, %{reason: :unknown_key}} = Hotkey.cast(%Hotkey{modifiers: [], key: key}),
+               inspect(key)
+      end
+
+      assert {:error, %{reason: :unknown_modifier}} =
+               Hotkey.cast(%Hotkey{modifiers: [:ctrl | :shift], key: "S"})
+
+      assert {:error, %{reason: :unknown_modifier}} =
+               Hotkey.cast(%Hotkey{modifiers: :ctrl, key: "S"})
+    end
   end
 
   describe "single_character?/1" do

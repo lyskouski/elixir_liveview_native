@@ -86,6 +86,29 @@ defmodule LiveViewNative.UI.Action.KeymapTest do
       assert {:error, [%{reason: :invalid_actions}]} = Keymap.new(:nope)
       assert {:error, [%{reason: :invalid_actions}]} = Keymap.new([%{id: :save}])
       assert Keymap.new([]) == {:ok, %Keymap{}}
+      assert {:error, [%{reason: :invalid_actions}]} = Keymap.new([hd(actions()) | :tail])
+    end
+
+    test "rejects a hand-built action with bad data instead of raising" do
+      bad = %Action{id: :bad, label: "Bad", hotkeys: "Ctrl+S"}
+      blank = %{hd(actions()) | label: "  "}
+
+      assert {:error, [first, second]} = Keymap.new([bad, blank])
+      assert %{reason: :invalid_actions, message: message} = first
+      assert message =~ "element 0"
+      assert %{reason: :invalid_actions} = second
+    end
+
+    test "normalizes hand-built hotkey structs so conflicts are still found" do
+      a = Action.new!(id: :a, label: "A", hotkeys: %{web: "Ctrl+Shift+K"})
+
+      b = %Action{
+        id: :b,
+        label: "B",
+        hotkeys: %{web: %Hotkey{modifiers: [:shift, :ctrl], key: "k"}}
+      }
+
+      assert {:error, [%{reason: :conflict, action: :a, conflicts_with: :b}]} = Keymap.new([a, b])
     end
   end
 
@@ -408,10 +431,13 @@ defmodule LiveViewNative.UI.Action.KeymapTest do
     test "returns the same errors as remap/4 and leaves the keymap unchanged" do
       keymap = keymap()
 
-      assert {:error, %{reason: :conflict, conflicts_with: other}} =
-               Keymap.apply_overrides(keymap, %{save: %{web: "Ctrl+O"}})
-
-      assert other in [:save, :open]
+      # The conflict error is the one remap/4 gives for the same entry, whether
+      # the remapped action is declared before or after the other one.
+      for {id, other, string} <- [{:save, :open, "Ctrl+O"}, {:open, :save, "Ctrl+S"}] do
+        assert {:error, error} = Keymap.apply_overrides(keymap, %{id => %{web: string}})
+        assert %{reason: :conflict, action: ^id, conflicts_with: ^other} = error
+        assert {:error, error} == Keymap.remap(keymap, id, :web, string)
+      end
 
       assert {:error, %{reason: :unknown_action}} =
                Keymap.apply_overrides(keymap, %{nope: %{web: "Ctrl+K"}})
