@@ -36,7 +36,8 @@ config :live_view_native_test_endpoint,
     %{path: "/ui/counter", module: LiveViewNativeTest.UI.CounterAppLive},
     %{path: "/ui/lvn", module: LiveViewNativeTest.UI.LvnAppLive},
     %{path: "/ui/broken", module: LiveViewNativeTest.UI.BrokenAppLive},
-    %{path: "/ui/hotkeys", module: LiveViewNativeTest.UI.HotkeyAppLive}
+    %{path: "/ui/hotkeys", module: LiveViewNativeTest.UI.HotkeyAppLive},
+    %{path: "/ui/redirect", module: LiveViewNativeTest.UI.RedirectAppLive}
   ]
 
 config :phoenix, :plug_init_mode, :runtime

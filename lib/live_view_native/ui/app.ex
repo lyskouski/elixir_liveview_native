@@ -532,6 +532,15 @@ defmodule LiveViewNative.UI.App do
     end
   end
 
+  @doc false
+  # The tree `render/1` and event decoding use, without the keymap. Read by
+  # `LiveViewNative.UI.Test` (docs/adr/R-010.md).
+  @spec __tree__(module(), map()) :: Widget.t()
+  def __tree__(module, assigns) do
+    {tree, _keymap} = current_tree!(module, assigns)
+    tree
+  end
+
   # The validated, default-filled tree for `assigns` and the app's keymap.
   # Shared by rendering and event decoding, so both see the same tree. A
   # `Button` whose action is disabled (`enabled: false`) is made

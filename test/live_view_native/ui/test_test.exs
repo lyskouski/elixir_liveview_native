@@ -1,0 +1,428 @@
+defmodule LiveViewNative.UI.TestTest do
+  # Not async: the LiveViews run under the shared test endpoint, as in
+  # test/live_view_native/ui/app_test.exs.
+  use ExUnit.Case, async: false
+
+  # Compiling this module proves that `use` avoids the ambiguity between
+  # `tap/2` and `Kernel.tap/2`: the tests below call `tap(view, "inc")`.
+  use LiveViewNative.UI.Test
+
+  import ExUnit.CaptureLog
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  alias LiveViewNative.UI.{Event, TestRenderer, TestWidgets, Widget, Widgets}
+  alias LiveViewNative.UI.Test, as: UITest
+
+  @endpoint LiveViewNativeTest.Endpoint
+
+  setup do
+    conn =
+      build_conn()
+      |> Plug.Test.init_test_session(%{})
+      |> Plug.Conn.put_req_header("accept", "text/html")
+
+    {:ok, conn: conn}
+  end
+
+  defp observed_view(conn, path) do
+    {:ok, view, _html} = live(conn, path)
+    send(view.pid, {:observe, self()})
+    view
+  end
+
+  defp renderer_tree do
+    Widget.new("Column", [id: "root"], [
+      Widget.new("Text", [id: "greeting"], ["Hello", "world"]),
+      Widget.new("Button", id: "ok", label: "OK", events: [on_press: "ok"])
+    ])
+  end
+
+  describe "use LiveViewNative.UI.Test" do
+    test "imports tap/2 without Kernel.tap/2", %{conn: conn} do
+      view = observed_view(conn, "/ui/counter")
+      assert %Phoenix.LiveViewTest.View{} = tap(view, "inc")
+      # Kernel.tap/2 is still reachable when qualified.
+      assert Kernel.tap(1, fn _ -> :ok end) == 1
+    end
+  end
+
+  describe "find/2 on a view" do
+    test "returns the widget, or nil for an unknown or non-binary id", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+
+      assert %Widget{type: "Text", id: "count", children: ["0"]} = find(view, "count")
+      assert find(view, "missing") == nil
+      assert find(view, nil) == nil
+      assert find(view, 42) == nil
+    end
+
+    test "returns the default-filled widget", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+
+      inc = find(view, "inc")
+      assert inc.props.variant == :filled
+      assert inc.props.disabled == false
+    end
+
+    test "sees disabled actions applied, as the app renders them", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/hotkeys")
+      assert find(view, "save").props.disabled == false
+
+      send(view.pid, {:set_enabled, :save, false})
+
+      assert find(view, "save").props.disabled == true
+      assert has_element?(view, ~s(button[id="save"][disabled]))
+    end
+
+    test "sees state changes sent to the LiveView before the call", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+      send(view.pid, {:set, 7})
+      assert find(view, "count").children == ["7"]
+    end
+  end
+
+  describe "a TestRenderer state" do
+    test "works with find/2 and assert_widget/2" do
+      {:ok, state} = TestRenderer.render(renderer_tree(), defs: Widgets.core())
+
+      assert %Widget{type: "Button", id: "ok"} = find(state, "ok")
+      assert find(state, "missing") == nil
+      assert find(state, nil) == nil
+
+      assert %Widget{id: "greeting"} =
+               assert_widget(state,
+                 id: "greeting",
+                 type: "Text",
+                 text: "Hello world",
+                 role: :text,
+                 name: "Hello world"
+               )
+
+      assert_widget(state, id: "ok", role: :button, name: "OK", state: [disabled: false])
+      assert_widget(state, id: "root", text: "Hello world")
+    end
+
+    test "without :defs, accessibility keys raise ArgumentError" do
+      {:ok, state} = TestRenderer.render(renderer_tree(), [])
+
+      assert_widget(state, id: "ok", type: "Button", props: [label: "OK"])
+
+      assert_raise ArgumentError, ~r/needs widget definitions/, fn ->
+        assert_widget(state, id: "ok", role: :button)
+      end
+    end
+
+    test "tap/2 and enter_text/3 raise ArgumentError" do
+      {:ok, state} = TestRenderer.render(renderer_tree(), defs: Widgets.core())
+
+      assert_raise ArgumentError, ~r/no app to receive events/, fn -> tap(state, "ok") end
+
+      assert_raise ArgumentError, ~r/no app to receive events/, fn ->
+        enter_text(state, "ok", "a")
+      end
+    end
+  end
+
+  describe "invalid targets" do
+    test "a view of a LiveView that does not use LiveViewNative.UI.App", %{conn: conn} do
+      {:ok, view, _markup} = live(conn, "/thermo", _format: :gameboy)
+
+      for fun <- [
+            fn -> find(view, "x") end,
+            fn -> assert_widget(view, id: "x") end,
+            fn -> tap(view, "x") end,
+            fn -> enter_text(view, "x", "a") end
+          ] do
+        error = assert_raise ArgumentError, fun
+        assert error.message =~ "LiveViewNativeTest.ThermostatLive"
+      end
+    end
+
+    test "any other value" do
+      for fun <- [
+            fn -> find(:foo, "x") end,
+            fn -> assert_widget(:foo, id: "x") end,
+            fn -> tap(:foo, "x") end,
+            fn -> enter_text(:foo, "x", "a") end
+          ] do
+        error = assert_raise ArgumentError, fun
+        assert error.message =~ ":foo"
+      end
+    end
+  end
+
+  describe "tap/2" do
+    for path <- ["/ui/counter", "/ui/lvn"] do
+      test "presses inc and delivers the on_press event on #{path}", %{conn: conn} do
+        view = observed_view(conn, unquote(path))
+
+        assert %Widget{} = view |> tap("inc") |> assert_widget(id: "count", text: "1")
+
+        assert_received {:lvn_event, "inc",
+                         %Event{
+                           event: :on_press,
+                           widget_id: "inc",
+                           widget_type: "Button",
+                           value: nil
+                         }}
+
+        assert render(element(view, "#count")) =~ ">1<"
+      end
+    end
+
+    test "returns the view, so calls can be piped", %{conn: conn} do
+      view = observed_view(conn, "/ui/counter")
+
+      view |> tap("inc") |> tap("inc") |> tap("dec") |> assert_widget(id: "count", text: "1")
+    end
+
+    test "uses the rendered <button> with phx-click, which Enter and Space also trigger",
+         %{conn: conn} do
+      view = observed_view(conn, "/ui/counter")
+
+      assert has_element?(view, ~s(button[id="inc"][phx-click]))
+      {:ok, doc} = view |> render() |> Floki.parse_fragment()
+      assert [{"button", _attrs, _children}] = Floki.find(doc, ~s([id="inc"]))
+
+      tap(view, "inc")
+      assert_received {:lvn_event, "inc", %Event{event: :on_press}}
+    end
+
+    test "refuses a disabled widget without sending anything", %{conn: conn} do
+      view = observed_view(conn, "/ui/counter")
+      send(view.pid, {:disable, "inc"})
+
+      error = assert_raise ExUnit.AssertionError, fn -> tap(view, "inc") end
+      assert error.message =~ "disabled"
+      assert error.message =~ ~s("inc")
+
+      refute_received {:lvn_event, _, _}
+      assert_widget(view, id: "count", text: "0")
+    end
+
+    test "refuses a button disabled by its keymap action", %{conn: conn} do
+      view = observed_view(conn, "/ui/hotkeys")
+      send(view.pid, {:set_enabled, :save, false})
+
+      error = assert_raise ExUnit.AssertionError, fn -> tap(view, "save") end
+      assert error.message =~ "disabled"
+      refute_received {:lvn_event, _, _}
+    end
+
+    test "refuses a widget without on_press and an unknown id", %{conn: conn} do
+      view = observed_view(conn, "/ui/counter")
+
+      error = assert_raise ExUnit.AssertionError, fn -> tap(view, "count") end
+      assert error.message =~ ~s("count")
+      assert error.message =~ "on_press"
+
+      error = assert_raise ExUnit.AssertionError, fn -> tap(view, "missing") end
+      assert error.message =~ ~s("missing")
+
+      refute_received {:lvn_event, _, _}
+    end
+
+    test "returns the redirect tuple unchanged", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/redirect")
+      assert {:error, {:live_redirect, %{to: "/ui/counter"}}} = tap(view, "nav")
+
+      {:ok, view, _html} = live(conn, "/ui/redirect")
+      assert {:error, {:redirect, %{to: "/"}}} = tap(view, "out")
+    end
+  end
+
+  describe "enter_text/3" do
+    test "refuses an unknown id, a widget without a string on_change, and sends nothing",
+         %{conn: conn} do
+      view = observed_view(conn, "/ui/counter")
+
+      error = assert_raise ExUnit.AssertionError, fn -> enter_text(view, "missing", "x") end
+      assert error.message =~ ~s("missing")
+
+      for id <- ["inc", "count"] do
+        error = assert_raise ExUnit.AssertionError, fn -> enter_text(view, id, "x") end
+        assert error.message =~ inspect(id)
+        assert error.message =~ "on_change"
+      end
+
+      refute_received {:lvn_event, _, _}
+      assert_widget(view, id: "count", text: "0")
+    end
+
+    test "raises ArgumentError for non-binary text", %{conn: conn} do
+      view = observed_view(conn, "/ui/counter")
+
+      assert_raise ArgumentError, ~r/text to be a string/, fn -> enter_text(view, "inc", 1) end
+      assert_raise ArgumentError, ~r/text to be a string/, fn -> enter_text(view, "inc", nil) end
+      refute_received {:lvn_event, _, _}
+    end
+
+    test "refuses a disabled widget without sending anything", %{conn: conn} do
+      {:ok, view, _html} =
+        live_isolated(conn, LiveViewNativeTest.UI.TextInputAppLive,
+          session: %{"disabled" => true, "observer" => self()}
+        )
+
+      assert find(view, "name").props.disabled == true
+
+      log =
+        capture_log(fn ->
+          error = assert_raise ExUnit.AssertionError, fn -> enter_text(view, "name", "x") end
+          assert error.message =~ "disabled"
+          assert error.message =~ ~s("name")
+        end)
+
+      refute log =~ "ignored a widget event"
+      refute_received {:lvn_event, _, _}
+    end
+
+    test "sends the params with render_hook/3 and returns the view", %{conn: conn} do
+      {:ok, view, _html} =
+        live_isolated(conn, LiveViewNativeTest.UI.TextInputAppLive,
+          session: %{"disabled" => false, "observer" => self()}
+        )
+
+      # The fixture's own process renders an unbound Text (see its comment),
+      # so the app's hook rejects the event. That proves enter_text/3 sent
+      # it; the full delivery to handle_event/3 waits for a core input
+      # widget (docs/adr/R-010.md, section 5).
+      log =
+        capture_log(fn ->
+          assert %Phoenix.LiveViewTest.View{} = enter_text(view, "name", "hello")
+        end)
+
+      assert log =~ "ignored a widget event"
+      assert log =~ ~s(lvn_widget="name")
+      assert log =~ ~s(lvn_event="on_change")
+      refute_received {:lvn_event, _, _}
+    end
+
+    # No core widget declares on_change yet, so no routed UI App can bind it
+    # (docs/adr/R-010.md, section 5). These two tests prove the params
+    # enter_text/3 sends decode into the right event and reach the app's
+    # widget event hook.
+    test "its params decode into an on_change event with the text" do
+      tree =
+        Widget.new("Column", [], [
+          Widget.new("Field", id: "name", label: "Name", events: [on_change: "set_name"])
+        ])
+
+      assert {:ok, "set_name",
+              %Event{
+                event: :on_change,
+                widget_id: "name",
+                widget_type: "Field",
+                value: "hello"
+              }} =
+               Event.decode(tree, [TestWidgets.Field], UITest.__change_params__("name", "hello"))
+    end
+
+    test "its params reach the app's widget event hook", %{conn: conn} do
+      view = observed_view(conn, "/ui/counter")
+
+      log =
+        capture_log(fn ->
+          render_hook(view, "inc", UITest.__change_params__("inc", "x"))
+        end)
+
+      assert [warning] =
+               log |> String.split("\n") |> Enum.filter(&(&1 =~ "ignored a widget event"))
+
+      assert warning =~ ":unbound_event"
+      assert warning =~ ~s(lvn_widget="inc")
+      assert warning =~ ~s(lvn_event="on_change")
+      refute_received {:lvn_event, _, _}
+      assert Process.alive?(view.pid)
+      assert_widget(view, id: "count", text: "0")
+    end
+  end
+
+  describe "assert_widget/2" do
+    test "checks screen reader semantics and returns the widget", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+
+      assert %Widget{id: "inc", type: "Button"} =
+               assert_widget(view, id: "inc", role: :button, name: "+", state: [disabled: false])
+
+      assert %Widget{id: "count"} = assert_widget(view, id: "count", role: :text, name: "0")
+      assert_widget(view, id: "inc", type: "Button", value: nil)
+    end
+
+    test "reports a disabled state", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+      send(view.pid, {:disable, "inc"})
+
+      assert_widget(view, id: "inc", state: [disabled: true], props: [disabled: true])
+    end
+
+    test "lists every mismatched key in one AssertionError", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+
+      error =
+        assert_raise ExUnit.AssertionError, fn ->
+          assert_widget(view, id: "inc", name: "Add", role: :text)
+        end
+
+      assert error.message =~ ~s(:name expected "Add", got "+")
+      assert error.message =~ ~s(:role expected :text, got :button)
+    end
+
+    test "reports props, state, type and text mismatches", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+
+      error =
+        assert_raise ExUnit.AssertionError, fn ->
+          assert_widget(view,
+            id: "inc",
+            type: "Text",
+            text: "-",
+            props: [label: "+", variant: :outlined],
+            state: [disabled: true]
+          )
+        end
+
+      assert error.message =~ ~s(:type expected "Text", got "Button")
+      assert error.message =~ ~s(:text expected "-", got "")
+      assert error.message =~ ~s(props :variant expected :outlined, got :filled)
+      assert error.message =~ ~s(state :disabled expected true, got false)
+      refute error.message =~ ":label"
+    end
+
+    test ":props and :state are subset matches", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+
+      assert_widget(view, id: "inc", props: [label: "+"])
+      assert_widget(view, id: "inc", state: [])
+    end
+
+    test "fails naming the id when no widget has it", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+
+      error = assert_raise ExUnit.AssertionError, fn -> assert_widget(view, id: "missing") end
+      assert error.message =~ ~s(no widget has id "missing")
+    end
+
+    test "raises ArgumentError for bad expectations", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+
+      assert_raise ArgumentError, ~r/requires an :id/, fn -> assert_widget(view, type: "Text") end
+
+      assert_raise ArgumentError, ~r/unknown key :foo/, fn ->
+        assert_widget(view, id: "inc", foo: 1)
+      end
+
+      assert_raise ArgumentError, ~r/:props to be a keyword list/, fn ->
+        assert_widget(view, id: "inc", props: :x)
+      end
+
+      assert_raise ArgumentError, ~r/:state to be a keyword list/, fn ->
+        assert_widget(view, id: "inc", state: %{disabled: false})
+      end
+
+      assert_raise ArgumentError, ~r/keyword list of expectations/, fn ->
+        assert_widget(view, "inc")
+      end
+    end
+  end
+end

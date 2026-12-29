@@ -265,6 +265,98 @@ defmodule LiveViewNativeTest.UI.BadKeymapAppLive do
   def widget_tree(_assigns), do: Widget.new("Column")
 end
 
+defmodule LiveViewNativeTest.UI.RedirectAppLive do
+  @moduledoc false
+  # Routed at /ui/redirect (R-010). Pressing "nav" live-navigates and
+  # pressing "out" redirects, so the tests can check that
+  # LiveViewNative.UI.Test.tap/2 returns the redirect tuple unchanged.
+  use Phoenix.LiveView
+  use LiveViewNative.UI.App, title: "Redirect"
+
+  alias LiveViewNative.UI.{Event, Widget}
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket), do: {:ok, socket}
+
+  @impl LiveViewNative.UI.App
+  def widget_tree(_assigns) do
+    Widget.new("Column", [], [
+      Widget.new("Button", id: "nav", label: "Go to counter", events: [on_press: "nav"]),
+      Widget.new("Button", id: "out", label: "Leave", events: [on_press: "out"])
+    ])
+  end
+
+  @impl Phoenix.LiveView
+  def handle_event("nav", %Event{}, socket),
+    do: {:noreply, push_navigate(socket, to: "/ui/counter")}
+
+  def handle_event("out", %Event{}, socket), do: {:noreply, redirect(socket, to: "/")}
+end
+
+defmodule LiveViewNativeTest.UI.TextInputDef do
+  @moduledoc false
+  # A "Text" that also declares a string on_change and a disabled state
+  # (R-010). Only `LiveViewNativeTest.UI.TextInputAppLive` uses it. The
+  # `:disabled` prop has no default, so a plain core-style Text tree still
+  # validates against `LiveViewNative.UI.Widgets.Text` in HTMLRenderer.
+  use LiveViewNative.UI.WidgetDef, type: "Text"
+  prop(:font_size, :integer)
+  prop(:disabled, :boolean)
+  event(:on_change, value: :string)
+  accessibility(role: :text, name: :children, state: [disabled: {:prop, :disabled}])
+end
+
+defmodule LiveViewNativeTest.UI.TextInputAppLive do
+  @moduledoc false
+  # Mounted with `live_isolated/3` by the R-010 tests (not routed).
+  # HTMLRenderer validates every tree against the core widgets, so a Text
+  # with on_change cannot render (docs/adr/R-010.md). This fixture therefore
+  # renders a plain `Text#name` in its own process, and returns `Text#name`
+  # bound with `on_change: "set_name"` (and `disabled` from the session)
+  # only when `widget_tree/1` runs in another process, which is the test
+  # process reading the tree through `LiveViewNative.UI.Test`. It lets the
+  # tests reach the `enter_text/3` checks that need a bound on_change.
+  use Phoenix.LiveView
+
+  use LiveViewNative.UI.App,
+    title: "Text input",
+    widgets: [LiveViewNative.UI.Widgets.Column, LiveViewNativeTest.UI.TextInputDef]
+
+  alias LiveViewNative.UI.{Event, Widget}
+
+  @impl Phoenix.LiveView
+  def mount(_params, session, socket) do
+    {:ok,
+     assign(socket,
+       owner: self(),
+       disabled: Map.get(session, "disabled", false),
+       observer: Map.get(session, "observer")
+     )}
+  end
+
+  @impl LiveViewNative.UI.App
+  def widget_tree(%{owner: owner} = assigns) do
+    text =
+      if self() == owner do
+        Widget.new("Text", [id: "name"], ["Name"])
+      else
+        Widget.new(
+          "Text",
+          [id: "name", disabled: assigns.disabled, events: [on_change: "set_name"]],
+          ["Name"]
+        )
+      end
+
+    Widget.new("Column", [], [text])
+  end
+
+  @impl Phoenix.LiveView
+  def handle_event("set_name", %Event{} = event, socket) do
+    if pid = socket.assigns.observer, do: send(pid, {:lvn_event, "set_name", event})
+    {:noreply, socket}
+  end
+end
+
 defmodule LiveViewNativeTest.UI.Layouts do
   @moduledoc false
   # A root layout with a <title>, because the shared test router sets none.
