@@ -1,0 +1,618 @@
+defmodule LiveViewNative.UI.Screen do
+  @moduledoc """
+  A named screen: a module with a name, a title, its own assigns, a
+  `c:render/1` that returns a widget tree, an event handler and four
+  lifecycle callbacks, in the style of Kivy's `Screen`. See
+  `docs/adr/R-012.md`.
+
+  A screen's state is a `%LiveViewNative.UI.Screen{}` struct, not a
+  `Phoenix.LiveView.Socket`. Every function in this module is a plain call
+  that needs no LiveView, endpoint or process. Keeping screens and history
+  (R-013), hosting them in a LiveView (R-014) and running transitions
+  (R-016) are built on top of the functions here.
+
+  ## Usage
+
+      defmodule MyApp.Screens.Login do
+        use LiveViewNative.UI.Screen, name: :login, title: "Log in"
+
+        alias LiveViewNative.UI.Widget
+
+        @impl LiveViewNative.UI.Screen
+        def mount(params, screen) do
+          {:ok, assign(screen, user: params["user"] || "", attempts: 0)}
+        end
+
+        @impl LiveViewNative.UI.Screen
+        def render(assigns) do
+          Widget.new("Column", [], [
+            Widget.new("Text", [id: "user"], [assigns.user]),
+            Widget.new("Button", id: "go", label: "Log in", events: [on_press: "submit"])
+          ])
+        end
+
+        @impl LiveViewNative.UI.Screen
+        def handle_event("submit", _event, screen) do
+          {:noreply, update(screen, :attempts, &(&1 + 1))}
+        end
+      end
+
+      {:ok, screen} = LiveViewNative.UI.Screen.new(MyApp.Screens.Login, %{"user" => "ada"})
+      {nil, screen} = LiveViewNative.UI.Screen.switch(nil, screen)
+      {:ok, tree} = LiveViewNative.UI.Screen.tree(screen)
+
+  `c:render/1` may also return a `~LVN` template:
+
+      import LiveViewNative.Component, only: [sigil_LVN: 2]
+
+      def render(assigns) do
+        ~LVN\"""
+        <Column><Text id="user">{@user}</Text></Column>
+        \"""
+      end
+
+  `use LiveViewNative.UI.Screen` imports `assign/2`, `assign/3` and
+  `update/3` from this module. They work on the screen struct, not on a
+  socket. A module that also imports `Phoenix.Component` must qualify the
+  calls.
+
+  ## Options
+
+  Options are checked at compile time. Anything wrong raises
+  `ArgumentError` with a message that names the problem.
+
+    * `:name` (required) - a literal atom other than `nil`, `true` and
+      `false`, such as `:login`.
+    * `:title` (required) - literal, non-blank text that describes the
+      screen, such as `"Log in"`. Every screen needs one, so it can be
+      announced and used as the page title (WCAG 2.4.2).
+
+  A module that does not define a public `render/1` fails to compile with
+  `CompileError`.
+
+  ## Callbacks
+
+    * `c:render/1` (required) - returns a `%LiveViewNative.UI.Widget{}` or a
+      `~LVN` template, like `c:LiveViewNative.UI.App.widget_tree/1`.
+    * `c:mount/2` - runs once, in `new/2`. Default: `{:ok, screen}`.
+    * `c:handle_event/3` - runs in `dispatch_event/3`. No default.
+    * `c:on_pre_enter/1`, `c:on_enter/1`, `c:on_pre_leave/1`,
+      `c:on_leave/1` - run during a switch. Default: `{:ok, screen}`.
+
+  The defaults can be overridden. Callbacks may change only `assigns`: a
+  returned struct with another `module`, `name` or `title` is rejected.
+
+  ## Callback order
+
+      new/2:            mount
+      switch(nil, b):   b.on_pre_enter, b.on_enter
+      switch(a, b):     a.on_pre_leave, b.on_pre_enter, [transition, R-016], a.on_leave, b.on_enter
+      begin_switch/2:   a.on_pre_leave, b.on_pre_enter
+      finish_switch/2:  a.on_leave, b.on_enter
+
+  Each callback gets the struct that the previous callback of the same
+  screen returned, so assigns set in `on_pre_enter/1` are visible in
+  `on_enter/1` and in the returned `{from, to}`.
+
+  ## Differences from Kivy
+
+  Kivy calls `on_pre_enter` on the new screen before `on_pre_leave` on the
+  old one, and `on_enter` before `on_leave`. Here the leaving screen goes
+  first in each phase. The old screen has then finished each phase before
+  the new one starts, and `to.on_enter` is always the last callback, which
+  is where focus can move to the new screen and its title can be
+  announced (R-063). Kivy code that relies on `on_enter` of the new screen
+  running before `on_leave` of the old one behaves differently.
+
+  Callbacks return only `{:ok, screen}`. A screen cannot cancel a switch.
+
+  ## Errors
+
+  Programming mistakes raise `ArgumentError`: a module that is not a
+  screen, a callback that returns the wrong value (the message names the
+  module, the callback and the value), a switch from a screen to itself, a
+  missing `handle_event/3`, or a `render/1` result that is neither a
+  `%LiveViewNative.UI.Widget{}` nor a `~LVN` template. An invalid tree is
+  data, so `tree/2` returns `{:error, errors}` instead of raising.
+
+  ## Accessibility
+
+    * Every screen has a non-blank title, checked at compile time
+      (WCAG 2.4.2). Callbacks cannot change it.
+    * `tree/2` returns exactly the validated tree: it adds and removes no
+      widget, prop or event. The roles, names, values and states that the
+      widget definitions declare reach the renderer unchanged
+      (WCAG 1.3.1, 4.1.2), and the keyboard behavior of the rendered
+      elements is the renderer's (WCAG 2.1.1, 2.1.2, 2.4.3).
+    * Moving focus and announcing the title when the screen changes are
+      R-063. Hotkeys and keymaps belong to the host (R-014). A `Button`'s
+      `action` prop passes through `tree/2` unchanged.
+  """
+
+  alias LiveViewNative.UI.{Event, Template, Widget, WidgetDef, Widgets}
+
+  @allowed_opts [:name, :title]
+
+  @enforce_keys [:module, :name, :title]
+  defstruct [:module, :name, :title, assigns: %{}]
+
+  @typedoc "A screen: its module, name, title and plain-map assigns."
+  @type t :: %__MODULE__{module: module(), name: atom(), title: String.t(), assigns: map()}
+
+  @typedoc "An error returned by `tree/2`."
+  @type tree_error :: Template.error() | Widget.error() | WidgetDef.error()
+
+  @doc """
+  Runs once, in `new/2`, with the params given to `new/2`.
+
+  Must return `{:ok, screen}`. The default returns the screen unchanged.
+  """
+  @callback mount(params :: map(), screen :: t()) :: {:ok, t()}
+
+  @doc """
+  Returns the screen's widget tree from its assigns, as a
+  `%LiveViewNative.UI.Widget{}` or a `~LVN` template.
+  """
+  @callback render(assigns :: map()) :: Widget.t() | Phoenix.LiveView.Rendered.t()
+
+  @doc """
+  Handles a widget event routed to the screen with `dispatch_event/3`.
+
+  Must return `{:noreply, screen}`. There is no default.
+  """
+  @callback handle_event(handler :: String.t(), event :: Event.t(), screen :: t()) ::
+              {:noreply, t()}
+
+  @doc "Runs before a switch to this screen starts. The default does nothing."
+  @callback on_pre_enter(screen :: t()) :: {:ok, t()}
+
+  @doc "Runs when a switch to this screen has finished. The default does nothing."
+  @callback on_enter(screen :: t()) :: {:ok, t()}
+
+  @doc "Runs before a switch away from this screen starts. The default does nothing."
+  @callback on_pre_leave(screen :: t()) :: {:ok, t()}
+
+  @doc "Runs when a switch away from this screen has finished. The default does nothing."
+  @callback on_leave(screen :: t()) :: {:ok, t()}
+
+  @optional_callbacks mount: 2,
+                      handle_event: 3,
+                      on_pre_enter: 1,
+                      on_enter: 1,
+                      on_pre_leave: 1,
+                      on_leave: 1
+
+  @doc """
+  Turns a module into a screen. See the module documentation for `opts`.
+
+  Raises `ArgumentError` at compile time for an unknown option, or for a
+  missing or invalid `:name` or `:title`.
+  """
+  @spec __using__(keyword()) :: Macro.t()
+  defmacro __using__(opts) do
+    {name, title} = validate_opts!(opts)
+
+    quote do
+      @behaviour LiveViewNative.UI.Screen
+      @lvn_ui_screen %{name: unquote(name), title: unquote(title)}
+      @before_compile LiveViewNative.UI.Screen
+
+      import LiveViewNative.UI.Screen, only: [assign: 2, assign: 3, update: 3]
+
+      @doc false
+      def mount(_params, screen), do: {:ok, screen}
+
+      @doc false
+      def on_pre_enter(screen), do: {:ok, screen}
+
+      @doc false
+      def on_enter(screen), do: {:ok, screen}
+
+      @doc false
+      def on_pre_leave(screen), do: {:ok, screen}
+
+      @doc false
+      def on_leave(screen), do: {:ok, screen}
+
+      defoverridable mount: 2, on_pre_enter: 1, on_enter: 1, on_pre_leave: 1, on_leave: 1
+    end
+  end
+
+  @doc false
+  @spec __before_compile__(Macro.Env.t()) :: Macro.t()
+  defmacro __before_compile__(env) do
+    # Only a public `def` counts: a private `defp render/1` cannot be called
+    # as `module.render/1`.
+    unless Module.defines?(env.module, {:render, 1}, :def) do
+      raise CompileError,
+        file: env.file,
+        line: env.line,
+        description:
+          "#{inspect(env.module)} uses LiveViewNative.UI.Screen and must define render/1 " <>
+            "returning a %LiveViewNative.UI.Widget{} or a ~LVN template"
+    end
+
+    quote generated: true do
+      @doc false
+      Kernel.def(__screen__(), do: @lvn_ui_screen)
+    end
+  end
+
+  # Assigns
+
+  @doc """
+  Merges a keyword list or a map of assigns into `screen.assigns`.
+
+  Works like `Phoenix.Component.assign/2`, but on the screen struct and
+  without change tracking. Keys must be atoms. Raises `ArgumentError` for
+  anything else.
+
+      iex> screen = %LiveViewNative.UI.Screen{module: M, name: :s, title: "S"}
+      iex> LiveViewNative.UI.Screen.assign(screen, count: 1, user: "ada").assigns
+      %{count: 1, user: "ada"}
+
+  """
+  @spec assign(t(), keyword() | map()) :: t()
+  def assign(%__MODULE__{} = screen, attrs) when is_list(attrs) or is_map(attrs) do
+    unless (is_map(attrs) or Keyword.keyword?(attrs)) and
+             Enum.all?(attrs, fn {key, _value} -> is_atom(key) end) do
+      raise ArgumentError,
+            "assign/2 expects a keyword list or a map with atom keys, got: #{inspect(attrs)}"
+    end
+
+    %{screen | assigns: Enum.into(attrs, screen.assigns)}
+  end
+
+  def assign(screen, attrs) do
+    raise ArgumentError,
+          "assign/2 expects a %LiveViewNative.UI.Screen{} and a keyword list or a map, got: " <>
+            "#{inspect(screen)} and #{inspect(attrs)}"
+  end
+
+  @doc """
+  Puts one assign into `screen.assigns`.
+
+  Works like `Phoenix.Component.assign/3`, but on the screen struct. `key`
+  must be an atom, otherwise it raises `ArgumentError`.
+
+      iex> screen = %LiveViewNative.UI.Screen{module: M, name: :s, title: "S"}
+      iex> LiveViewNative.UI.Screen.assign(screen, :count, 1).assigns
+      %{count: 1}
+
+  """
+  @spec assign(t(), atom(), term()) :: t()
+  def assign(%__MODULE__{} = screen, key, value) when is_atom(key) do
+    %{screen | assigns: Map.put(screen.assigns, key, value)}
+  end
+
+  def assign(screen, key, _value) do
+    raise ArgumentError,
+          "assign/3 expects a %LiveViewNative.UI.Screen{} and an atom key, got: " <>
+            "#{inspect(screen)} and #{inspect(key)}"
+  end
+
+  @doc """
+  Replaces the assign `key` with `fun.(current_value)`.
+
+  Works like `Phoenix.Component.update/3`, but on the screen struct.
+  Raises `KeyError` when `key` is not assigned, and `ArgumentError` when
+  `fun` is not a one-arity function.
+
+      iex> screen = %LiveViewNative.UI.Screen{module: M, name: :s, title: "S", assigns: %{count: 1}}
+      iex> LiveViewNative.UI.Screen.update(screen, :count, &(&1 + 1)).assigns
+      %{count: 2}
+
+  """
+  @spec update(t(), atom(), (term() -> term())) :: t()
+  def update(%__MODULE__{} = screen, key, fun) when is_atom(key) and is_function(fun, 1) do
+    assign(screen, key, fun.(Map.fetch!(screen.assigns, key)))
+  end
+
+  def update(screen, key, fun) do
+    raise ArgumentError,
+          "update/3 expects a %LiveViewNative.UI.Screen{}, an atom key and a one-arity " <>
+            "function, got: #{inspect(screen)}, #{inspect(key)} and #{inspect(fun)}"
+  end
+
+  # Running the callbacks
+
+  @doc """
+  Builds the screen of `module` with empty assigns and runs its
+  `c:mount/2` once with `params`.
+
+  Returns `{:ok, screen}` with the assigns `c:mount/2` set. No lifecycle
+  callback runs. Raises `ArgumentError` when `module` does not
+  `use LiveViewNative.UI.Screen`, when `params` is not a map, or when
+  `c:mount/2` does not return `{:ok, screen}` with the same module, name
+  and title.
+  """
+  @spec new(module(), map()) :: {:ok, t()}
+  def new(module, params \\ %{}) do
+    %{name: name, title: title} = screen_module!(module)
+
+    unless is_map(params) do
+      raise ArgumentError, "new/2 expects params to be a map, got: #{inspect(params)}"
+    end
+
+    screen = %__MODULE__{module: module, name: name, title: title, assigns: %{}}
+    {:ok, run(screen, :mount, [params, screen])}
+  end
+
+  @doc """
+  Runs the "pre" phase of a switch: `from.on_pre_leave/1`, then
+  `to.on_pre_enter/1`.
+
+  `from` is `nil` for the first screen; then only `to.on_pre_enter/1` runs.
+  Returns `{from, to}` with the structs the callbacks returned. A
+  transition (R-016) runs between this function and `finish_switch/2`.
+
+  Raises `ArgumentError` when `to` is not a screen, `from` is neither a
+  screen nor `nil`, both are the same screen (same module and name), or a
+  callback returns a wrong value.
+  """
+  @spec begin_switch(t() | nil, t()) :: {t() | nil, t()}
+  def begin_switch(from, to) do
+    check_switch!(from, to)
+    from = from && run(from, :on_pre_leave, [from])
+    {from, run(to, :on_pre_enter, [to])}
+  end
+
+  @doc """
+  Runs the "post" phase of a switch: `from.on_leave/1`, then
+  `to.on_enter/1`.
+
+  `from` is `nil` for the first screen; then only `to.on_enter/1` runs.
+  Returns `{from, to}`. Raises `ArgumentError` in the same cases as
+  `begin_switch/2`.
+  """
+  @spec finish_switch(t() | nil, t()) :: {t() | nil, t()}
+  def finish_switch(from, to) do
+    check_switch!(from, to)
+    from = from && run(from, :on_leave, [from])
+    {from, run(to, :on_enter, [to])}
+  end
+
+  @doc """
+  Switches from `from` to `to` without a transition: `begin_switch/2`
+  followed by `finish_switch/2`.
+
+  The callbacks run in this order: `from.on_pre_leave/1`,
+  `to.on_pre_enter/1`, `from.on_leave/1`, `to.on_enter/1`. With
+  `from == nil` only the two `to` callbacks run. Returns `{from, to}`.
+  Raises `ArgumentError` in the same cases as `begin_switch/2`.
+  """
+  @spec switch(t() | nil, t()) :: {t() | nil, t()}
+  def switch(from, to) do
+    {from, to} = begin_switch(from, to)
+    finish_switch(from, to)
+  end
+
+  @doc """
+  Calls the screen's `c:handle_event/3` with `handler` and `event` and
+  returns the new screen.
+
+  Raises `ArgumentError` when `handler` is not a binary, `event` is not a
+  `%LiveViewNative.UI.Event{}`, the module defines no `handle_event/3`, or
+  `handle_event/3` does not return `{:noreply, screen}` with the same
+  module, name and title.
+  """
+  @spec dispatch_event(t(), String.t(), Event.t()) :: t()
+  def dispatch_event(%__MODULE__{module: module} = screen, handler, %Event{} = event)
+      when is_binary(handler) do
+    # `function_exported?/3` is false for a module that is not loaded yet,
+    # for example a struct built by hand before any `new/2` call.
+    unless Code.ensure_loaded?(module) and function_exported?(module, :handle_event, 3) do
+      raise ArgumentError,
+            "#{inspect(module)} does not define handle_event/3, so it cannot handle " <>
+              inspect(handler)
+    end
+
+    run(screen, :handle_event, [handler, event, screen])
+  end
+
+  def dispatch_event(screen, handler, event) do
+    raise ArgumentError,
+          "dispatch_event/3 expects a %LiveViewNative.UI.Screen{}, a binary handler and a " <>
+            "%LiveViewNative.UI.Event{}, got: #{inspect(screen)}, #{inspect(handler)} and " <>
+            inspect(event)
+  end
+
+  @doc """
+  Renders the screen and returns its validated widget tree.
+
+  Calls `c:render/1` with `screen.assigns`. A `~LVN` result goes through
+  `LiveViewNative.UI.Template.to_widget/2`, and a
+  `%LiveViewNative.UI.Widget{}` through
+  `LiveViewNative.UI.WidgetDef.validate_tree/2`. Their result is returned
+  unchanged: `{:ok, tree}` with defaults filled in, or `{:error, errors}`.
+
+  The only option is `:widgets`, the list of widget definition modules the
+  tree is checked against. The default is
+  `LiveViewNative.UI.Widgets.core/0`.
+
+  This function does not check that a renderer can show the types and does
+  not apply keymap actions; both belong to the host.
+
+  Raises `ArgumentError` for an option other than `:widgets`, for a
+  `render/1` result that is neither a `%LiveViewNative.UI.Widget{}` nor a
+  `~LVN` template, and (from `Template` or `WidgetDef`) for a bad
+  `:widgets` list.
+  """
+  @spec tree(t(), keyword()) :: {:ok, Widget.t()} | {:error, [tree_error(), ...]}
+  def tree(screen, opts \\ [])
+
+  def tree(%__MODULE__{module: module, assigns: assigns}, opts) do
+    widgets = tree_opts!(opts)
+    build_tree(module, module.render(assigns), widgets)
+  end
+
+  def tree(screen, _opts) do
+    raise ArgumentError, "tree/2 expects a %LiveViewNative.UI.Screen{}, got: #{inspect(screen)}"
+  end
+
+  # Private helpers
+
+  defp screen_module!(module) do
+    if is_atom(module) and Code.ensure_loaded?(module) and
+         function_exported?(module, :__screen__, 0) do
+      module.__screen__()
+    else
+      raise ArgumentError,
+            "#{inspect(module)} is not a screen, add " <>
+              "`use LiveViewNative.UI.Screen, name: ..., title: ...` to it"
+    end
+  end
+
+  defp check_switch!(from, to) do
+    unless is_struct(to, __MODULE__) do
+      raise ArgumentError,
+            "a switch expects the screen to switch to as a %LiveViewNative.UI.Screen{}, got: " <>
+              inspect(to)
+    end
+
+    unless is_nil(from) or is_struct(from, __MODULE__) do
+      raise ArgumentError,
+            "a switch expects the screen to switch from as a %LiveViewNative.UI.Screen{} " <>
+              "or nil, got: #{inspect(from)}"
+    end
+
+    if from && from.module == to.module && from.name == to.name do
+      raise ArgumentError,
+            "cannot switch from screen #{inspect(to.name)} (#{inspect(to.module)}) to itself"
+    end
+
+    :ok
+  end
+
+  # Calls one callback of `screen.module` and checks what it returned.
+  defp run(%__MODULE__{module: module} = screen, callback, args) do
+    value = apply(module, callback, args)
+    check_return!(screen, callback, length(args), value)
+  end
+
+  defp check_return!(screen, :handle_event, arity, value) do
+    case value do
+      {:noreply, %__MODULE__{} = new} -> same_screen!(screen, :handle_event, arity, value, new)
+      _ -> raise_return!(screen, :handle_event, arity, value)
+    end
+  end
+
+  defp check_return!(screen, callback, arity, value) do
+    case value do
+      {:ok, %__MODULE__{} = new} -> same_screen!(screen, callback, arity, value, new)
+      _ -> raise_return!(screen, callback, arity, value)
+    end
+  end
+
+  defp same_screen!(screen, callback, arity, value, new) do
+    if new.module == screen.module and new.name == screen.name and new.title == screen.title do
+      new
+    else
+      raise_return!(screen, callback, arity, value)
+    end
+  end
+
+  defp raise_return!(%__MODULE__{module: module}, callback, arity, value) do
+    shape =
+      if callback == :handle_event,
+        do: "{:noreply, %LiveViewNative.UI.Screen{}}",
+        else: "{:ok, %LiveViewNative.UI.Screen{}}"
+
+    raise ArgumentError,
+          "#{inspect(module)}.#{callback}/#{arity} must return #{shape} with the same module, " <>
+            "name and title, got: #{inspect(value, limit: 10)}"
+  end
+
+  defp tree_opts!(opts) do
+    unless is_list(opts) and Keyword.keyword?(opts) do
+      raise ArgumentError, "tree/2 expects a keyword list of options, got: #{inspect(opts)}"
+    end
+
+    case Keyword.keys(opts) -- [:widgets] do
+      [] ->
+        Keyword.get_lazy(opts, :widgets, &Widgets.core/0)
+
+      [key | _] ->
+        raise ArgumentError,
+              "tree/2 got the unknown option #{inspect(key)}, allowed options are: [:widgets]"
+    end
+  end
+
+  defp build_tree(_module, %Phoenix.LiveView.Rendered{} = rendered, widgets) do
+    Template.to_widget(rendered, widgets: widgets)
+  end
+
+  defp build_tree(_module, %Widget{} = widget, widgets) do
+    WidgetDef.validate_tree(widget, widgets)
+  end
+
+  defp build_tree(module, other, _widgets) do
+    raise ArgumentError,
+          "#{inspect(module)}.render/1 must return a %LiveViewNative.UI.Widget{} or " <>
+            "a ~LVN template, got: #{inspect(other)}"
+  end
+
+  # Compile-time option checks
+
+  defp validate_opts!(opts) do
+    unless is_list(opts) and Keyword.keyword?(opts) do
+      raise ArgumentError,
+            "use LiveViewNative.UI.Screen expects a keyword list of options, got: " <>
+              Macro.to_string(opts)
+    end
+
+    case Keyword.keys(opts) -- @allowed_opts do
+      [] ->
+        :ok
+
+      [key | _] ->
+        raise ArgumentError,
+              "use LiveViewNative.UI.Screen got the unknown option #{inspect(key)}, " <>
+                "allowed options are: #{inspect(@allowed_opts)}"
+    end
+
+    name = check_name!(Keyword.get(opts, :name))
+
+    unless Keyword.has_key?(opts, :title) do
+      raise ArgumentError,
+            "use LiveViewNative.UI.Screen requires :title, non-blank text that names the " <>
+              "screen (WCAG 2.4.2)"
+    end
+
+    {name, check_title!(Keyword.fetch!(opts, :title))}
+  end
+
+  defp check_name!(nil) do
+    raise ArgumentError,
+          "use LiveViewNative.UI.Screen requires :name, a literal atom such as name: :login"
+  end
+
+  defp check_name!(name) when is_atom(name) and not is_boolean(name), do: name
+
+  defp check_name!(name) do
+    raise ArgumentError,
+          "use LiveViewNative.UI.Screen expects :name to be a literal atom, got: " <>
+            Macro.to_string(name)
+  end
+
+  # The rule of `LiveViewNative.UI.App`'s private `check_title!/1`, except
+  # that `nil` is rejected too (docs/adr/R-012.md, Option 4A).
+  defp check_title!(title) when is_binary(title) do
+    if String.trim(title) == "" do
+      raise_title!(title)
+    else
+      title
+    end
+  end
+
+  defp check_title!(title), do: raise_title!(title)
+
+  defp raise_title!(title) do
+    raise ArgumentError,
+          "use LiveViewNative.UI.Screen expects :title to be non-blank text, because every " <>
+            "screen needs a title that describes it (WCAG 2.4.2), got: #{format_title(title)}"
+  end
+
+  defp format_title(title) when is_binary(title), do: inspect(title)
+  defp format_title(ast), do: Macro.to_string(ast)
+end
