@@ -65,7 +65,6 @@ A counter app with a text label and two buttons runs in the browser through Phoe
 
 An app can hold several named screens, switch between them with transitions, keep a back history and run lifecycle callbacks. This works on the Web.
 
-- [ ] **R-012** Screen module: `use LiveViewNative.UI.Screen` defines a named screen with `mount/2`, `render/1`, `handle_event/3` and the callbacks `on_pre_enter`, `on_enter`, `on_pre_leave` and `on_leave`, with unit tests for callback order
 - [ ] **R-013** ScreenManager state: a pure module with `add/2`, `switch_to/3`, `push/3`, `pop/1`, `current/1` and `has_screen?/2`, with unit tests for history and errors on unknown screens
 - [ ] **R-014** ScreenManager in an app: one LiveView hosts a ScreenManager, renders only the current screen and routes events to it, tested by navigating between two screens
 - [ ] **R-063** Focus and announcements between screens: switching screens moves focus to the new screen, announces its title, and restores focus on back, and transitions are skipped when the user prefers reduced motion, with tests
