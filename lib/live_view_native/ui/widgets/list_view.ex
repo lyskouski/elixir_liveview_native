@@ -43,7 +43,8 @@ defmodule LiveViewNative.UI.Widgets.ListView do
 
   With `:on_select` bound, each item is one button whose accessible name
   is the item's text, so items must contain text and no controls (no
-  `Button` and no widget with events).
+  `Button`, no `ScrollView`, which is a tab stop, and no widget with
+  events).
 
   Accessibility: `role: :list`, named by `:label`, not decorative. Screen
   readers announce the list with its name and item count. A selectable

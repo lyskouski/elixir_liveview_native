@@ -2401,6 +2401,23 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
       assert errors(tree) == [%{path: [0, 0], field: :events, reason: :nested_interactive}]
     end
 
+    test ":nested_interactive for a ScrollView (a tab stop) in an on_select item, static or stream" do
+      area = scroll([id: "s", label: "Body"], [Widget.new("Text", [], ["Milk"])])
+      wrapper = Widget.new("Column", [id: "w"], [area])
+      tree = list([id: "notes", label: "Notes", events: [on_select: "open"]], [wrapper])
+
+      assert errors(tree) == [%{path: [0, 0], field: :type, reason: :nested_interactive}]
+
+      # Without on_select the item is no button, so a ScrollView is allowed.
+      assert {:ok, _} = HTMLRenderer.render(list([id: "notes", label: "Notes"], [wrapper]), [])
+
+      stream = list(id: "notes", label: "Notes", stream: "notes", events: [on_select: "open"])
+      item = Widget.new("Column", [id: "notes-1"], [area])
+
+      assert {:error, [%{path: [0], field: :type, reason: :nested_interactive}]} =
+               HTMLRenderer.render_list_item(stream, item, [])
+    end
+
     test ":events_in_stream_item for a stream item with a bound Button, relative to the item" do
       list = list(id: "notes", label: "Notes", stream: "notes")
       bound = Widget.new("Button", id: "x", label: "Delete", events: [on_press: "delete"])

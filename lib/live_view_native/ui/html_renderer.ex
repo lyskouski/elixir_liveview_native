@@ -171,8 +171,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `ListView`, text included (`:missing_id`, with `field: :id`); a
       `ListView` with `stream` set has no children
       (`:children_not_allowed`); `height` and `spacing` must be `0` or
-      more (`:out_of_range`); a widget with events or a `Button` inside an
-      item of a `ListView` that binds `on_select` is `:nested_interactive`;
+      more (`:out_of_range`); a widget with events, a `Button` or a
+      `ScrollView` (a tab stop) inside an item of a `ListView` that binds
+      `on_select` is `:nested_interactive`;
       and a widget with events inside a stream item is
       `:events_in_stream_item` (checked by `render_list_item/3`). These
       two come after `:not_in_stack`.
@@ -459,10 +460,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         }
 
   @typedoc """
-  Returned for a widget with events (`field: :events`) or a `Button`
-  without events (`field: :type`) inside an item of a `ListView` that binds
-  `on_select`. Each such item is already one button, and a button inside a
-  button has no usable name.
+  Returned for a widget with events (`field: :events`), or a `Button` or a
+  `ScrollView` without events (`field: :type`), inside an item of a
+  `ListView` that binds `on_select`. Each such item is already one button,
+  and a control or tab stop inside a button has no usable name.
   """
   @type nested_interactive_error :: %{
           path: Widget.path(),
@@ -602,8 +603,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   including a text child; `:out_of_range` for a negative `height` or
   `spacing`; `:children_not_allowed` for a `ListView` with `stream` set and
   any child; then `%{path: path, field: :events | :type, reason:
-  :nested_interactive, message: message}` for a widget with events or a
-  `Button` inside an item of a `ListView` that binds `on_select`; and
+  :nested_interactive, message: message}` for a widget with events, a
+  `Button` or a `ScrollView` inside an item of a `ListView` that binds
+  `on_select`; and
   `%{path: path, field: :events, reason: :events_in_stream_item, message:
   message}` for a widget with events inside a stream item (see
   `render_list_item/3`).
@@ -671,7 +673,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `LiveViewNative.UI.Widgets.core/0`, then with the `render/2` rules as an
   item of `list`: the item needs an `id` (`:missing_id`, `field: :id`), no
   widget inside it may have events (`:events_in_stream_item`), and, when
-  `list` binds `on_select`, no `Button` either (`:nested_interactive`).
+  `list` binds `on_select`, no `Button` or `ScrollView` either
+  (`:nested_interactive`).
   Error paths are relative to the item: `[]` is the item itself.
 
   Returns `{:ok, iodata}` with the inner HTML of the item's
@@ -967,6 +970,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
         type == "Button" ->
           [nested_interactive_error(path, :type, "a Button") | acc]
+
+        # A ScrollView is a tab stop (`tabindex="0"`), and a focusable
+        # element inside a button is invalid HTML and unreachable.
+        type == "ScrollView" ->
+          [nested_interactive_error(path, :type, "a ScrollView, which is a tab stop,") | acc]
 
         true ->
           acc
