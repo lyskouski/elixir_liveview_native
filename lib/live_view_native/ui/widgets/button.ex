@@ -13,6 +13,16 @@ defmodule LiveViewNative.UI.Widgets.Button do
     * `:width` (`:number`, optional) - the width in CSS pixels at the default
       text size. Renderers convert it to a unit that follows the user's text
       size.
+    * `:action` (`:string`, optional) - the id of a
+      `LiveViewNative.UI.Action` in the app's keymap, as text (`"save"` for
+      the action `:save`). The action's effective hotkey triggers this
+      button's `:on_press`, so `:on_press` must be bound. The hotkey itself
+      lives in the `LiveViewNative.UI.Action.Keymap` that
+      `c:LiveViewNative.UI.App.keymap/1` returns, never in the tree, so
+      remapping or turning it off does not change the tree. Rendering a
+      `Button` with `:action` without a keymap, or with an id the keymap
+      does not have, is a render error (`:unknown_action`). See
+      `docs/adr/R-061.md`.
 
   Events:
 
@@ -30,7 +40,9 @@ defmodule LiveViewNative.UI.Widgets.Button do
   `style="width:<width/16>rem"` when `:width` is set. A bound `:on_press`
   on an enabled button adds `phx-click` and two `phx-value-*` attributes.
   A `Button` must have no children: its visible text comes from `:label`
-  alone.
+  alone. With an `:action` whose `:web` hotkey is on, it also gets
+  `aria-keyshortcuts` and a visible hint
+  `<kbd class="lvn-hotkey" aria-hidden="true">` after the label.
   """
 
   use LiveViewNative.UI.WidgetDef, type: "Button"
@@ -38,6 +50,7 @@ defmodule LiveViewNative.UI.Widgets.Button do
   prop(:disabled, :boolean, default: false)
   prop(:variant, {:one_of, [:filled, :outlined]}, default: :filled)
   prop(:width, :number)
+  prop(:action, :string)
   event(:on_press)
 
   accessibility(

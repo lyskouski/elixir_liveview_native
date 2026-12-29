@@ -60,7 +60,6 @@ The architecture is written down and the platform-neutral widget tree exists. De
 
 A counter app with a text label and two buttons runs in the browser through Phoenix LiveView. Its widgets react to clicks and it has automated tests.
 
-- [ ] **R-061** Hotkeys on the Web: a LiveView JS hook triggers actions from their hotkeys, ignores single-character hotkeys while the user is typing, and emits `aria-keyshortcuts`, with tests for the emitted markup and the server-side events
 - [ ] **R-010** UI test helpers: `LiveViewNative.UI.Test` provides `find/2` by widget id, `tap/2`, `enter_text/3` and `assert_widget/2`, with their own tests
 - [ ] **R-062** Accessibility test helper: `assert_accessible/1` in `LiveViewNative.UI.Test` fails on a missing role or name, an unreachable control, a pointer-only action or a hotkey conflict, and all existing widgets and the test renderer output pass it
 - [ ] **R-011** Counter example: `examples/counter` app starts with `mix phx.server` and serves the counter, and an integration test in the main suite mounts it and checks that tapping "+" increments the label

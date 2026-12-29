@@ -587,6 +587,247 @@ defmodule LiveViewNative.UI.AppTest do
     end
   end
 
+  describe "hotkeys" do
+    alias LiveViewNative.UI.Event
+
+    alias LiveViewNativeTest.UI.{
+      BadKeymapAppLive,
+      HotkeyAppLive,
+      NilKeymapAppLive
+    }
+
+    @hotkey_static_opts [
+      at: "/live_view_native_ui",
+      from: {:live_view_native, "priv/static"},
+      only: ~w(live_view_native_ui.css live_view_native_ui.js)
+    ]
+
+    defp hotkey_params(hotkey) do
+      %{"lvn_widget" => "save", "lvn_event" => "on_press", "lvn_hotkey" => hotkey}
+    end
+
+    defp hotkey_view(conn) do
+      {:ok, view, _html} = live(conn, "/ui/hotkeys")
+      observe(view)
+      view
+    end
+
+    defp save_button(view) do
+      assert [{"button", attrs, _} = node] = view |> render() |> app_node() |> Floki.find("#save")
+      {attrs, node}
+    end
+
+    defp warnings(fun), do: ExUnit.CaptureLog.capture_log([level: :warning], fun)
+
+    test "an app without keymap/1 keeps the one-attribute wrapper", %{conn: conn} do
+      {:ok, _view, html} = live(conn, "/ui/counter")
+      assert {"div", [{"class", "lvn-app"}], _} = app_node(html)
+      refute CounterAppLive.__lvn_ui_has_keymap__()
+    end
+
+    test "a keymap/1 that returns nil renders like an app without hotkeys" do
+      assert NilKeymapAppLive.__lvn_ui_has_keymap__()
+
+      html =
+        NilKeymapAppLive.render(%{__changed__: nil})
+        |> Phoenix.HTML.Safe.to_iodata()
+        |> IO.iodata_to_binary()
+
+      assert html ==
+               ~s(<div class="lvn-app"><div class="lvn-column"><button id="ok" ) <>
+                 ~s(class="lvn-button lvn-button--filled" type="button" phx-click="ok" ) <>
+                 ~s(phx-value-lvn_widget="ok" phx-value-lvn_event="on_press">OK</button></div></div>)
+    end
+
+    test "HotkeyAppLive renders the hook wrapper with id and phx-hook", %{conn: conn} do
+      {:ok, view, html} = live(conn, "/ui/hotkeys")
+
+      assert {"div", [{"class", "lvn-app"}, {"id", "lvn-app"}, {"phx-hook", "LvnHotkeys"}], _} =
+               app_node(html)
+
+      assert {"div", [{"class", "lvn-app"}, {"id", "lvn-app"}, {"phx-hook", "LvnHotkeys"}], _} =
+               app_node(render(view))
+    end
+
+    test "the button exposes aria-keyshortcuts and the hint", %{conn: conn} do
+      {:ok, _view, html} = live(conn, "/ui/hotkeys")
+
+      {:ok, expected} =
+        HTMLRenderer.render(HotkeyAppLive.widget_tree(%{button_disabled: false}),
+          keymap: HotkeyAppLive.default_keymap()
+        )
+
+      assert app_html(html) == HTMLRenderer.html(expected)
+
+      assert [{"button", attrs, _}] = html |> app_node() |> Floki.find("#save")
+      assert {"aria-keyshortcuts", "Control+S"} in attrs
+      assert html |> app_node() |> Floki.find("#save kbd.lvn-hotkey") |> Floki.text() == "Ctrl+S"
+    end
+
+    test "a hotkey message calls handle_event/3 with the same %Event{} as a click (2.1.1)",
+         %{conn: conn} do
+      view = hotkey_view(conn)
+
+      render_hook(view, "save", hotkey_params("Control+S"))
+
+      assert_receive {:lvn_event, "save",
+                      %Event{
+                        event: :on_press,
+                        widget_id: "save",
+                        widget_type: "Button",
+                        value: nil
+                      } =
+                        from_hotkey}
+
+      refute_received {:lvn_event, _, _}
+
+      view |> element("#save") |> render_click()
+      assert_receive {:lvn_event, "save", from_click}
+      assert from_click == from_hotkey
+    end
+
+    test "a hotkey that does not belong to the action is rejected as :stale_hotkey (2.1.4)",
+         %{conn: conn} do
+      view = hotkey_view(conn)
+
+      log = warnings(fn -> render_hook(view, "save", hotkey_params("Control+O")) end)
+
+      assert Process.alive?(view.pid)
+      refute_received {:lvn_event, _, _}
+      assert length(Regex.scan(~r/ignored a widget event/, log)) == 1
+      assert log =~ ":stale_hotkey"
+      refute log =~ "Control+O"
+    end
+
+    test "after a remap, the old hotkey is rejected and the new one works (2.1.4)",
+         %{conn: conn} do
+      view = hotkey_view(conn)
+      send(view.pid, {:remap, :save, "Ctrl+Shift+S"})
+
+      {attrs, node} = save_button(view)
+      assert {"aria-keyshortcuts", "Control+Shift+S"} in attrs
+      assert node |> Floki.find("kbd") |> Floki.text() == "Ctrl+Shift+S"
+
+      for stale <- ["Control+S", "Control+O"] do
+        log = warnings(fn -> render_hook(view, "save", hotkey_params(stale)) end)
+        assert length(Regex.scan(~r/ignored a widget event/, log)) == 1
+        assert log =~ ":stale_hotkey"
+        refute log =~ stale
+        refute_received {:lvn_event, _, _}
+      end
+
+      assert Process.alive?(view.pid)
+
+      render_hook(view, "save", hotkey_params("Control+Shift+S"))
+      assert_receive {:lvn_event, "save", %Event{event: :on_press}}
+    end
+
+    test "after the hotkey is turned off, it is rejected and the markup has none (2.1.4)",
+         %{conn: conn} do
+      view = hotkey_view(conn)
+      send(view.pid, {:disable_hotkey, :save})
+
+      {attrs, node} = save_button(view)
+      refute List.keymember?(attrs, "aria-keyshortcuts", 0)
+      assert Floki.find(node, "kbd") == []
+      assert {"phx-click", "save"} in attrs
+
+      log = warnings(fn -> render_hook(view, "save", hotkey_params("Control+S")) end)
+      assert length(Regex.scan(~r/ignored a widget event/, log)) == 1
+      assert log =~ ":stale_hotkey"
+      refute log =~ "Control+S"
+      refute_received {:lvn_event, _, _}
+      assert Process.alive?(view.pid)
+
+      # A click still works: turning a hotkey off never disables the button.
+      view |> element("#save") |> render_click()
+      assert_receive {:lvn_event, "save", %Event{}}
+    end
+
+    test "a hotkey value that is not text is rejected as :stale_hotkey", %{conn: conn} do
+      view = hotkey_view(conn)
+
+      log = warnings(fn -> render_hook(view, "save", hotkey_params(%{"x" => 1})) end)
+      assert log =~ ":stale_hotkey"
+      refute_received {:lvn_event, _, _}
+    end
+
+    for {name, message} <- [
+          {"a disabled action", {:set_enabled, :save, false}},
+          {"a disabled button", {:disable_button, true}}
+        ] do
+      @message message
+
+      test "a hotkey for #{name} is rejected as :disabled and the hotkey stays shown (4.1.2)",
+           %{conn: conn} do
+        view = hotkey_view(conn)
+        send(view.pid, @message)
+
+        {attrs, node} = save_button(view)
+        assert List.keymember?(attrs, "disabled", 0)
+        assert {"aria-keyshortcuts", "Control+S"} in attrs
+        assert node |> Floki.find("kbd") |> Floki.text() == "Ctrl+S"
+        refute Enum.any?(attrs, fn {attr, _} -> String.starts_with?(attr, "phx-") end)
+
+        log = warnings(fn -> render_hook(view, "save", hotkey_params("Control+S")) end)
+        assert length(Regex.scan(~r/ignored a widget event/, log)) == 1
+        assert log =~ ":disabled"
+        refute_received {:lvn_event, _, _}
+        assert Process.alive?(view.pid)
+      end
+    end
+
+    test "a keymap/1 result that is not a keymap raises ArgumentError" do
+      error =
+        assert_raise ArgumentError, fn -> BadKeymapAppLive.render(%{__changed__: nil}) end
+
+      assert error.message =~ "BadKeymapAppLive.keymap/1 must return"
+      assert error.message =~ ":bad"
+    end
+
+    test "the markup adds no tabindex, accesskey or other key attribute (2.4.3)", %{conn: conn} do
+      {:ok, _view, html} = live(conn, "/ui/hotkeys")
+      names = attribute_names(html)
+
+      for name <-
+            ~w(tabindex accesskey role aria-label onkeydown phx-keydown phx-keyup phx-window-keydown phx-window-keyup) do
+        refute name in names, name
+      end
+
+      assert names |> Enum.filter(&String.starts_with?(&1, "aria-")) |> Enum.sort() ==
+               ["aria-hidden", "aria-keyshortcuts"]
+
+      # Document order is the tree's pre-order; the wrapper's own id comes first.
+      assert ids(html, "[id]") == ["lvn-app", "title", "save"]
+    end
+
+    test "the accessible name of the button is its label (4.1.2, 2.5.3)", %{conn: conn} do
+      {:ok, _view, html} = live(conn, "/ui/hotkeys")
+
+      name =
+        html
+        |> app_node()
+        |> Floki.find("#save")
+        |> Floki.filter_out("[aria-hidden=true]")
+        |> Floki.text()
+
+      assert name == "Save"
+    end
+
+    test "Plug.Static with the documented options serves the hook byte for byte" do
+      for file <- ~w(live_view_native_ui.js live_view_native_ui.css) do
+        conn =
+          Plug.Test.conn(:get, "/live_view_native_ui/#{file}")
+          |> Plug.Static.call(Plug.Static.init(@hotkey_static_opts))
+
+        assert conn.status == 200, file
+
+        assert conn.resp_body ==
+                 File.read!(Application.app_dir(:live_view_native, "priv/static/#{file}"))
+      end
+    end
+  end
+
   describe "stylesheet" do
     test "stylesheet/1 links the default path" do
       assert render_component(&App.stylesheet/1, %{}) ==

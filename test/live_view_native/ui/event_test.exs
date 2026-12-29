@@ -36,6 +36,28 @@ defmodule LiveViewNative.UI.EventTest do
                Event.decode(tree(), @widgets, params("dec", "on_press"))
     end
 
+    test "an extra lvn_hotkey param does not change the result (R-061)" do
+      for {widget, event, extra} <- [
+            {"inc", "on_press", %{}},
+            {"nope", "on_press", %{}},
+            {"plain", "on_press", %{}},
+            {"n", "on_change", %{"value" => "x"}}
+          ] do
+        assert Event.decode(tree(), @widgets, params(widget, event, extra)) ==
+                 Event.decode(
+                   tree(),
+                   @widgets,
+                   params(widget, event, Map.put(extra, "lvn_hotkey", "Control+S"))
+                 )
+      end
+
+      assert Event.decode(
+               tree(disabled: true),
+               @widgets,
+               params("inc", "on_press", %{"lvn_hotkey" => "Control+S"})
+             ) == {:error, :disabled}
+    end
+
     test "ignores the value of an event that declares none" do
       # Real browsers send "value" => "" with every button click.
       for value <- ["", "x", %{"a" => 1}] do

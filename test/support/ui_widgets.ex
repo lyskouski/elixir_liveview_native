@@ -31,6 +31,7 @@ defmodule LiveViewNative.UI.TestWidgets do
     prop(:disabled, :boolean, default: false)
     prop(:variant, {:one_of, [:filled, :outlined]}, default: :filled)
     prop(:width, :number)
+    prop(:action, :string)
     event(:on_press)
 
     accessibility(
