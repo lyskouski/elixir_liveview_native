@@ -27,11 +27,17 @@ defmodule LiveViewNative.UI.Widgets do
       a share of the free space in a `Column` or `Row`.
     * `LiveViewNative.UI.Widgets.Flexible` (`"Flexible"`): one child that may
       grow into a share of the free space in a `Column` or `Row`.
+    * `LiveViewNative.UI.Widgets.Stack` (`"Stack"`): children layered in
+      the same area, the first at the bottom.
+    * `LiveViewNative.UI.Widgets.Positioned` (`"Positioned"`): one child
+      placed by offsets from the edges of its `Stack`.
+    * `LiveViewNative.UI.Widgets.Wrap` (`"Wrap"`): children in runs that
+      break onto a new run when space runs out.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
-  renderer that accepts definitions. Later widget items (R-021 to R-034)
-  extend `core/0` and the renderers' mappings. See `docs/adr/R-007.md` and
-  `docs/adr/R-020.md`.
+  renderer that accepts definitions. Later widget items (R-022 to R-034)
+  extend `core/0` and the renderers' mappings. See `docs/adr/R-007.md`,
+  `docs/adr/R-020.md` and `docs/adr/R-021.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
@@ -43,10 +49,13 @@ defmodule LiveViewNative.UI.Widgets do
     Expanded,
     Flexible,
     Padding,
+    Positioned,
     Row,
     SizedBox,
     Spacer,
-    Text
+    Stack,
+    Text,
+    Wrap
   }
 
   @doc """
@@ -67,7 +76,10 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.SizedBox,
         LiveViewNative.UI.Widgets.Spacer,
         LiveViewNative.UI.Widgets.Expanded,
-        LiveViewNative.UI.Widgets.Flexible
+        LiveViewNative.UI.Widgets.Flexible,
+        LiveViewNative.UI.Widgets.Stack,
+        LiveViewNative.UI.Widgets.Positioned,
+        LiveViewNative.UI.Widgets.Wrap
       ]
 
   """
@@ -85,6 +97,9 @@ defmodule LiveViewNative.UI.Widgets do
       SizedBox,
       Spacer,
       Expanded,
-      Flexible
+      Flexible,
+      Stack,
+      Positioned,
+      Wrap
     ]
 end

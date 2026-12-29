@@ -36,7 +36,7 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
   defp html!(tree), do: tree |> render!() |> HTMLRenderer.html()
 
   describe "core widgets" do
-    test "core/0 returns the twelve definitions in order" do
+    test "core/0 returns the fifteen definitions in order" do
       assert Widgets.core() == [
                Widgets.Column,
                Widgets.Row,
@@ -49,7 +49,10 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.SizedBox,
                Widgets.Spacer,
                Widgets.Expanded,
-               Widgets.Flexible
+               Widgets.Flexible,
+               Widgets.Stack,
+               Widgets.Positioned,
+               Widgets.Wrap
              ]
     end
 
@@ -1781,6 +1784,394 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
       end
 
       refute moduledoc =~ "R-020 to R-034"
+    end
+  end
+
+  describe "stack layouts (R-021)" do
+    @stack_alignments %{
+      top_start: "top-start",
+      top_center: "top-center",
+      top_end: "top-end",
+      center_start: "center-start",
+      center: "center",
+      center_end: "center-end",
+      bottom_start: "bottom-start",
+      bottom_center: "bottom-center",
+      bottom_end: "bottom-end"
+    }
+
+    defp stack(props \\ [], children), do: Widget.new("Stack", props, children)
+    defp positioned(props \\ [], children), do: Widget.new("Positioned", props, children)
+    defp wrap(props \\ [], children), do: Widget.new("Wrap", props, children)
+    defp button(id), do: Widget.new("Button", id: id, label: String.upcase(id))
+
+    # A tree with all three widgets and three buttons, one in each.
+    defp all_stacks_tree do
+      Widget.new("Column", [], [
+        stack([alignment: :center], [
+          text("Under"),
+          button("one"),
+          positioned([top: 4, end: 4], [button("two")])
+        ]),
+        wrap([spacing: 8, run_spacing: 4], [button("three"), text("tail")])
+      ])
+    end
+
+    # `button_ids/1` is defined in the "identity" block above.
+
+    # Exact HTML strings
+
+    test "Stack with defaults renders top-start and its children in tree order" do
+      assert ok_html!(stack([text("a"), text("b")])) ==
+               ~s(<div class="lvn-stack lvn-stack--top-start">) <>
+                 ~s(<span class="lvn-text">a</span><span class="lvn-text">b</span></div>)
+
+      assert ok_html!(stack([alignment: :bottom_end], [])) ==
+               ~s(<div class="lvn-stack lvn-stack--bottom-end"></div>)
+    end
+
+    test "Stack renders the class for all nine alignments" do
+      for {alignment, class} <- @stack_alignments do
+        assert ok_html!(stack([alignment: alignment], [])) ==
+                 ~s(<div class="lvn-stack lvn-stack--#{class}"></div>)
+      end
+    end
+
+    test "Positioned with top and end renders only those custom properties" do
+      assert ok_html!(stack([positioned([top: 8, end: 16], [text("x")])])) ==
+               ~s(<div class="lvn-stack lvn-stack--top-start">) <>
+                 ~s(<div class="lvn-positioned" style="--lvn-top:0.5rem;--lvn-end:1rem">) <>
+                 ~s(<span class="lvn-text">x</span></div></div>)
+    end
+
+    test "Positioned with no props has no style" do
+      assert ok_html!(stack([positioned([])])) ==
+               ~s(<div class="lvn-stack lvn-stack--top-start">) <>
+                 ~s(<div class="lvn-positioned"></div></div>)
+    end
+
+    test "Positioned writes all six custom properties in declaration order" do
+      props = [height: 6, width: 5, end: 4, start: 3, bottom: 2, top: 1]
+
+      assert ok_html!(stack([positioned(props, [])])) ==
+               ~s(<div class="lvn-stack lvn-stack--top-start"><div class="lvn-positioned" ) <>
+                 ~s(style="--lvn-top:0.0625rem;--lvn-bottom:0.125rem;--lvn-start:0.1875rem;) <>
+                 ~s(--lvn-end:0.25rem;--lvn-width:0.3125rem;--lvn-height:0.375rem"></div></div>)
+    end
+
+    test "Positioned offsets of 0 are valid and written as 0rem" do
+      assert ok_html!(stack([positioned([top: 0, start: 0], [])])) =~
+               ~s(<div class="lvn-positioned" style="--lvn-top:0rem;--lvn-start:0rem"></div>)
+    end
+
+    test "Wrap with defaults has all four classes and no style" do
+      assert ok_html!(wrap([text("a")])) ==
+               ~s(<div class="lvn-wrap lvn-wrap--horizontal lvn-wrap--align-start ) <>
+                 ~s(lvn-wrap--cross-start"><span class="lvn-text">a</span></div>)
+    end
+
+    test "Wrap with direction, alignment and both spacings" do
+      tree =
+        wrap([direction: :vertical, alignment: :space_between, spacing: 8, run_spacing: 4], [])
+
+      assert ok_html!(tree) ==
+               ~s(<div class="lvn-wrap lvn-wrap--vertical lvn-wrap--align-space-between ) <>
+                 ~s(lvn-wrap--cross-start" style="--lvn-spacing:0.5rem;--lvn-run-spacing:0.25rem">) <>
+                 ~s(</div>)
+
+      assert ok_html!(wrap([run_spacing: 4], [])) =~ ~s( style="--lvn-run-spacing:0.25rem")
+    end
+
+    test "Wrap renders one class per alignment and per cross alignment" do
+      for {alignment, class} <- [
+            start: "start",
+            center: "center",
+            end: "end",
+            space_between: "space-between",
+            space_around: "space-around",
+            space_evenly: "space-evenly"
+          ] do
+        assert ok_html!(wrap([alignment: alignment], [])) ==
+                 ~s(<div class="lvn-wrap lvn-wrap--horizontal lvn-wrap--align-#{class} ) <>
+                   ~s(lvn-wrap--cross-start"></div>)
+      end
+
+      for cross <- [:start, :center, :end] do
+        assert ok_html!(wrap([cross_alignment: cross], [])) ==
+                 ~s(<div class="lvn-wrap lvn-wrap--horizontal lvn-wrap--align-start ) <>
+                   ~s(lvn-wrap--cross-#{cross}"></div>)
+      end
+    end
+
+    test "a keyed Stack, Positioned or Wrap gets its id attribute first" do
+      assert ok_html!(stack([id: "s"], [])) =~ ~r/^<div id="s" class="lvn-stack /
+      assert ok_html!(wrap([id: "w", spacing: 8], [])) =~ ~r/^<div id="w" class="lvn-wrap /
+
+      assert ok_html!(stack([positioned([id: "p", top: 8], [])])) =~
+               ~s(<div id="p" class="lvn-positioned" style="--lvn-top:0.5rem">)
+    end
+
+    test "the round trip holds when children of a Stack and of a Wrap are added, moved and removed" do
+      old =
+        Widget.new("Column", [], [
+          stack([id: "s"], [
+            Widget.new("Text", [id: "t1"], ["a"]),
+            positioned([id: "p1", top: 4], [button("b1")]),
+            positioned([id: "p2", end: 8], [])
+          ]),
+          wrap([id: "w", spacing: 8], [button("w1"), button("w2"), button("w3")])
+        ])
+
+      new =
+        Widget.new("Column", [], [
+          stack([id: "s", alignment: :center], [
+            positioned([id: "p2", end: 16], []),
+            Widget.new("Text", [id: "t1"], ["a"]),
+            positioned([id: "p3", bottom: 0], [button("b3")])
+          ]),
+          wrap([id: "w", spacing: 4, run_spacing: 2], [button("w3"), button("w4"), button("w1")])
+        ])
+
+      ops = Diff.diff(old, new)
+      assert ops != []
+      assert {:ok, patched} = HTMLRenderer.apply_ops(render!(old), ops)
+      assert HTMLRenderer.html(patched) == html!(new)
+      assert button_ids(HTMLRenderer.html(patched)) == ["b3", "w3", "w4", "w1"]
+    end
+
+    test "sizes are rem, never px (1.4.4)" do
+      html = html!(all_stacks_tree())
+      refute html =~ "px"
+
+      for node <- html |> Floki.parse_fragment!() |> Floki.find("div[style]"),
+          style <- Floki.attribute(node, "style"),
+          declaration <- String.split(style, ";") do
+        assert declaration =~ ~r/^--lvn-[a-z-]+:\d+(\.\d+)?rem$/, declaration
+      end
+    end
+
+    # Errors
+
+    test "Positioned outside a Stack is :not_in_stack with field :type and its path" do
+      assert [%{path: [], field: :type, reason: :not_in_stack} = root] =
+               errors!(positioned([]))
+
+      assert root.message =~ "the root"
+      assert root.message =~ "place it directly in a Stack"
+
+      for parent <- ["Column", "Wrap", "Container"] do
+        tree = Widget.new("Column", [], [text("x"), Widget.new(parent, [], [positioned([])])])
+
+        assert [%{path: [1, 0], field: :type, reason: :not_in_stack} = error] = errors!(tree),
+               parent
+
+        assert error.message =~ "inside a #{parent}"
+      end
+
+      assert {:ok, _} = HTMLRenderer.render(stack([positioned([top: 1], [text("x")])]), [])
+    end
+
+    test "a Positioned nested in a Positioned without a Stack between them is :not_in_stack" do
+      tree = stack([positioned([positioned([])])])
+      assert [%{path: [0, 0], reason: :not_in_stack}] = errors!(tree)
+    end
+
+    test "Positioned with two children is :too_many_children" do
+      assert [%{path: [0], field: :children, reason: :too_many_children} = error] =
+               errors!(stack([positioned([text("a"), "b"])]))
+
+      assert error.message =~ "a Positioned holds at most one child"
+    end
+
+    test "negative Positioned offsets and sizes are :out_of_range, in declaration order" do
+      for prop <- ~w(top bottom start end width height)a do
+        assert [%{path: [0], field: :props, reason: :out_of_range, prop: ^prop} = error] =
+                 errors!(stack([positioned([{prop, -1}], [])]))
+
+        assert error.message =~ "#{inspect(prop)} must be 0 or more"
+      end
+
+      tree = stack([positioned([width: -2, top: -1], [])])
+      assert Enum.map(errors!(tree), & &1.prop) == [:top, :width]
+    end
+
+    test "negative Wrap spacing and run_spacing are :out_of_range, in declaration order" do
+      assert [%{prop: :spacing, reason: :out_of_range}] = errors!(wrap([spacing: -1], []))
+
+      assert [%{prop: :run_spacing, reason: :out_of_range}] =
+               errors!(wrap([run_spacing: -0.5], []))
+
+      assert Enum.map(errors!(wrap([run_spacing: -1, spacing: -1], [])), & &1.prop) ==
+               [:spacing, :run_spacing]
+    end
+
+    test "per node: :out_of_range, then :too_many_children, then :not_in_stack" do
+      tree = Widget.new("Column", [], [positioned([top: -1], [text("a"), text("b")])])
+
+      assert Enum.map(errors!(tree), & &1.reason) ==
+               [:out_of_range, :too_many_children, :not_in_stack]
+    end
+
+    test "Spacer, Expanded and Flexible directly in a Stack or a Wrap are :not_in_flex_parent" do
+      for parent <- ["Stack", "Wrap"], type <- ~w(Spacer Expanded Flexible) do
+        assert [%{path: [0], field: :type, reason: :not_in_flex_parent} = error] =
+                 errors!(Widget.new(parent, [], [Widget.new(type, [])])),
+               "#{type} in #{parent}"
+
+        assert error.message =~ "inside a #{parent}"
+      end
+    end
+
+    test "apply_ops returns :invalid_tree when a Positioned leaves its Stack, and keeps the old HTML" do
+      state =
+        render!(
+          Widget.new("Column", [], [
+            stack([positioned([id: "p", top: 4], [text("x")])]),
+            wrap([], [])
+          ])
+        )
+
+      before = HTMLRenderer.html(state)
+
+      for ops <- [
+            [{:remove, [0, 0]}, {:insert, [1, 0], positioned([])}],
+            [{:insert, [2], positioned([])}],
+            [{:insert, [0, 0, 1], "y"}],
+            [{:update, [0, 0], %{props: %{set: %{top: -4}, unset: []}}}],
+            [{:update, [1], %{props: %{set: %{spacing: -1}, unset: []}}}]
+          ] do
+        assert {:error, %{reason: :invalid_tree, errors: [_ | _]}} =
+                 HTMLRenderer.apply_ops(state, ops),
+               inspect(ops)
+
+        assert HTMLRenderer.html(state) == before
+      end
+
+      assert {:error, %{reason: :invalid_tree, errors: [%{reason: :not_in_stack}]}} =
+               HTMLRenderer.apply_ops(state, [{:insert, [2], positioned([])}])
+    end
+
+    # Accessibility
+
+    test "the new divs have no role, aria-*, tabindex or phx-* attribute (1.3.1, 4.1.2, 2.1.1)" do
+      for node <-
+            all_stacks_tree()
+            |> html!()
+            |> Floki.parse_fragment!()
+            |> Floki.find(".lvn-stack, .lvn-positioned, .lvn-wrap") do
+        {"div", attrs, _children} = node
+        names = Enum.map(attrs, &elem(&1, 0))
+        assert Enum.all?(names, &(&1 in ["id", "class", "style"])), inspect(names)
+      end
+
+      html = html!(all_stacks_tree())
+      refute html =~ "role="
+      refute html =~ "aria-"
+      refute html =~ "tabindex"
+      refute html =~ "phx-"
+    end
+
+    test "buttons in a Stack, a Positioned and a Wrap appear in tree pre-order (1.3.2, 2.4.3)" do
+      for {alignment, _class} <- @stack_alignments do
+        tree =
+          Widget.new("Column", [], [
+            stack([alignment: alignment], [
+              button("one"),
+              positioned([bottom: 0, end: 0], [button("two")])
+            ]),
+            wrap([alignment: :end, direction: :vertical], [button("three"), button("four")])
+          ])
+
+        assert button_ids(html!(tree)) == ["one", "two", "three", "four"]
+      end
+    end
+
+    test "a Button with an action inside a Positioned in a Stack and in a Wrap keeps its hotkey" do
+      alias LiveViewNative.UI.Action
+      alias LiveViewNative.UI.Action.Keymap
+
+      {:ok, keymap} =
+        Keymap.new([
+          Action.new!(id: :save, label: "Save", hotkeys: %{web: "Ctrl+S"}),
+          Action.new!(id: :open, label: "Open", hotkeys: %{web: "Ctrl+O"})
+        ])
+
+      tree =
+        Widget.new("Column", [], [
+          stack([
+            positioned([top: 0], [
+              Widget.new("Button",
+                id: "save",
+                label: "Save",
+                action: "save",
+                events: [on_press: "save"]
+              )
+            ])
+          ]),
+          wrap([
+            Widget.new("Button",
+              id: "open",
+              label: "Open",
+              action: "open",
+              events: [on_press: "o"]
+            )
+          ])
+        ])
+
+      {:ok, state} = HTMLRenderer.render(tree, keymap: keymap)
+      html = HTMLRenderer.html(state)
+
+      assert html =~
+               ~s(<button id="save" class="lvn-button lvn-button--filled" type="button" ) <>
+                 ~s(aria-keyshortcuts="Control+S" phx-click="save")
+
+      assert html =~
+               ~s(<button id="open" class="lvn-button lvn-button--filled" type="button" ) <>
+                 ~s(aria-keyshortcuts="Control+O" phx-click="o")
+
+      assert html =~ ~s(<kbd class="lvn-hotkey" aria-hidden="true">Ctrl+S</kbd>)
+    end
+
+    test "a Button inside a Positioned keeps its native element, name and state" do
+      for disabled <- [false, true] do
+        btn = Widget.new("Button", id: "b", label: "Send", disabled: disabled)
+        bare = html!(btn)
+        assert String.contains?(html!(stack([positioned([top: 0], [btn])])), bare)
+      end
+    end
+
+    test "assert_accessible passes and every new widget is :generic and exposed" do
+      {:ok, state} = TestRenderer.render(all_stacks_tree(), defs: Widgets.core())
+      assert LiveViewNative.UI.Test.assert_accessible(state) == state
+
+      info = TestRenderer.accessibility(state)
+      refute Enum.any?(info, & &1.hidden)
+
+      for entry <- info, entry.type in ~w(Stack Positioned Wrap) do
+        assert %{role: :generic, name: nil} = entry
+      end
+    end
+
+    test "the moduledoc documents the stack layout contract" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, _} = Code.fetch_docs(HTMLRenderer)
+
+      names =
+        ~w(lvn-stack lvn-positioned lvn-wrap lvn-wrap--horizontal lvn-wrap--vertical
+           lvn-wrap--align-start lvn-wrap--align-center lvn-wrap--align-end
+           lvn-wrap--align-space-between lvn-wrap--align-space-around
+           lvn-wrap--align-space-evenly lvn-wrap--cross-start lvn-wrap--cross-center
+           lvn-wrap--cross-end --lvn-top --lvn-bottom --lvn-start --lvn-end
+           --lvn-run-spacing :not_in_stack docs/adr/R-021.md) ++
+          [".lvn-stack > :focus-within"] ++
+          Enum.map(Map.values(@stack_alignments), &"lvn-stack--#{&1}")
+
+      for name <- names do
+        assert moduledoc =~ name, name
+      end
+
+      for widget <- ~w(Stack Positioned Wrap) do
+        assert moduledoc =~ "| `#{widget}` |", widget
+      end
     end
   end
 end

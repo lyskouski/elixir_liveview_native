@@ -199,7 +199,7 @@ defmodule LiveViewNative.UI.Widgets.BoxLayoutTest do
     end
 
     test "are part of core/0 after Button, in order" do
-      assert Enum.drop(Widgets.core(), 4) == @box_modules
+      assert Widgets.core() |> Enum.drop(4) |> Enum.take(length(@box_modules)) == @box_modules
     end
 
     test "every module has a moduledoc" do
