@@ -1,6 +1,6 @@
-# LiveViewNative
+# LiVieN (LiveView Native)
 
-[![Build Status](https://github.com/liveview-native/live_view_native/workflows/Elixir%20CI/badge.svg)](https://github.com/liveview-native/live_view_native/actions) [![Hex.pm](https://img.shields.io/hexpm/v/live_view_native.svg)](https://hex.pm/packages/live_view_native) [![Documentation](https://img.shields.io/badge/documentation-gray)](https://hexdocs.pm/live_view_native)
+[![Elixir CI](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/elixir.yml/badge.svg)](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/elixir.yml)
 
 ## About
 
