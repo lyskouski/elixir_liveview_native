@@ -1658,5 +1658,28 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
 
       assert ScreenManager.nested_focus(after_back) == "open"
     end
+
+    test "dispatch_event/3 applies the 4-element switch_to inside a child manager" do
+      manager = ScreenManager.add(ScreenManager.new(), new!(Screens.OpenerParent))
+      callbacks()
+
+      # The "open" button is the Opener's widget inside the child manager;
+      # the "switch" handler returns {:switch_to, :recorder, screen, %{item: 2}}.
+      {:ok, after_switch} = ScreenManager.dispatch_event(manager, "switch", press("open"))
+
+      inner = ScreenManager.current(after_switch).assigns.inner
+      assert ScreenManager.current(inner).name == :recorder
+      assert ScreenManager.current(inner).assigns.item == 2
+      assert ScreenManager.history(inner) == []
+      assert ScreenManager.last_navigation(inner) == :switch_to
+      assert {:recorder, {:on_pre_enter, 2}} in callbacks()
+
+      # The parent's own history and counter do not change (R-018).
+      assert ScreenManager.history(after_switch) == []
+      assert ScreenManager.navigations(after_switch) == ScreenManager.navigations(manager)
+
+      assert ScreenManager.nested_navigations(after_switch) ==
+               ScreenManager.nested_navigations(manager) + 1
+    end
   end
 end
