@@ -67,9 +67,13 @@ defimpl LiveViewNative.Template.Safe, for: URI do
   def to_iodata(data), do: Phoenix.HTML.Engine.html_escape(URI.to_string(data))
 end
 
-defimpl LiveViewNative.Template.Safe, for: Decimal do
-  def to_iodata(t) do
-    @for.to_string(t, :normal)
+# Decimal is an optional dependency (only in the :test env of mix.exs), so
+# the impl is compiled only when the module is available.
+if Code.ensure_loaded?(Decimal) do
+  defimpl LiveViewNative.Template.Safe, for: Decimal do
+    def to_iodata(t) do
+      @for.to_string(t, :normal)
+    end
   end
 end
 
