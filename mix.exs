@@ -25,7 +25,9 @@ defmodule LiveViewNative.MixProject do
     ]
   end
 
-  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  # The counter example's LiveView is compiled for tests only (docs/adr/R-011.md).
+  # That directory must hold only files that depend on Phoenix and this library.
+  defp elixirc_paths(:test), do: ["lib", "test/support", "examples/counter/lib/counter_web/live"]
   defp elixirc_paths(_), do: ["lib"]
 
   defp deps do

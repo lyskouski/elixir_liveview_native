@@ -60,7 +60,6 @@ The architecture is written down and the platform-neutral widget tree exists. De
 
 A counter app with a text label and two buttons runs in the browser through Phoenix LiveView. Its widgets react to clicks and it has automated tests.
 
-- [ ] **R-011** Counter example: `examples/counter` app starts with `mix phx.server` and serves the counter, and an integration test in the main suite mounts it and checks that tapping "+" increments the label
 
 ### Phase 3: Screen management (Kivy-like)
 
@@ -279,6 +278,8 @@ $ mix phx.server
 Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one".
 
 The available components are `Column`, `Row`, `Text` and `Button`. See the [implementation notes](docs/implementation-flow/README.md) for events, hotkeys, accessibility and test helpers.
+
+**Examples:** a complete counter app you can run and copy is in [examples/counter](examples/counter/README.md).
 
 
 ## Support (Sponsorship)
