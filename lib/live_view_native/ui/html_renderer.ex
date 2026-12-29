@@ -25,14 +25,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `Column` | `<div class="lvn-column">…children…</div>` | `spacing: n` → `style="--lvn-spacing:<n/16>rem"` |
   | `Row` | `<div class="lvn-row">…children…</div>` | `spacing: n` → `style="--lvn-spacing:<n/16>rem"` |
   | `Text` | `<span class="lvn-text">…children…</span>` | `font_size: n` → `style="font-size:<n/16>rem"` |
-  | `Button` | `<button class="lvn-button lvn-button--<variant>" type="button">label</button>` | `disabled: true` → `disabled`; `width: n` → `style="width:<n/16>rem"` |
+  | `Button` | `<button class="lvn-button lvn-button--<variant>" type="button">label</button>` | `disabled: true` → `disabled`; `width: n` → `style="width:<n/16>rem"`; `action: "id"` with an effective `:web` hotkey → `aria-keyshortcuts="<aria>"` and `label<kbd class="lvn-hotkey" aria-hidden="true"><hint></kbd>` |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
-  `lvn-button--filled` and `lvn-button--outlined`.
+  `lvn-button--filled`, `lvn-button--outlined` and `lvn-hotkey`.
 
     * **Attributes** come in a fixed order, `id`, `class`, `type`,
-      `disabled`, `style`, `phx-click`, `phx-value-lvn_widget`,
-      `phx-value-lvn_event`, each only when present. Values are
+      `disabled`, `style`, `aria-keyshortcuts`, `phx-click`,
+      `phx-value-lvn_widget`, `phx-value-lvn_event`, each only when
+      present. Values are
       double-quoted. `disabled` is written as the bare word.
     * **`id`:** a widget's non-nil `id` becomes the `id` attribute, without a
       prefix. Unkeyed widgets get no `id`.
@@ -63,6 +64,22 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * **A `Button` must have a non-blank `label`.** An empty or
       whitespace-only `label` would give a button with no accessible name
       (WCAG 4.1.2), so it is rejected with `:blank_label`.
+    * **Hotkeys.** `render/2` takes the option `keymap:`, a
+      `LiveViewNative.UI.Action.Keymap` or `nil`. A `Button` whose `action`
+      names an action in it, and whose effective `:web` hotkey is on, gets
+      `aria-keyshortcuts` and, right after the label with no space between
+      them, `<kbd class="lvn-hotkey" aria-hidden="true">hint</kbd>`. Both
+      values come only from `LiveViewNative.UI.Action.Keymap.describe/3`
+      with `:web` (`aria_keyshortcuts` and `hotkey_text`), so they never
+      disagree. When the hotkey is turned off neither is emitted, and the
+      button is the same as one without `action`. A disabled button keeps
+      both and still gets no `phx-*` attribute. HTML always uses the `:web`
+      hotkey: there is no OS detection, so a Mac browser shows and uses
+      `Ctrl+S`, not `⌘S`. A `Button` with `action` is rejected with
+      `:unknown_action` when the keymap is `nil` or has no such action,
+      with `:action_without_on_press` when `on_press` is not bound, and
+      with `:duplicate_action` when an earlier widget in pre-order names
+      the same action. See `docs/adr/R-061.md`.
 
   The styles for these classes are in
   `priv/static/live_view_native_ui.css`; `stylesheet_path/0` returns its
@@ -116,17 +133,30 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       rejected on the server (`LiveViewNative.UI.Event`).
     * **Meaningful order (1.3.2, 2.4.3).** Document order, and so tab order,
       is the widget tree's pre-order.
+    * **Hotkeys (2.1.4, 4.1.2).** With a keymap, a `Button` bound to an
+      action exposes its effective `:web` hotkey as `aria-keyshortcuts` and
+      shows it in a `<kbd class="lvn-hotkey" aria-hidden="true">` hint. The
+      hint is hidden from screen readers, so the accessible name is still
+      exactly the `label` (2.5.3), and the shortcut is announced once,
+      from `aria-keyshortcuts`. Remapping and turning a hotkey off
+      (`LiveViewNative.UI.Action.Keymap.remap/4`, `disable/3`) change or
+      remove both on the next render. No `accesskey`, no `tabindex` and no
+      key handler attribute is emitted. The key press itself is handled by
+      the `LvnHotkeys` hook in `priv/static/live_view_native_ui.js`, see
+      `LiveViewNative.UI.App`.
     * **Focus visible, contrast, not color alone, resize and reflow (2.4.7,
       1.4.3, 1.4.11, 1.4.1, 1.4.4, 1.4.10).** The stylesheet gives buttons a
       2px focus outline, colors with at least 4.5:1 for text and 3:1 for
       boundaries and the focus ring, a dashed border for disabled buttons,
-      sizes in `rem`, no fixed button height and wrapping rows.
+      sizes in `rem`, no fixed button height and wrapping rows. The hotkey
+      hint inherits the label's color and size, has no opacity and sizes
+      only in `em`, so its contrast and reflow are the label's.
 
   Not applicable here, or left to later items:
 
-    * **Hotkeys (2.1.4)** are not applicable: no `Button` is bound to a
-      `LiveViewNative.UI.Action` yet. `aria-keyshortcuts` and Web hotkeys
-      come in R-061. No `accesskey` is emitted.
+    * Hotkeys on platforms other than `:web`, and avoiding OS and screen
+      reader shortcuts: R-064 and R-065. Conflict checks in
+      `assert_accessible/1`: R-062.
     * **Status messages (4.1.3)** are not applicable: there are no live
       regions. Announcements come in R-063.
     * Keeping focus on a moved element in the live DOM, and moving focus
@@ -142,11 +172,30 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   @behaviour LiveViewNative.UI.Renderer
 
   alias LiveViewNative.UI.{Diff, Widget, WidgetDef, Widgets}
+  alias LiveViewNative.UI.Action.Keymap
 
-  defstruct tree: nil, html: ""
+  defstruct tree: nil, html: "", keymap: nil
 
-  @typedoc "The renderer state: the tree as given or patched and its HTML."
-  @type t :: %__MODULE__{tree: Widget.t(), html: String.t()}
+  @typedoc """
+  The renderer state: the tree as given or patched, its HTML, and the keymap
+  it was rendered with, which `apply_ops/2` reuses.
+  """
+  @type t :: %__MODULE__{tree: Widget.t(), html: String.t(), keymap: Keymap.t() | nil}
+
+  @typedoc """
+  Returned for a `Button` whose `action` cannot be used: `:unknown_action`
+  (no keymap, or no such action), `:action_without_on_press` (`on_press` is
+  not bound) or `:duplicate_action` (an earlier widget names the same
+  action; `first_path` is that widget's path).
+  """
+  @type action_error :: %{
+          required(:path) => Widget.path(),
+          required(:field) => :props,
+          required(:reason) => :unknown_action | :action_without_on_press | :duplicate_action,
+          required(:prop) => :action,
+          required(:message) => String.t(),
+          optional(:first_path) => Widget.path()
+        }
 
   @typedoc "Returned for a `Button` that has children."
   @type children_error :: %{
@@ -179,6 +228,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           | WidgetDef.error()
           | blank_label_error()
           | children_error()
+          | action_error()
           | missing_id_error()
 
   @typedoc "Returned by `apply_ops/2` when the ops apply but leave an invalid tree."
@@ -201,11 +251,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   @doc """
   Renders `tree` from scratch and returns a new state.
 
-  `opts` must be `[]`; this renderer takes no options. The tree is checked
-  with `LiveViewNative.UI.WidgetDef.validate_tree/2` against
-  `LiveViewNative.UI.Widgets.core/0`, then every `Button` is checked for
-  a blank `label` and for children, and every widget with events for an
-  `id`.
+  `opts` is `[]` or `[keymap: keymap]`, where `keymap` is a
+  `LiveViewNative.UI.Action.Keymap` or `nil`. `[]` and `[keymap: nil]` give
+  the same output. The keymap supplies the effective `:web` hotkey of every
+  `Button` that sets `action` (see "Hotkeys" in the module documentation).
+
+  The tree is checked with `LiveViewNative.UI.WidgetDef.validate_tree/2`
+  against `LiveViewNative.UI.Widgets.core/0`, then every `Button` is checked
+  for a blank `label`, for children and for its `action`, and every widget
+  with events for an `id`.
 
   Returns `{:ok, state}`, whose tree is `tree` as given, or
   `{:error, errors}`: the `validate_tree/2` errors unchanged, or these
@@ -213,18 +267,30 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   :props, reason: :blank_label, prop: :label, message: message}` for a
   `Button` `label` that is empty or only whitespace, `%{path: path, field:
   :children, reason: :children_not_allowed, message: message}` for a
-  `Button` with children, and `%{path: path, field: :events, reason:
-  :missing_id, message: message}` for a widget with events and no `id`.
-  Raises `ArgumentError` for any `opts` other than `[]`.
+  `Button` with children, `%{path: path, field: :props, reason:
+  :unknown_action, prop: :action, message: message}` for an `action` that
+  the keymap does not have (or when there is no keymap), `%{..., reason:
+  :action_without_on_press}` for an `action` without a bound `on_press`,
+  `%{..., reason: :duplicate_action, first_path: first_path}` for an
+  `action` an earlier widget already names, and `%{path: path, field:
+  :events, reason: :missing_id, message: message}` for a widget with events
+  and no `id`.
+
+  Raises `ArgumentError` for any other `opts`: another key, a repeated key,
+  a value that is not a keyword list, or a `keymap` that is neither `nil`
+  nor a `%LiveViewNative.UI.Action.Keymap{}`.
   """
   @impl LiveViewNative.UI.Renderer
   @spec render(Widget.t(), keyword()) :: {:ok, t()} | {:error, [render_error(), ...]}
   def render(tree, opts) do
-    check_opts!(opts)
+    keymap = check_opts!(opts)
 
-    case validate(tree) do
-      {:ok, filled} -> {:ok, %__MODULE__{tree: tree, html: to_html(filled)}}
-      {:error, _errors} = error -> error
+    case validate(tree, keymap) do
+      {:ok, filled} ->
+        {:ok, %__MODULE__{tree: tree, html: to_html(filled, keymap), keymap: keymap}}
+
+      {:error, _errors} = error ->
+        error
     end
   end
 
@@ -232,7 +298,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   Applies `ops` in list order and returns the new state.
 
   Uses `LiveViewNative.UI.Diff.patch/2`, then checks the final tree the same
-  way `render/2` does, and renders it.
+  way `render/2` does, and renders it with the keymap the state was
+  rendered with.
 
   Returns the `patch/2` error unchanged when an op cannot be applied, and
   `{:error, %{op: nil, index: nil, reason: :invalid_tree, errors: errors,
@@ -241,11 +308,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   """
   @impl LiveViewNative.UI.Renderer
   @spec apply_ops(t(), [Diff.op()]) :: {:ok, t()} | {:error, error()}
-  def apply_ops(%__MODULE__{tree: tree}, ops) do
+  def apply_ops(%__MODULE__{tree: tree, keymap: keymap}, ops) do
     with {:ok, new_tree} <- Diff.patch(tree, ops) do
-      case validate(new_tree) do
-        {:ok, filled} -> {:ok, %__MODULE__{tree: new_tree, html: to_html(filled)}}
-        {:error, errors} -> {:error, invalid_tree(errors)}
+      case validate(new_tree, keymap) do
+        {:ok, filled} ->
+          {:ok, %__MODULE__{tree: new_tree, html: to_html(filled, keymap), keymap: keymap}}
+
+        {:error, errors} ->
+          {:error, invalid_tree(errors)}
       end
     end
   end
@@ -280,26 +350,35 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   # Options and validation
 
-  defp check_opts!([]), do: :ok
+  # Returns the keymap (or nil). `[]` and `[keymap: nil]` are the same.
+  defp check_opts!([]), do: nil
+  defp check_opts!(keymap: nil), do: nil
+  defp check_opts!(keymap: %Keymap{} = keymap), do: keymap
 
   defp check_opts!(opts) do
     raise ArgumentError,
-          "#{inspect(__MODULE__)}.render/2 takes no options, expected [], got: #{inspect(opts)}"
+          "#{inspect(__MODULE__)}.render/2 takes no options other than :keymap, expected [] " <>
+            "or [keymap: %LiveViewNative.UI.Action.Keymap{} | nil], got: #{inspect(opts)}"
   end
 
-  defp validate(tree) do
+  defp validate(tree, keymap) do
     with {:ok, filled} <- WidgetDef.validate_tree(tree, Widgets.core()) do
-      case filled |> node_errors([], []) |> Enum.reverse() do
+      {errors, _seen} = node_errors(filled, [], {[], %{}}, keymap)
+
+      case Enum.reverse(errors) do
         [] -> {:ok, filled}
         errors -> {:error, errors}
       end
     end
   end
 
-  # Collects the errors of every node in pre-order, prepended to `acc`. Per
-  # node: the `Button` checks, then `:missing_id`, then the children.
-  defp node_errors(%Widget{} = widget, path, acc) do
+  # Collects the errors of every node in pre-order, prepended to `acc`. `seen`
+  # maps each `action` string already named to the path of the first widget
+  # that named it. Per node: the `Button` checks, then the `action` checks,
+  # then `:missing_id`, then the children.
+  defp node_errors(%Widget{} = widget, path, {acc, seen}, keymap) do
     acc = button_errors(widget, path, acc)
+    {acc, seen} = action_errors(widget, path, {acc, seen}, keymap)
 
     acc =
       if map_size(widget.events) > 0 and is_nil(widget.id) do
@@ -319,10 +398,12 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
     widget.children
     |> Enum.with_index()
-    |> Enum.reduce(acc, fn {child, i}, acc -> node_errors(child, path ++ [i], acc) end)
+    |> Enum.reduce({acc, seen}, fn {child, i}, state ->
+      node_errors(child, path ++ [i], state, keymap)
+    end)
   end
 
-  defp node_errors(_text, _path, acc), do: acc
+  defp node_errors(_text, _path, state, _keymap), do: state
 
   # The errors of one `Button`, prepended to `acc`: a blank label (no
   # accessible name, WCAG 4.1.2) and then children (WCAG 2.5.3).
@@ -364,6 +445,97 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp button_errors(_widget, _path, acc), do: acc
 
+  # The errors of a `Button` that sets `action`, prepended to `acc`, in this
+  # order: `:unknown_action`, `:action_without_on_press`,
+  # `:duplicate_action`. Each check is independent.
+  defp action_errors(
+         %Widget{type: "Button", props: %{action: action}} = widget,
+         path,
+         {acc, seen},
+         keymap
+       )
+       when is_binary(action) do
+    acc =
+      case __resolve_action__(keymap, action) do
+        {:ok, _id} -> acc
+        :error -> [unknown_action_error(path, action, keymap) | acc]
+      end
+
+    acc =
+      if Map.has_key?(widget.events, :on_press) do
+        acc
+      else
+        error = %{
+          path: path,
+          field: :props,
+          reason: :action_without_on_press,
+          prop: :action,
+          message:
+            "a Button with :action #{inspect(action)} must bind :on_press, because its " <>
+              "hotkey triggers on_press; add events: [on_press: \"handler\"] or remove :action"
+        }
+
+        [error | acc]
+      end
+
+    case Map.fetch(seen, action) do
+      {:ok, first_path} ->
+        error = %{
+          path: path,
+          field: :props,
+          reason: :duplicate_action,
+          prop: :action,
+          first_path: first_path,
+          message:
+            "the Button at #{inspect(path)} names :action #{inspect(action)}, which the widget " <>
+              "at #{inspect(first_path)} already names; a hotkey must trigger exactly one " <>
+              "control, so remove :action from one of them"
+        }
+
+        {[error | acc], seen}
+
+      :error ->
+        {acc, Map.put(seen, action, path)}
+    end
+  end
+
+  defp action_errors(_widget, _path, state, _keymap), do: state
+
+  defp unknown_action_error(path, action, keymap) do
+    detail =
+      case keymap do
+        nil ->
+          "there is no keymap; return one from keymap/1 in the UI App, or pass " <>
+            "keymap: to render/2"
+
+        %Keymap{} ->
+          known = Enum.map(Keymap.actions(keymap), &Atom.to_string(&1.id))
+          "the keymap has no such action, known actions: #{inspect(known)}"
+      end
+
+    %{
+      path: path,
+      field: :props,
+      reason: :unknown_action,
+      prop: :action,
+      message: "a Button names :action #{inspect(action)}, but #{detail}"
+    }
+  end
+
+  @doc false
+  # The id of the action in `keymap` whose `Atom.to_string/1` equals
+  # `action`, or `:error`. Never creates an atom. Shared with
+  # `LiveViewNative.UI.App`.
+  @spec __resolve_action__(Keymap.t() | nil, term()) :: {:ok, atom()} | :error
+  def __resolve_action__(%Keymap{} = keymap, action) when is_binary(action) do
+    case Enum.find(Keymap.actions(keymap), &(Atom.to_string(&1.id) == action)) do
+      nil -> :error
+      found -> {:ok, found.id}
+    end
+  end
+
+  def __resolve_action__(_keymap, _action), do: :error
+
   defp invalid_tree([first | _] = errors) do
     %{
       op: nil,
@@ -376,46 +548,64 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   # HTML
 
-  defp to_html(tree), do: tree |> render_node() |> IO.iodata_to_binary()
+  defp to_html(tree, keymap), do: tree |> render_node(keymap) |> IO.iodata_to_binary()
 
-  defp render_node(text) when is_binary(text), do: escape(text)
+  defp render_node(text, _keymap) when is_binary(text), do: escape(text)
 
-  defp render_node(%Widget{type: "Column"} = widget) do
-    container("div", widget, "lvn-column", style("--lvn-spacing", widget.props[:spacing]))
+  defp render_node(%Widget{type: "Column"} = widget, keymap) do
+    container("div", widget, "lvn-column", style("--lvn-spacing", widget.props[:spacing]), keymap)
   end
 
-  defp render_node(%Widget{type: "Row"} = widget) do
-    container("div", widget, "lvn-row", style("--lvn-spacing", widget.props[:spacing]))
+  defp render_node(%Widget{type: "Row"} = widget, keymap) do
+    container("div", widget, "lvn-row", style("--lvn-spacing", widget.props[:spacing]), keymap)
   end
 
-  defp render_node(%Widget{type: "Text"} = widget) do
-    container("span", widget, "lvn-text", style("font-size", widget.props[:font_size]))
+  defp render_node(%Widget{type: "Text"} = widget, keymap) do
+    container("span", widget, "lvn-text", style("font-size", widget.props[:font_size]), keymap)
   end
 
-  defp render_node(%Widget{type: "Button", props: props} = widget) do
+  defp render_node(%Widget{type: "Button", props: props} = widget, keymap) do
+    {aria, hint} = hotkey_attrs(keymap, props[:action])
+
     attrs =
       [
         id: widget.id,
         class: "lvn-button lvn-button--#{props.variant}",
         type: "button",
         disabled: props.disabled,
-        style: style("width", props[:width])
+        style: style("width", props[:width]),
+        "aria-keyshortcuts": aria
       ] ++ event_attrs(widget, :on_press, props.disabled)
 
-    ["<button", attrs(attrs), ">", escape(props.label), "</button>"]
+    ["<button", attrs(attrs), ">", escape(props.label), hint, "</button>"]
   end
 
-  defp container(tag, %Widget{id: id, children: children}, class, style) do
+  defp container(tag, %Widget{id: id, children: children}, class, style, keymap) do
     [
       "<",
       tag,
       attrs(id: id, class: class, style: style),
       ">",
-      Enum.map(children, &render_node/1),
+      Enum.map(children, &render_node(&1, keymap)),
       "</",
       tag,
       ">"
     ]
+  end
+
+  # `{aria_keyshortcuts, hint_iodata}` for a `Button`'s `action`, or
+  # `{nil, []}` when there is no effective `:web` hotkey. Both values come
+  # from the one `Keymap.describe/3` result, so they never disagree. The
+  # hint follows the label with no whitespace; CSS adds the gap, so the
+  # accessible name gets no trailing space.
+  defp hotkey_attrs(keymap, action) do
+    with {:ok, id} <- __resolve_action__(keymap, action),
+         %{aria_keyshortcuts: aria, hotkey_text: text} when is_binary(aria) <-
+           Keymap.describe(keymap, id, :web) do
+      {aria, [~s(<kbd class="lvn-hotkey" aria-hidden="true">), escape(text), "</kbd>"]}
+    else
+      _no_hotkey -> {nil, []}
+    end
   end
 
   # The `phx-*` attributes for one bound event, or none when the event is

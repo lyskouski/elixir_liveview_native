@@ -158,6 +158,113 @@ defmodule LiveViewNativeTest.UI.LimitedAppLive do
   end
 end
 
+defmodule LiveViewNativeTest.UI.HotkeyAppLive do
+  @moduledoc false
+  # Routed at /ui/hotkeys (R-061). A Button bound to the action :save, whose
+  # :web hotkey is Ctrl+S. The handle_info clauses change the keymap or the
+  # button the way an app would. See docs/adr/R-061.md.
+  use Phoenix.LiveView
+  use LiveViewNative.UI.App, title: "Hotkeys"
+
+  alias LiveViewNative.UI.{Action, Event, Widget}
+  alias LiveViewNative.UI.Action.Keymap
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket) do
+    {:ok, assign(socket, keymap: default_keymap(), observer: nil, button_disabled: false)}
+  end
+
+  @doc false
+  def default_keymap do
+    {:ok, keymap} =
+      Keymap.new([
+        Action.new!(id: :save, label: "Save", hotkeys: %{web: "Ctrl+S"}),
+        Action.new!(id: :open, label: "Open", hotkeys: %{web: "Ctrl+O"})
+      ])
+
+    keymap
+  end
+
+  @impl LiveViewNative.UI.App
+  def keymap(assigns), do: assigns.keymap
+
+  @impl LiveViewNative.UI.App
+  def widget_tree(assigns) do
+    Widget.new("Column", [], [
+      Widget.new("Text", [id: "title"], ["Document"]),
+      Widget.new("Button",
+        id: "save",
+        label: "Save",
+        action: "save",
+        disabled: assigns.button_disabled,
+        events: [on_press: "save"]
+      )
+    ])
+  end
+
+  @impl Phoenix.LiveView
+  def handle_event("save", %Event{} = event, socket) do
+    if pid = socket.assigns.observer, do: send(pid, {:lvn_event, "save", event})
+    {:noreply, socket}
+  end
+
+  @impl Phoenix.LiveView
+  def handle_info({:observe, pid}, socket), do: {:noreply, assign(socket, :observer, pid)}
+
+  def handle_info({:remap, id, hotkey}, socket) do
+    {:ok, keymap} = Keymap.remap(socket.assigns.keymap, id, :web, hotkey)
+    {:noreply, assign(socket, :keymap, keymap)}
+  end
+
+  def handle_info({:disable_hotkey, id}, socket) do
+    {:ok, keymap} = Keymap.disable(socket.assigns.keymap, id, :web)
+    {:noreply, assign(socket, :keymap, keymap)}
+  end
+
+  def handle_info({:set_enabled, id, enabled}, socket) do
+    {:ok, keymap} = Keymap.set_enabled(socket.assigns.keymap, id, enabled)
+    {:noreply, assign(socket, :keymap, keymap)}
+  end
+
+  def handle_info({:disable_button, disabled}, socket),
+    do: {:noreply, assign(socket, :button_disabled, disabled)}
+end
+
+defmodule LiveViewNativeTest.UI.NilKeymapAppLive do
+  @moduledoc false
+  # Not routed. Defines keymap/1 but returns nil, so it renders like an app
+  # without hotkeys (R-061, A1).
+  use Phoenix.LiveView
+  use LiveViewNative.UI.App
+
+  alias LiveViewNative.UI.Widget
+
+  def mount(_params, _session, socket), do: {:ok, socket}
+
+  def keymap(_assigns), do: nil
+
+  def widget_tree(_assigns) do
+    Widget.new("Column", [], [
+      Widget.new("Button", id: "ok", label: "OK", events: [on_press: "ok"])
+    ])
+  end
+end
+
+defmodule LiveViewNativeTest.UI.BadKeymapAppLive do
+  @moduledoc false
+  # Not routed. keymap/1 returns a value that is not a keymap (R-061).
+  use Phoenix.LiveView
+  use LiveViewNative.UI.App
+
+  alias LiveViewNative.UI.Widget
+
+  def mount(_params, _session, socket), do: {:ok, socket}
+
+  def keymap(_assigns), do: :bad
+
+  def widget_tree(_assigns), do: Widget.new("Column")
+end
+
 defmodule LiveViewNativeTest.UI.Layouts do
   @moduledoc false
   # A root layout with a <title>, because the shared test router sets none.

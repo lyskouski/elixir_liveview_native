@@ -69,10 +69,12 @@ defmodule LiveViewNative.UI.App do
     2. converts a `%Phoenix.LiveView.Rendered{}` with
        `LiveViewNative.UI.Template.to_widget/2`, or checks a `%Widget{}` with
        `LiveViewNative.UI.WidgetDef.validate_tree/2`, using `:widgets`;
-    3. renders the tree with `LiveViewNative.UI.HTMLRenderer.render/2`;
+    3. renders the tree with `LiveViewNative.UI.HTMLRenderer.render/2`,
+       passing the `c:keymap/1` result as `keymap:`;
     4. raises `LiveViewNative.UI.App.RenderError` if step 2 or 3 failed;
-    5. returns `<div class="lvn-app">…</div>`, whose content is exactly
-       `LiveViewNative.UI.HTMLRenderer.html/1` of the tree.
+    5. returns `<div class="lvn-app">…</div>` (with `id="lvn-app"
+       phx-hook="LvnHotkeys"` when there is a keymap), whose content is
+       exactly `LiveViewNative.UI.HTMLRenderer.html/1` of the tree.
 
   The whole tree is rendered on every update. The widget HTML is one dynamic
   value, so LiveView sends all of it on each change, and the browser patches
@@ -114,14 +116,96 @@ defmodule LiveViewNative.UI.App do
 
   A message is rejected when the widget is unknown (`:unknown_widget`), the
   event is not declared and bound, or the handler name does not match
-  (`:unbound_event`), the widget is disabled (`:disabled`), or the value
-  does not convert (`:invalid_value`). A rejected message logs one
-  `Logger.warning/1`, never calls `handle_event/3` and never crashes the
-  LiveView. The warning never contains the event's value.
+  (`:unbound_event`), the widget is disabled (`:disabled`), the value
+  does not convert (`:invalid_value`), or it is a hotkey message whose
+  hotkey is not the widget's current one (`:stale_hotkey`, see "Hotkeys").
+  A rejected message logs one `Logger.warning/1`, never calls
+  `handle_event/3` and never crashes the LiveView. The warning never
+  contains the event's value or the pressed hotkey.
 
-  The params `"lvn_widget"` and `"lvn_event"` are reserved. Every event
+  The params `"lvn_widget"`, `"lvn_event"` and `"lvn_hotkey"` are reserved. Every event
   without `"lvn_widget"`, such as one from your own `phx-click` element or
   `render_hook/3`, reaches `handle_event/3` with its raw params as usual.
+
+  ## Hotkeys
+
+  A `Button` can name an action from a `LiveViewNative.UI.Action.Keymap`
+  with its `action` prop. Its effective `:web` hotkey then triggers the
+  button's `on_press`, through the same `handle_event/3` clause as a click.
+  See `docs/adr/R-061.md`.
+
+  Return the keymap from the optional `c:keymap/1` callback and keep it in
+  assigns:
+
+      alias LiveViewNative.UI.Action
+      alias LiveViewNative.UI.Action.Keymap
+
+      def mount(_params, _session, socket) do
+        {:ok, keymap} =
+          Keymap.new([Action.new!(id: :save, label: "Save", hotkeys: %{default: "Ctrl+S"})])
+
+        {:ok, assign(socket, keymap: keymap)}
+      end
+
+      @impl LiveViewNative.UI.App
+      def keymap(assigns), do: assigns.keymap
+
+      @impl LiveViewNative.UI.App
+      def widget_tree(_assigns) do
+        Widget.new("Button", id: "save", label: "Save", action: "save", events: [on_press: "save"])
+      end
+
+      def handle_info({:remap, hotkey}, socket) do
+        {:ok, keymap} = Keymap.remap(socket.assigns.keymap, :save, :web, hotkey)
+        {:noreply, assign(socket, keymap: keymap)}
+      end
+
+  The button then renders `aria-keyshortcuts="Control+S"` and a visible
+  `Ctrl+S` hint. A remap or `Keymap.disable/3` changes or removes both on
+  the next render. The rules:
+
+    * **Only `:web`.** HTML always uses the `:web` hotkey. There is no OS
+      detection, so a Mac browser shows and uses `Ctrl+S`, not `⌘S`.
+    * **Disabled actions.** A `Button` whose action has `enabled: false`
+      is rendered and decoded as `disabled: true`.
+    * **One hotkey app per page.** When `c:keymap/1` returns a keymap, the
+      wrapper is `<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys">`.
+      The hook listens on `window` and the `id` is fixed, so two UI Apps
+      with a keymap on one page are not supported. Without a keymap the
+      wrapper is `<div class="lvn-app">` as before.
+    * **Server check.** A hotkey message carries `"lvn_hotkey"`. It runs the
+      handler only when that value equals
+      `LiveViewNative.UI.Action.Hotkey.to_aria/1` of the widget's current
+      `:web` hotkey; otherwise it is rejected with `:stale_hotkey`. The
+      other checks are those of `LiveViewNative.UI.Event.decode/3`, so a
+      hotkey for a disabled button is rejected with `:disabled`.
+    * **Rendering errors.** An `action` the keymap does not have
+      (`:unknown_action`), an `action` without a bound `on_press`
+      (`:action_without_on_press`) and two widgets with the same `action`
+      (`:duplicate_action`) raise `LiveViewNative.UI.App.RenderError`.
+
+  The key press is handled in the browser by the `LvnHotkeys` hook in
+  `priv/static/live_view_native_ui.js` of the `:live_view_native`
+  application, an ES module with no dependencies. Register it in your
+  `LiveSocket`. With esbuild, the Phoenix default:
+
+      import {Hooks as LvnUiHooks} from "../../deps/live_view_native/priv/static/live_view_native_ui.js"
+
+      let liveSocket = new LiveSocket("/live", Socket, {hooks: {...LvnUiHooks}})
+
+  Without a bundler, serve the file (see "Serving the stylesheet") and
+  `import` it from an `app.js` loaded with `type="module"`. If the hook is
+  not registered, the hint and `aria-keyshortcuts` still show, but keys do
+  nothing; clicks still work.
+
+  The hook ignores IME composition, auto-repeat and keys another handler
+  already claimed with `preventDefault`. It ignores a single-character
+  hotkey (`K`, `Shift+K`, `/`) while focus is in a text field, `select`,
+  `contenteditable` element or an element with role `textbox`,
+  `searchbox`, `combobox` or `spinbutton`. It never calls `preventDefault`
+  for a key that does not match, so Tab, Enter and Space keep working. It
+  reads `aria-keyshortcuts` from the page on every key press, so a remap
+  applies as soon as LiveView patches the page.
 
   ## Errors
 
@@ -130,7 +214,8 @@ defmodule LiveViewNative.UI.App do
       `WidgetDef` or `HTMLRenderer`, unchanged. The LiveView process crashes
       and LiveView recovers in its usual way.
     * A `c:widget_tree/1` result that is neither a `%Widget{}` nor a
-      `%Phoenix.LiveView.Rendered{}` raises `ArgumentError`.
+      `%Phoenix.LiveView.Rendered{}` raises `ArgumentError`, and so does a
+      `c:keymap/1` result that is neither `nil` nor a keymap.
     * A module that defines `render/1` itself, or has a colocated
       `.html.heex` template, fails to compile with `CompileError`.
 
@@ -144,9 +229,12 @@ defmodule LiveViewNative.UI.App do
       plug Plug.Static,
         at: "/live_view_native_ui",
         from: {:live_view_native, "priv/static"},
-        only: ~w(live_view_native_ui.css)
+        only: ~w(live_view_native_ui.css live_view_native_ui.js)
 
-  and link it in your root layout with `stylesheet/1`:
+  `live_view_native_ui.js` is the hotkey hook (see "Hotkeys"); list it only
+  if you load it from this path instead of bundling it. `only:` matches
+  whole file names, so each file must be listed. Link the stylesheet in
+  your root layout with `stylesheet/1`:
 
       <!DOCTYPE html>
       <html lang="en">
@@ -169,15 +257,25 @@ defmodule LiveViewNative.UI.App do
   the browser unchanged. Covered:
 
     * **Role, name and state (1.3.1, 4.1.2).** The `lvn-app` wrapper is a
-      plain `<div>` with only `class="lvn-app"`: no `role`, no `aria-*` and
-      no `tabindex`. Widgets keep their native elements, so a `Button` is a
+      plain `<div>` with only `class="lvn-app"` (plus `id` and `phx-hook`
+      when the app has a keymap): no `role`, no `aria-*` and no
+      `tabindex`. Widgets keep their native elements, so a `Button` is a
       `<button>` named by its label, with the native `disabled` attribute.
       A `Text` value is read from the DOM text.
     * **Keyboard and focus order (2.1.1, 2.1.2, 2.4.3).** Every enabled
       button is a native `<button>`, reachable with Tab and activated with
-      Enter or Space without script. No `tabindex` and no key handler is
-      added, so the keyboard cannot be trapped. Tab order is the tree's
-      pre-order.
+      Enter or Space without script. No `tabindex` and no key handler
+      attribute is added, so the keyboard cannot be trapped. Tab order is
+      the tree's pre-order. The hotkey hook never calls `preventDefault`
+      for a key it does not handle and does not move focus, and its
+      `destroyed()` removes its listener.
+    * **Hotkeys (2.1.4).** With `c:keymap/1`, a `Button` bound to an action
+      shows its `:web` hotkey and exposes it as `aria-keyshortcuts`. A
+      hotkey press sends the same message as a click, so it runs the same
+      handler. Hotkeys can be remapped and turned off with the `Keymap`
+      functions, and the change applies on the next render; a message for
+      an old hotkey is rejected with `:stale_hotkey`. Single-character
+      hotkeys are ignored while the user types in a field.
     * **Focus across updates (2.4.3).** Keyed widgets keep their `id` across
       renders, so LiveView's DOM patching updates the same element and focus
       stays on it. This holds after a widget event too: the pressed
@@ -194,9 +292,10 @@ defmodule LiveViewNative.UI.App do
 
   Not applicable here, or left to later items:
 
-    * **Hotkeys (2.1.4)** are not applicable: no widget is bound to a
-      `LiveViewNative.UI.Action`, and no `accesskey` or `aria-keyshortcuts`
-      is emitted. Web hotkeys come in R-061.
+    * Hotkeys for a Mac browser (`⌘` instead of `Ctrl`), non-US keyboard
+      layouts for digit and punctuation hotkeys, native desktop menu
+      accelerators and clashes with OS and screen reader keys: R-064.
+      Announcing a triggered action: R-063.
     * **Status messages (4.1.3)** are not applicable: there are no live
       regions. Announcements come in R-063.
     * Keeping focus when the focused element moves,
@@ -211,6 +310,7 @@ defmodule LiveViewNative.UI.App do
   require Logger
 
   alias LiveViewNative.UI.{Event, HTMLRenderer, Template, Widget, WidgetDef, Widgets}
+  alias LiveViewNative.UI.Action.{Hotkey, Keymap}
   alias LiveViewNative.UI.App.RenderError
 
   @allowed_opts [:widgets, :title]
@@ -225,6 +325,20 @@ defmodule LiveViewNative.UI.App do
   """
   @callback widget_tree(assigns :: map()) ::
               Widget.t() | Phoenix.LiveView.Rendered.t()
+
+  @doc """
+  Returns the keymap whose `:web` hotkeys trigger `Button` actions, or `nil`.
+
+  Optional. Keep the keymap in assigns and change it with
+  `LiveViewNative.UI.Action.Keymap.remap/4`, `disable/3` and the other
+  `Keymap` functions; the change applies on the next render. When this
+  callback is not defined, or returns `nil`, the app renders exactly as it
+  would without hotkeys. Any other value than `nil` or a keymap raises
+  `ArgumentError`. See "Hotkeys" in the module documentation.
+  """
+  @callback keymap(assigns :: map()) :: Keymap.t() | nil
+
+  @optional_callbacks keymap: 1
 
   @doc """
   Turns a LiveView into a UI App. See the module documentation for `opts`.
@@ -280,9 +394,15 @@ defmodule LiveViewNative.UI.App do
             ".html.heex template"
     end
 
+    # Detected at compile time, so no `function_exported?/3` on every render.
+    keymap? = Module.defines?(env.module, {:keymap, 1})
+
     quote generated: true do
       @doc false
       Kernel.def(__lvn_ui_app__(), do: @lvn_ui_app)
+
+      @doc false
+      Kernel.def(__lvn_ui_has_keymap__(), do: unquote(keymap?))
 
       @doc false
       Kernel.def(render(assigns), do: LiveViewNative.UI.App.__render__(__MODULE__, assigns))
@@ -317,11 +437,15 @@ defmodule LiveViewNative.UI.App do
       when is_map(params) and is_map_key(params, "lvn_widget") do
     module = socket.view
     %{widgets: widgets} = module.__lvn_ui_app__()
-    tree = current_tree!(module, socket.assigns)
+    {tree, keymap} = current_tree!(module, socket.assigns)
 
     case Event.decode(tree, widgets, params) do
       {:ok, ^event, %Event{} = payload} ->
-        call_handle_event(module, event, payload, socket)
+        if hotkey_ok?(params, tree, keymap, payload.widget_id) do
+          call_handle_event(module, event, payload, socket)
+        else
+          reject(module, :stale_hotkey, event, params, socket)
+        end
 
       {:ok, _other_handler, _payload} ->
         reject(module, :unbound_event, event, params, socket)
@@ -332,6 +456,34 @@ defmodule LiveViewNative.UI.App do
   end
 
   def __handle_event__(_event, _params, socket), do: {:cont, socket}
+
+  # A message without `"lvn_hotkey"` is a click and always passes. A hotkey
+  # message passes only when the hotkey it claims is the current effective
+  # `:web` hotkey of the widget's action, so a message sent before a remap,
+  # or a forged one, never runs the handler.
+  defp hotkey_ok?(params, _tree, _keymap, _widget_id) when not is_map_key(params, "lvn_hotkey"),
+    do: true
+
+  defp hotkey_ok?(%{"lvn_hotkey" => claimed}, tree, %Keymap{} = keymap, widget_id)
+       when is_binary(claimed) do
+    with %Widget{props: %{action: action}} <- find_widget(tree, widget_id),
+         {:ok, id} <- HTMLRenderer.__resolve_action__(keymap, action),
+         %Hotkey{} = hotkey <- Keymap.hotkey(keymap, id, :web) do
+      Hotkey.to_aria(hotkey) == claimed
+    else
+      _ -> false
+    end
+  end
+
+  defp hotkey_ok?(_params, _tree, _keymap, _widget_id), do: false
+
+  defp find_widget(%Widget{id: id} = widget, id), do: widget
+
+  defp find_widget(%Widget{children: children}, id) do
+    Enum.find_value(children, &find_widget(&1, id))
+  end
+
+  defp find_widget(_text, _id), do: nil
 
   defp call_handle_event(module, event, payload, socket) do
     case module.handle_event(event, payload, socket) do
@@ -352,6 +504,7 @@ defmodule LiveViewNative.UI.App do
     opts = [limit: 5, printable_limit: 100]
 
     # `params["value"]` is never logged: it can hold text the user typed.
+    # `params["lvn_hotkey"]` is not logged either (docs/adr/R-061.md).
     Logger.warning(
       "#{inspect(module)} ignored a widget event (#{inspect(reason)}): " <>
         "lvn_widget=#{inspect(params["lvn_widget"], opts)} " <>
@@ -365,25 +518,69 @@ defmodule LiveViewNative.UI.App do
   @doc false
   @spec __render__(module(), map()) :: Phoenix.LiveView.Rendered.t()
   def __render__(module, assigns) do
-    filled = current_tree!(module, assigns)
+    {filled, keymap} = current_tree!(module, assigns)
 
-    case HTMLRenderer.render(filled, []) do
-      {:ok, state} -> wrap(HTMLRenderer.html(state))
+    case HTMLRenderer.render(filled, keymap: keymap) do
+      {:ok, state} -> wrap(HTMLRenderer.html(state), keymap)
       {:error, errors} -> raise RenderError, module: module, errors: errors
     end
   end
 
-  # The validated, default-filled tree for `assigns`. Shared by rendering
-  # and event decoding, so both see the same tree.
+  # The validated, default-filled tree for `assigns` and the app's keymap.
+  # Shared by rendering and event decoding, so both see the same tree. A
+  # `Button` whose action is disabled (`enabled: false`) is made
+  # `disabled: true` here, once (docs/adr/R-061.md, A4).
   defp current_tree!(module, assigns) do
     %{widgets: widgets} = module.__lvn_ui_app__()
     tree = module.widget_tree(assigns)
 
     case build_tree(module, tree, widgets) do
-      {:ok, filled} -> filled
-      {:error, errors} -> raise RenderError, module: module, errors: errors
+      {:ok, filled} ->
+        keymap = keymap!(module, assigns)
+        {apply_disabled_actions(filled, keymap), keymap}
+
+      {:error, errors} ->
+        raise RenderError, module: module, errors: errors
     end
   end
+
+  defp keymap!(module, assigns) do
+    if module.__lvn_ui_has_keymap__() do
+      case module.keymap(assigns) do
+        nil ->
+          nil
+
+        %Keymap{} = keymap ->
+          keymap
+
+        other ->
+          raise ArgumentError,
+                "#{inspect(module)}.keymap/1 must return a " <>
+                  "%LiveViewNative.UI.Action.Keymap{} or nil, got: #{inspect(other)}"
+      end
+    end
+  end
+
+  defp apply_disabled_actions(tree, nil), do: tree
+
+  defp apply_disabled_actions(
+         %Widget{type: "Button", props: %{action: action} = props} = widget,
+         keymap
+       )
+       when is_binary(action) do
+    with {:ok, id} <- HTMLRenderer.__resolve_action__(keymap, action),
+         {:ok, %{enabled: false}} <- Keymap.action(keymap, id) do
+      %{widget | props: %{props | disabled: true}}
+    else
+      _ -> widget
+    end
+  end
+
+  defp apply_disabled_actions(%Widget{children: children} = widget, keymap) do
+    %{widget | children: Enum.map(children, &apply_disabled_actions(&1, keymap))}
+  end
+
+  defp apply_disabled_actions(text, _keymap), do: text
 
   @doc """
   Renders a `<link>` to the stylesheet that styles the widget HTML.
@@ -423,10 +620,19 @@ defmodule LiveViewNative.UI.App do
             "a ~LVN template, got: #{inspect(other)}"
   end
 
-  defp wrap(html) do
+  # Two literal templates, so each keeps a stable fingerprint. The hook
+  # needs an `id`, and listens on `window`, so there is one fixed id
+  # (docs/adr/R-061.md, A5).
+  defp wrap(html, nil) do
     assigns = %{__changed__: nil, html: Phoenix.HTML.raw(html)}
 
     ~H|<div class="lvn-app">{@html}</div>|
+  end
+
+  defp wrap(html, %Keymap{}) do
+    assigns = %{__changed__: nil, html: Phoenix.HTML.raw(html)}
+
+    ~H|<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys">{@html}</div>|
   end
 
   # Compile-time option checks

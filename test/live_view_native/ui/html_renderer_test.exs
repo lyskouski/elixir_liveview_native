@@ -625,7 +625,13 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
     end
 
     test "snapshots have no redundant ARIA, tabindex, key handlers or hotkeys" do
-      snapshots = Snapshot.all()
+      # The R-061 hotkey snapshots carry aria-keyshortcuts on purpose; the
+      # "hotkeys" describe block checks them.
+      snapshots =
+        Enum.reject(Snapshot.all(), fn {name, _html} ->
+          String.starts_with?(name, "button_hotkey")
+        end)
+
       assert length(snapshots) >= 12
 
       for {name, html} <- snapshots do
@@ -702,6 +708,439 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
       assert Floki.attribute(on, "disabled") == []
       assert Floki.attribute(off, "type") == ["button"]
       assert Floki.attribute(off, "disabled") != []
+    end
+  end
+
+  describe "hotkeys" do
+    alias LiveViewNative.UI.Action
+    alias LiveViewNative.UI.Action.{Hotkey, Keymap}
+
+    defp keymap!(actions) do
+      {:ok, keymap} = Keymap.new(Enum.map(actions, &Action.new!/1))
+      keymap
+    end
+
+    defp save_keymap, do: keymap!([[id: :save, label: "Save", hotkeys: %{web: "Ctrl+S"}]])
+
+    defp save_button(opts \\ []) do
+      Widget.new(
+        "Button",
+        Keyword.merge(
+          [id: "save", label: "Save", action: "save", events: [on_press: "save"]],
+          opts
+        )
+      )
+    end
+
+    defp hotkey_html!(tree, keymap) do
+      {:ok, state} = HTMLRenderer.render(tree, keymap: keymap)
+      HTMLRenderer.html(state)
+    end
+
+    # The text a screen reader uses for the accessible name: every text node
+    # outside `aria-hidden="true"` subtrees.
+    defp accessible_text(html) do
+      html
+      |> Floki.parse_fragment!()
+      |> Floki.find("button")
+      |> Enum.map(fn button ->
+        button
+        |> Floki.filter_out("[aria-hidden=true]")
+        |> Floki.text()
+      end)
+    end
+
+    defp every_modifier_subset do
+      Hotkey.modifiers()
+      |> Enum.reduce([[]], fn mod, acc -> acc ++ Enum.map(acc, &(&1 ++ [mod])) end)
+    end
+
+    @tag :hotkey_snapshot
+    test "a Button with an action renders aria-keyshortcuts and the hint (snapshot)" do
+      html = hotkey_html!(save_button(), save_keymap())
+
+      assert html ==
+               ~s(<button id="save" class="lvn-button lvn-button--filled" type="button" ) <>
+                 ~s(aria-keyshortcuts="Control+S" phx-click="save" phx-value-lvn_widget="save" ) <>
+                 ~s(phx-value-lvn_event="on_press">Save<kbd class="lvn-hotkey" ) <>
+                 ~s(aria-hidden="true">Ctrl+S</kbd></button>)
+
+      assert_snapshot(html, "button_hotkey")
+    end
+
+    test "aria-keyshortcuts comes after style and before phx-click" do
+      html = hotkey_html!(save_button(width: 120), save_keymap())
+
+      assert html =~
+               ~s(style="width:7.5rem" aria-keyshortcuts="Control+S" phx-click="save")
+    end
+
+    @tag :hotkey_snapshot
+    test "a disabled action or button keeps the hotkey and has no phx attribute (snapshot)" do
+      disabled_action =
+        keymap!([[id: :save, label: "Save", enabled: false, hotkeys: %{web: "Ctrl+S"}]])
+
+      # `enabled: false` is applied by LiveViewNative.UI.App (A4) as
+      # `disabled: true`; the renderer output is the same for both.
+      html = hotkey_html!(save_button(disabled: true), save_keymap())
+      assert html == hotkey_html!(save_button(disabled: true), disabled_action)
+
+      assert [{"button", attrs, _}] = Floki.parse_fragment!(html)
+      assert {"disabled", "disabled"} in attrs or List.keymember?(attrs, "disabled", 0)
+      assert {"aria-keyshortcuts", "Control+S"} in attrs
+      refute Enum.any?(attrs, fn {name, _} -> String.starts_with?(name, "phx-") end)
+      assert html =~ ~s(<kbd class="lvn-hotkey" aria-hidden="true">Ctrl+S</kbd>)
+
+      assert_snapshot(html, "button_hotkey_disabled")
+    end
+
+    @tag :hotkey_snapshot
+    test "a turned-off hotkey emits neither aria-keyshortcuts nor the hint (snapshot)" do
+      {:ok, keymap} = Keymap.disable(save_keymap(), :save, :web)
+      html = hotkey_html!(save_button(), keymap)
+
+      refute html =~ "aria-keyshortcuts"
+      refute html =~ "lvn-hotkey"
+      refute html =~ "<kbd"
+
+      # The same bytes as the button without an action.
+      assert html ==
+               html!(Widget.new("Button", id: "save", label: "Save", events: [on_press: "save"]))
+
+      assert_snapshot(html, "button_hotkey_off")
+    end
+
+    test "a remapped hotkey shows the new hotkey in both places" do
+      {:ok, keymap} = Keymap.remap(save_keymap(), :save, :web, "Ctrl+Shift+S")
+      html = hotkey_html!(save_button(), keymap)
+
+      assert html =~ ~s(aria-keyshortcuts="Control+Shift+S")
+      assert html =~ ~s(<kbd class="lvn-hotkey" aria-hidden="true">Ctrl+Shift+S</kbd>)
+      refute html =~ ~s("Control+S")
+    end
+
+    test "an action with no :web hotkey renders like a button without action" do
+      keymap = keymap!([[id: :save, label: "Save", hotkeys: %{macos: "Cmd+S"}]])
+      refute hotkey_html!(save_button(), keymap) =~ "aria-keyshortcuts"
+    end
+
+    @tag :hotkey_snapshot
+    test "hotkey text and aria value are HTML-escaped (snapshot)" do
+      keymap =
+        keymap!([
+          [id: :quote, label: "Quote", hotkeys: %{web: "Ctrl+'"}],
+          [id: :backslash, label: "Backslash", hotkeys: %{web: "Ctrl+\\"}],
+          [id: :backquote, label: "Backquote", hotkeys: %{web: "Ctrl+`"}]
+        ])
+
+      tree =
+        Widget.new("Row", [], [
+          Widget.new("Button", id: "q", label: "Quote", action: "quote", events: [on_press: "q"]),
+          Widget.new("Button",
+            id: "b",
+            label: "Backslash",
+            action: "backslash",
+            events: [on_press: "b"]
+          ),
+          Widget.new("Button",
+            id: "g",
+            label: "Backquote",
+            action: "backquote",
+            events: [on_press: "g"]
+          )
+        ])
+
+      html = hotkey_html!(tree, keymap)
+      assert html =~ ~s(aria-keyshortcuts="Control+&#39;")
+      assert html =~ ~s(aria-hidden="true">Ctrl+&#39;</kbd>)
+
+      doc = Floki.parse_fragment!(html)
+
+      assert doc
+             |> Floki.find("button")
+             |> Enum.flat_map(&Floki.attribute(&1, "aria-keyshortcuts")) ==
+               ["Control+'", "Control+\\", "Control+`"]
+
+      assert doc |> Floki.find("kbd") |> Enum.map(&Floki.text/1) == [
+               "Ctrl+'",
+               "Ctrl+\\",
+               "Ctrl+`"
+             ]
+
+      assert_snapshot(html, "button_hotkey_escaping")
+    end
+
+    test "the accessible name is exactly the label (4.1.2, 2.5.3)" do
+      html = hotkey_html!(save_button(), save_keymap())
+      doc = Floki.parse_fragment!(html)
+
+      assert accessible_text(html) == ["Save"]
+      assert [{"button", attrs, _}] = doc
+      refute List.keymember?(attrs, "role", 0)
+      refute List.keymember?(attrs, "aria-label", 0)
+      assert {"type", "button"} in attrs
+      assert [{"kbd", kbd_attrs, _}] = Floki.find(doc, "kbd")
+      assert {"aria-hidden", "true"} in kbd_attrs
+    end
+
+    test "aria-keyshortcuts equals Hotkey.to_aria/1 and the hint equals to_string(:web) for every hotkey" do
+      checked =
+        for mods <- every_modifier_subset(), key <- Hotkey.keys(), reduce: 0 do
+          count ->
+            hotkey = %Hotkey{modifiers: Enum.filter(Hotkey.modifiers(), &(&1 in mods)), key: key}
+
+            case Action.new(id: :act, label: "Act", hotkeys: %{web: hotkey}) do
+              {:ok, action} ->
+                {:ok, keymap} = Keymap.new([action])
+                tree = save_button(action: "act")
+                html = hotkey_html!(tree, keymap)
+
+                expected_aria = Hotkey.to_aria(hotkey)
+                expected_text = Hotkey.to_string(hotkey, :web)
+                description = Keymap.describe(keymap, :act, :web)
+                assert description.aria_keyshortcuts == expected_aria
+                assert description.hotkey_text == expected_text
+
+                escaped_aria =
+                  expected_aria |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+
+                escaped_text =
+                  expected_text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
+
+                assert html =~ ~s(aria-keyshortcuts="#{escaped_aria}"), inspect(hotkey)
+                assert html =~ ~s(aria-hidden="true">#{escaped_text}</kbd>), inspect(hotkey)
+
+                doc = Floki.parse_fragment!(html)
+                assert Floki.attribute(doc, "button", "aria-keyshortcuts") == [expected_aria]
+                assert doc |> Floki.find("kbd") |> Floki.text() == expected_text
+                assert accessible_text(html) == ["Save"]
+                count + 1
+
+              # Reserved hotkeys (Tab, Shift+Tab, Enter, Space) cannot be declared.
+              {:error, _} ->
+                count
+            end
+        end
+
+      assert checked == 16 * length(Hotkey.keys()) - 4
+    end
+
+    test "an action that the keymap does not have, or without a keymap, is :unknown_action" do
+      tree = Widget.new("Column", [], [save_button(action: "nope")])
+
+      assert {:error, [%{reason: :unknown_action, path: [0], field: :props, prop: :action} = e]} =
+               HTMLRenderer.render(tree, keymap: save_keymap())
+
+      assert e.message =~ ~s("nope")
+      assert e.message =~ ~s("save")
+
+      for opts <- [[], [keymap: nil]] do
+        assert {:error, [%{reason: :unknown_action, path: [0]} = e]} =
+                 HTMLRenderer.render(Widget.new("Column", [], [save_button()]), opts)
+
+        assert e.message =~ "no keymap"
+      end
+
+      assert {:error, [%{reason: :unknown_action}]} = HTMLRenderer.render_to_string(save_button())
+    end
+
+    test "an action never creates an atom" do
+      name = "lvn_never_an_atom_#{System.unique_integer([:positive])}"
+      {:error, _} = HTMLRenderer.render(save_button(action: name), keymap: save_keymap())
+      assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+    end
+
+    test "an action without a bound on_press is :action_without_on_press" do
+      tree =
+        Widget.new("Column", [], [Widget.new("Button", id: "s", label: "Save", action: "save")])
+
+      assert {:error, [%{reason: :action_without_on_press, path: [0], prop: :action} = e]} =
+               HTMLRenderer.render(tree, keymap: save_keymap())
+
+      assert e.message =~ "on_press"
+    end
+
+    test "two widgets naming the same action give :duplicate_action on the later one" do
+      tree =
+        Widget.new("Column", [], [
+          save_button(),
+          Widget.new("Row", [], [save_button(id: "save2")])
+        ])
+
+      assert {:error, [%{reason: :duplicate_action, path: [1, 0], first_path: [0]} = e]} =
+               HTMLRenderer.render(tree, keymap: save_keymap())
+
+      assert e.message =~ "[0]"
+      assert e.message =~ "[1, 0]"
+    end
+
+    test "errors come in pre-order and one node can report several" do
+      tree =
+        Widget.new("Column", [], [
+          Widget.new("Button", label: " ", action: "nope", events: [on_press: "x"]),
+          Widget.new("Button", label: "B", action: "nope")
+        ])
+
+      assert {:error, errors} = HTMLRenderer.render(tree, keymap: save_keymap())
+
+      assert Enum.map(errors, &{&1.path, &1.reason}) == [
+               {[0], :blank_label},
+               {[0], :unknown_action},
+               {[0], :missing_id},
+               {[1], :unknown_action},
+               {[1], :action_without_on_press},
+               {[1], :duplicate_action}
+             ]
+    end
+
+    test "only :keymap is accepted as an option" do
+      tree = Widget.new("Column")
+
+      assert_raise ArgumentError, ~r/takes no options/, fn ->
+        HTMLRenderer.render(tree, foo: 1)
+      end
+
+      assert_raise ArgumentError, fn -> HTMLRenderer.render(tree, keymap: :x) end
+      assert_raise ArgumentError, fn -> HTMLRenderer.render(tree, keymap: nil, keymap: nil) end
+
+      assert_raise ArgumentError, fn ->
+        HTMLRenderer.render(tree, keymap: save_keymap(), foo: 1)
+      end
+    end
+
+    test "render(tree, keymap: nil) and with a keymap equal render(tree, []) for trees without action" do
+      trees = [counter_tree() | WidgetTreeGen.core_trees(61, 50)]
+
+      for tree <- trees do
+        assert HTMLRenderer.render(tree, keymap: nil) == HTMLRenderer.render(tree, [])
+
+        {:ok, with_keymap} = HTMLRenderer.render(tree, keymap: save_keymap())
+        assert HTMLRenderer.html(with_keymap) == html!(tree)
+      end
+    end
+
+    test "existing snapshots are unchanged with keymap: nil" do
+      for {name, html} <- Snapshot.all(), not String.starts_with?(name, "button_hotkey") do
+        refute html =~ "aria-keyshortcuts", name
+        refute html =~ "lvn-hotkey", name
+      end
+
+      assert hotkey_html!(counter_tree(), nil) ==
+               File.read!(Snapshot.path("counter")) |> String.trim_trailing("\n")
+    end
+
+    test "apply_ops/2 renders with the state's keymap (contract (a))" do
+      keymap = save_keymap()
+      old = Widget.new("Column", [], [Widget.new("Text", [id: "t"], ["a"])])
+
+      new =
+        Widget.new("Column", [], [
+          Widget.new("Text", [id: "t"], ["b"]),
+          save_button()
+        ])
+
+      {:ok, state} = HTMLRenderer.render(old, keymap: keymap)
+      assert state.keymap == keymap
+      {:ok, patched} = HTMLRenderer.apply_ops(state, Diff.diff(old, new))
+      {:ok, expected} = HTMLRenderer.render(new, keymap: keymap)
+
+      assert HTMLRenderer.html(patched) == HTMLRenderer.html(expected)
+      assert HTMLRenderer.html(patched) =~ ~s(aria-keyshortcuts="Control+S")
+
+      {:ok, remapped} = Keymap.remap(keymap, :save, :web, "Ctrl+Shift+S")
+      {:ok, state} = HTMLRenderer.render(new, keymap: remapped)
+      {:ok, back} = HTMLRenderer.apply_ops(state, Diff.diff(new, old))
+      assert HTMLRenderer.html(back) == html!(old)
+    end
+
+    test "apply_ops/2 without a keymap reports an action as an invalid tree" do
+      old = Widget.new("Column")
+      new = Widget.new("Column", [], [save_button()])
+      {:ok, state} = HTMLRenderer.render(old, [])
+
+      assert {:error, %{reason: :invalid_tree, errors: [%{reason: :unknown_action}]}} =
+               HTMLRenderer.apply_ops(state, Diff.diff(old, new))
+    end
+
+    test "hotkey output adds no tabindex, accesskey, role or other aria attribute (2.4.3)" do
+      tree =
+        Widget.new("Column", [], [
+          Widget.new("Text", [], ["Doc"]),
+          save_button(),
+          Widget.new("Button", id: "x", label: "X", events: [on_press: "x"])
+        ])
+
+      html = hotkey_html!(tree, save_keymap())
+      names = attribute_names(html)
+
+      for name <- ~w(tabindex accesskey role aria-label onkeydown phx-keydown phx-window-keydown) do
+        refute name in names, name
+      end
+
+      assert names |> Enum.filter(&String.starts_with?(&1, "aria-")) |> Enum.sort() ==
+               ["aria-hidden", "aria-keyshortcuts"]
+
+      ids =
+        html
+        |> Floki.parse_fragment!()
+        |> Floki.find("button")
+        |> Enum.flat_map(&Floki.attribute(&1, "id"))
+
+      assert ids == ["save", "x"]
+    end
+  end
+
+  describe "hotkeys: stylesheet" do
+    setup do
+      %{css: File.read!(HTMLRenderer.stylesheet_path())}
+    end
+
+    test ".lvn-hotkey inherits color and size and has no opacity (1.4.3, 1.4.11, 1.4.1)",
+         %{css: css} do
+      body = rule(css, ".lvn-hotkey")
+
+      assert body =~ ~r/(^|[\s;])color:\s*inherit\s*;/
+      assert body =~ ~r/font-size:\s*inherit\s*;/
+      refute body =~ ~r/opacity/
+
+      for [value] <- Regex.scan(~r/(?:^|[\s;])color:\s*([^;]+);/, body, capture: :all_but_first) do
+        assert String.trim(value) == "inherit"
+      end
+
+      for [value] <- Regex.scan(~r/font-size:\s*([^;]+);/, body, capture: :all_but_first) do
+        value = String.trim(value)
+        assert value == "inherit" or em_at_least_one?(value), value
+      end
+
+      refute body =~ ~r/background/
+    end
+
+    test ".lvn-hotkey uses only em or rem lengths and allows wrapping (1.4.4, 1.4.10)",
+         %{css: css} do
+      body = rule(css, ".lvn-hotkey")
+
+      for [number, unit] <- Regex.scan(~r/(\d*\.?\d+)([a-z%]*)/, body, capture: :all_but_first),
+          number != "0" do
+        assert unit in ["em", "rem"], "#{number}#{unit}"
+      end
+
+      refute body =~ ~r/white-space/
+      refute body =~ ~r/nowrap/
+      assert body =~ ~r/margin-inline-start:\s*0\.5em/
+    end
+
+    test ".lvn-hotkey sets no outline and the focus rule is unchanged (2.4.7)", %{css: css} do
+      refute rule(css, ".lvn-hotkey") =~ ~r/outline/
+
+      assert rule(css, ".lvn-button:focus-visible") ==
+               "\n  outline: 2px solid var(--lvn-color-focus);\n  outline-offset: 2px;\n"
+    end
+
+    defp em_at_least_one?(value) do
+      case Regex.run(~r/^(\d*\.?\d+)r?em$/, value, capture: :all_but_first) do
+        [n] -> elem(Float.parse(n), 0) >= 1.0
+        nil -> false
+      end
     end
   end
 

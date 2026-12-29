@@ -59,6 +59,19 @@
   border-color: var(--lvn-color-border);
 }
 
+/*
+ * The visible hotkey hint after a Button's label (docs/adr/R-061.md). It
+ * inherits the label's color and size and has no opacity, so its contrast
+ * is the label's. The gap is a margin, not a space in the markup, so the
+ * accessible name gets no trailing space.
+ */
+.lvn-hotkey {
+  margin-inline-start: 0.5em;
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
 .lvn-button:focus-visible {
   outline: 2px solid var(--lvn-color-focus);
   outline-offset: 2px;
