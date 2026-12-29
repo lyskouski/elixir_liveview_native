@@ -505,6 +505,21 @@ defmodule LiveViewNative.UI.StylesheetTest do
       assert body =~ ~r/--lvn-run-spacing:\s*initial;/
     end
 
+    test "Positioned and Wrap ignore the custom properties of their ancestors", %{css: css} do
+      # A Wrap in `Column(spacing: 16)` or a Positioned in `SizedBox(width: 100)`
+      # would otherwise inherit the ancestor's value. The inline style on the
+      # element itself still wins over these class rules.
+      body = rule(css, ".lvn-positioned")
+
+      for name <- ~w(top bottom start end width height) do
+        assert body =~ ~r/--lvn-#{name}:\s*initial;/, name
+      end
+
+      body = rule(css, ".lvn-wrap")
+      assert body =~ ~r/--lvn-spacing:\s*initial;/
+      assert body =~ ~r/--lvn-run-spacing:\s*initial;/
+    end
+
     test "Wrap wraps, packs runs at the start, and keeps spacing within a run (1.4.10)",
          %{css: css} do
       body = rule(css, ".lvn-wrap")

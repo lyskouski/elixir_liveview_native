@@ -317,7 +317,18 @@
   align-items: end;
 }
 
+/*
+ * Custom properties inherit. A Positioned and a Wrap first reset the ones
+ * they read, so a value set by an ancestor (a SizedBox width, a Column
+ * spacing) never leaks into them. Their own inline style still wins.
+ */
 .lvn-positioned {
+  --lvn-top: initial;
+  --lvn-bottom: initial;
+  --lvn-start: initial;
+  --lvn-end: initial;
+  --lvn-width: initial;
+  --lvn-height: initial;
   position: absolute;
   inset-block-start: var(--lvn-top, auto);
   inset-block-end: var(--lvn-bottom, auto);
@@ -344,6 +355,8 @@
 }
 
 .lvn-wrap {
+  --lvn-spacing: initial;
+  --lvn-run-spacing: initial;
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
