@@ -265,6 +265,34 @@ defmodule LiveViewNativeTest.UI.BadKeymapAppLive do
   def widget_tree(_assigns), do: Widget.new("Column")
 end
 
+defmodule LiveViewNativeTest.UI.RedirectAppLive do
+  @moduledoc false
+  # Routed at /ui/redirect (R-010). Pressing "nav" live-navigates and
+  # pressing "out" redirects, so the tests can check that
+  # LiveViewNative.UI.Test.tap/2 returns the redirect tuple unchanged.
+  use Phoenix.LiveView
+  use LiveViewNative.UI.App, title: "Redirect"
+
+  alias LiveViewNative.UI.{Event, Widget}
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket), do: {:ok, socket}
+
+  @impl LiveViewNative.UI.App
+  def widget_tree(_assigns) do
+    Widget.new("Column", [], [
+      Widget.new("Button", id: "nav", label: "Go to counter", events: [on_press: "nav"]),
+      Widget.new("Button", id: "out", label: "Leave", events: [on_press: "out"])
+    ])
+  end
+
+  @impl Phoenix.LiveView
+  def handle_event("nav", %Event{}, socket),
+    do: {:noreply, push_navigate(socket, to: "/ui/counter")}
+
+  def handle_event("out", %Event{}, socket), do: {:noreply, redirect(socket, to: "/")}
+end
+
 defmodule LiveViewNativeTest.UI.Layouts do
   @moduledoc false
   # A root layout with a <title>, because the shared test router sets none.
