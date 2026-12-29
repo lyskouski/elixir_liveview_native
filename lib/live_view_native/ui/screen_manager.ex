@@ -130,7 +130,8 @@ defmodule LiveViewNative.UI.ScreenManager do
   recorded for the step just popped. After `push/3`, `switch_to/3` and
   `add/2` it returns `nil`, and `switch_to/3` clears the recorded ids
   together with the history. `dispatch_event/3` records the event's
-  `widget_id` for a `{:push, name, screen}` request, so "back" returns
+  `widget_id` for a `{:push, name, screen}` or
+  `{:push, name, screen, assigns}` request, so "back" returns
   focus to the widget that opened the screen.
 
       manager = ScreenManager.push(manager, :details, return_focus: "open")
@@ -156,12 +157,33 @@ defmodule LiveViewNative.UI.ScreenManager do
       {:noreply, screen}           -> {:ok, manager}, same current screen
       {:push, name, screen}        -> {:ok, push(manager, name, return_focus: event.widget_id)}
       {:switch_to, name, screen}   -> {:ok, switch_to(manager, name)}
+      {:push, name, screen, assigns}
+                                   -> {:ok, push(manager, name, return_focus: event.widget_id,
+                                                 assigns: assigns)}
+      {:switch_to, name, screen, assigns}
+                                   -> {:ok, switch_to(manager, name, assigns: assigns)}
       {:pop, screen}               -> {:ok, manager} after pop/1, or
                                       {:error, :empty_history, manager}
 
   The screen is stored before the switch, so its `on_pre_leave/1` sees
   the assigns `handle_event/3` set. On an empty history the returned
-  manager still holds those assigns.
+  manager still holds those assigns. The 4-element requests work the same
+  way inside child managers.
+
+  ### Handing assigns to the target
+
+  `push/3` and `switch_to/3` take `assigns:`, a map or keyword list with
+  atom keys. They are merged into the target's assigns after the target
+  is mounted and before its enter callbacks, so a list screen can tell a
+  detail screen which item was pressed (docs/adr/R-019.md):
+
+      manager = ScreenManager.push(manager, :note, assigns: %{note: note})
+      ScreenManager.current(manager).assigns.note
+      #=> note
+
+  The merged keys stay in a retained target after it is left, like any
+  other assign. They are not part of the URL, so a target that takes them
+  must handle their absence. `pop/2` does not take `assigns:`.
 
   ## Nested managers
 
@@ -225,6 +247,10 @@ defmodule LiveViewNative.UI.ScreenManager do
       start/2:                    [to.mount], to.on_pre_enter, to.on_enter
       switch_to/3, push/3, pop/1: [to.mount], from.on_pre_leave, to.on_pre_enter,
                                   from.on_leave, to.on_enter, [drop from]
+      push/3, switch_to/3 with :assigns:
+                                  [to.mount], merge assigns, from.on_pre_leave,
+                                  to.on_pre_enter, from.on_leave, to.on_enter,
+                                  [drop from]
 
   `to.mount` runs only when the target is not mounted: a `lazy: true`
   screen on its first entry, or a `retain: false` screen that was left
@@ -247,8 +273,9 @@ defmodule LiveViewNative.UI.ScreenManager do
   screen name, an unknown screen name (the message lists the added
   names), a switch to the current screen, an unknown option, a
   `:return_focus` that is neither a string nor `nil`, and a non-atom name
-  given to `has_screen?/2` or `mounted?/2`, and a `:transition` that is not
-  a valid `LiveViewNative.UI.Transition` struct. An exception raised by a screen
+  given to `has_screen?/2` or `mounted?/2`, a `:transition` that is not
+  a valid `LiveViewNative.UI.Transition` struct, and an `:assigns` that is
+  not a map or keyword list with atom keys. An exception raised by a screen
   callback propagates unchanged. Because the module is pure, the manager
   the caller holds is unchanged in every error case.
 
@@ -293,8 +320,8 @@ defmodule LiveViewNative.UI.ScreenManager do
   alias LiveViewNative.UI.Transition.NoTransition
 
   @new_opts [:transition, :start]
-  @push_opts [:return_focus, :transition]
-  @switch_to_opts [:transition]
+  @push_opts [:return_focus, :transition, :assigns]
+  @switch_to_opts [:transition, :assigns]
   @pop_opts [:transition]
 
   defstruct screens: %{},
@@ -507,24 +534,28 @@ defmodule LiveViewNative.UI.ScreenManager do
     * `:transition` - the transition of this navigation, a
       `LiveViewNative.UI.Transition` struct. Defaults to the manager's
       default (see `new/1`). Read it afterwards with `transition/1`.
+    * `:assigns` - a map or keyword list with atom keys, merged into the
+      target's assigns after it is mounted and before its
+      `on_pre_enter/1` (see "Handing assigns to the target").
 
   Raises `ArgumentError` for an unknown screen name (the message lists the
   added screens), for a switch to the current screen, for an unknown
-  option, for an invalid `:transition`, and on a manager built with
-  `new(start: :manual)` before `start/2`. Errors raised by screen
-  callbacks propagate unchanged.
+  option, for an invalid `:transition` or `:assigns`, and on a manager
+  built with `new(start: :manual)` before `start/2`. Errors raised by
+  screen callbacks propagate unchanged.
   """
   @spec switch_to(t(), atom(), keyword()) :: t()
   def switch_to(manager, name, opts \\ [])
 
   def switch_to(%__MODULE__{} = manager, name, opts) do
     check_opts!("switch_to/3", opts, @switch_to_opts)
+    assigns = fetch_assigns!("switch_to/3", opts)
     transition = effective_transition!("switch_to/3", opts, manager.default_transition)
     check_started!(manager, "switch_to/3")
     target = fetch_screen!(manager, "switch_to/3", name)
 
     %{
-      navigate(manager, target)
+      navigate(manager, target, assigns)
       | history: [],
         transition: transition,
         last_navigation: :switch_to
@@ -552,6 +583,11 @@ defmodule LiveViewNative.UI.ScreenManager do
       `LiveViewNative.UI.Transition` struct. Defaults to the manager's
       default (see `new/1`). It is recorded with the history entry, and
       `pop/1` plays its `LiveViewNative.UI.Transition.reverse/1`.
+    * `:assigns` - a map or keyword list with atom keys, merged into the
+      target's assigns after it is mounted and before its
+      `on_pre_enter/1` (see "Handing assigns to the target").
+
+        manager = LiveViewNative.UI.ScreenManager.push(manager, :note, assigns: [note: note])
 
   Raises `ArgumentError` in the same cases as `switch_to/3`, and when
   `:return_focus` is neither a string nor `nil`.
@@ -561,6 +597,7 @@ defmodule LiveViewNative.UI.ScreenManager do
 
   def push(%__MODULE__{} = manager, name, opts) do
     check_opts!("push/3", opts, @push_opts)
+    assigns = fetch_assigns!("push/3", opts)
     return_focus = Keyword.get(opts, :return_focus)
 
     unless is_nil(return_focus) or is_binary(return_focus) do
@@ -572,7 +609,7 @@ defmodule LiveViewNative.UI.ScreenManager do
     check_started!(manager, "push/3")
     target = fetch_screen!(manager, "push/3", name)
     previous = manager.current
-    manager = navigate(manager, target)
+    manager = navigate(manager, target, assigns)
 
     %{
       manager
@@ -631,7 +668,7 @@ defmodule LiveViewNative.UI.ScreenManager do
 
         {:ok,
          %{
-           navigate(manager, target)
+           navigate(manager, target, %{})
            | history: rest,
              return_focus: return_focus,
              transition: transition,
@@ -979,6 +1016,24 @@ defmodule LiveViewNative.UI.ScreenManager do
     end
   end
 
+  # `%{}` when the option is absent, otherwise the assigns as a map. Runs
+  # before any callback (docs/adr/R-019.md, A2).
+  defp fetch_assigns!(fun_arity, opts) do
+    case Keyword.fetch(opts, :assigns) do
+      :error ->
+        %{}
+
+      {:ok, assigns} ->
+        if Screen.__valid_assigns__(assigns) do
+          Map.new(assigns)
+        else
+          raise ArgumentError,
+                "#{fun_arity} expects :assigns to be a map or keyword list with atom keys, " <>
+                  "got: #{inspect(assigns)}"
+        end
+    end
+  end
+
   defp check_transition!(fun_arity, transition) do
     if Transition.transition?(transition) do
       transition
@@ -1025,10 +1080,11 @@ defmodule LiveViewNative.UI.ScreenManager do
   # transition, and `pop/2` sets the return focus again. The transition is
   # visual only: it does not delay or reorder any callback. A switch to the current screen still raises in
   # `Screen.switch/2` before any callback: the current screen is always
-  # mounted, so `ensure_mounted/1` runs nothing for it.
-  defp navigate(manager, target) do
+  # mounted, so `ensure_mounted/1` runs nothing for it. `assigns` are merged
+  # after the mount and before the enter callbacks (docs/adr/R-019.md, 2A).
+  defp navigate(manager, target, assigns) do
     from = Map.fetch!(manager.screens, manager.current)
-    target = Screen.ensure_mounted(target)
+    target = target |> Screen.ensure_mounted() |> merge_assigns(assigns)
     {from, to} = Screen.switch(from, target)
     from = if from.retain, do: from, else: Screen.unmount(from)
 
@@ -1048,6 +1104,12 @@ defmodule LiveViewNative.UI.ScreenManager do
     }
   end
 
+  defp merge_assigns(screen, assigns) when map_size(assigns) == 0, do: screen
+
+  defp merge_assigns(%Screen{} = screen, assigns) do
+    %{screen | assigns: Map.merge(screen.assigns, assigns)}
+  end
+
   # Events and nested managers (docs/adr/R-018.md, Decision 2)
 
   # Runs the current screen's `handle_event/3` and applies its request,
@@ -1063,6 +1125,17 @@ defmodule LiveViewNative.UI.ScreenManager do
 
       {:switch_to, name, screen} ->
         {screen, {:ok, manager |> store(screen) |> switch_to(name)}}
+
+      {:push, name, screen, assigns} ->
+        manager =
+          manager
+          |> store(screen)
+          |> push(name, return_focus: event.widget_id, assigns: assigns)
+
+        {screen, {:ok, manager}}
+
+      {:switch_to, name, screen, assigns} ->
+        {screen, {:ok, manager |> store(screen) |> switch_to(name, assigns: assigns)}}
 
       {:pop, screen} ->
         manager = store(manager, screen)

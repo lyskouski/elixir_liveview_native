@@ -497,6 +497,148 @@ defmodule LiveViewNativeTest.UI.Screens do
     use LiveViewNativeTest.UI.Screens.BackBody, title_id: "other-title"
   end
 
+  # R-019: screens for handing assigns to the target of a navigation.
+  defmodule RecorderBody do
+    @moduledoc false
+    # Every callback sends `{:screen_callback, name, entry}` to the test
+    # process. The enter callbacks send `{callback, item}` with the
+    # `assigns.item` they see, so a test can tell whether the handed-over
+    # assigns were merged before them. `mount/2` sets `item: :default`.
+    defmacro __using__(_opts) do
+      quote do
+        alias LiveViewNative.UI.Widget
+
+        @impl LiveViewNative.UI.Screen
+        def mount(_params, screen) do
+          log(screen, :mount)
+          {:ok, assign(screen, item: :default)}
+        end
+
+        @impl LiveViewNative.UI.Screen
+        def render(assigns) do
+          Widget.new("Column", [], [
+            Widget.new("Text", [id: "#{__screen__().name}-item"], [inspect(assigns[:item])]),
+            Widget.new("Button",
+              id: "#{__screen__().name}-back",
+              label: "Back",
+              events: [on_press: "back"]
+            )
+          ])
+        end
+
+        @impl LiveViewNative.UI.Screen
+        def handle_event("back", _event, screen), do: {:pop, screen}
+
+        @impl LiveViewNative.UI.Screen
+        def on_pre_enter(screen), do: seen(screen, :on_pre_enter)
+
+        @impl LiveViewNative.UI.Screen
+        def on_enter(screen), do: seen(screen, :on_enter)
+
+        @impl LiveViewNative.UI.Screen
+        def on_pre_leave(screen), do: log_ok(screen, :on_pre_leave)
+
+        @impl LiveViewNative.UI.Screen
+        def on_leave(screen), do: log_ok(screen, :on_leave)
+
+        defp seen(screen, callback), do: log_ok(screen, {callback, screen.assigns[:item]})
+
+        defp log_ok(screen, entry) do
+          log(screen, entry)
+          {:ok, screen}
+        end
+
+        defp log(screen, entry) do
+          send(hd(Process.get(:"$callers", [self()])), {:screen_callback, screen.name, entry})
+        end
+      end
+    end
+  end
+
+  defmodule Recorder do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :recorder, title: "Recorder"
+    use LiveViewNativeTest.UI.Screens.RecorderBody
+  end
+
+  defmodule LazyRecorder do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :lazy_recorder, title: "Lazy recorder", lazy: true
+    use LiveViewNativeTest.UI.Screens.RecorderBody
+  end
+
+  defmodule ForgetRecorder do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :forget_recorder, title: "Forget recorder", retain: false
+    use LiveViewNativeTest.UI.Screens.RecorderBody
+  end
+
+  defmodule Opener do
+    @moduledoc false
+    # Hands assigns to :recorder with the 4-element requests. "bad" and
+    # "bad_key" return invalid assigns. Logs its own callbacks like the
+    # recorders, so the callback order of a navigation can be checked.
+    use LiveViewNative.UI.Screen, name: :opener, title: "Opener"
+
+    alias LiveViewNative.UI.Widget
+
+    @impl true
+    def render(_assigns) do
+      Widget.new("Column", [], [
+        Widget.new("Text", [id: "opener-title"], ["Opener"]),
+        Widget.new("Button", id: "open", label: "Open", events: [on_press: "open"])
+      ])
+    end
+
+    @impl true
+    def handle_event("open", event, screen), do: {:push, :recorder, screen, item: event.widget_id}
+    def handle_event("switch", _event, screen), do: {:switch_to, :recorder, screen, %{item: 2}}
+    def handle_event("open_lazy", _event, screen), do: {:push, :lazy_recorder, screen, item: 1}
+    def handle_event("repeat", _event, screen), do: {:push, :recorder, screen, item: 1, item: 2}
+    def handle_event("bad", _event, screen), do: {:push, :recorder, screen, "x"}
+    def handle_event("bad_key", _event, screen), do: {:push, :recorder, screen, %{"k" => 1}}
+    def handle_event("bad_switch", _event, screen), do: {:switch_to, :recorder, screen, [1]}
+
+    @impl true
+    def on_pre_leave(screen), do: log_ok(screen, :on_pre_leave)
+
+    @impl true
+    def on_leave(screen), do: log_ok(screen, :on_leave)
+
+    defp log_ok(screen, entry) do
+      send(hd(Process.get(:"$callers", [self()])), {:screen_callback, screen.name, entry})
+      {:ok, screen}
+    end
+  end
+
+  defmodule OpenerParent do
+    @moduledoc false
+    # A parent whose child manager holds :opener and :recorder (R-018), for
+    # the 4-element requests inside a child manager.
+    use LiveViewNative.UI.Screen, name: :opener_parent, title: "Opener parent", children: [:inner]
+
+    alias LiveViewNative.UI.{Screen, ScreenManager, Widget}
+
+    @impl true
+    def mount(params, screen) do
+      {:ok, opener} = Screen.new(LiveViewNativeTest.UI.Screens.Opener, params)
+      {:ok, recorder} = Screen.new(LiveViewNativeTest.UI.Screens.Recorder, params)
+      inner = ScreenManager.new() |> ScreenManager.add(opener) |> ScreenManager.add(recorder)
+      {:ok, assign(screen, inner: inner)}
+    end
+
+    @impl true
+    def render(assigns) do
+      Widget.new("Column", [], [
+        Widget.new("Text", [id: "parent-title"], ["Opener parent"]),
+        ScreenManager.render(assigns.inner)
+      ])
+    end
+
+    @impl true
+    def handle_event(_handler, _event, screen), do: {:noreply, screen}
+  end
+
   defmodule LazyHome do
     @moduledoc false
     # The lazy first screen of `LiveViewNativeTest.UI.RoutedLazyHostLive`

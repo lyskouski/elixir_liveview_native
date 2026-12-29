@@ -1116,7 +1116,7 @@ defmodule LiveViewNative.UI.ScreenHostTest do
       socket = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, lvn_screen_manager: manager}}
 
       assert_raise ArgumentError,
-                   ~r/^push_screen\/3 got the unknown option :return_focus, allowed options are: \[:transition\]/,
+                   ~r/^push_screen\/3 got the unknown option :return_focus, allowed options are: \[:transition, :assigns\]/,
                    fn -> ScreenHost.push_screen(socket, :details, return_focus: "x") end
 
       assert_raise ArgumentError, ~r/^switch_screen\/3 got the unknown option :foo/, fn ->
@@ -1890,6 +1890,81 @@ defmodule LiveViewNative.UI.ScreenHostTest do
       render_patch(view, @routed)
       assert page_title(view) == "Home"
       assert announced(view) == "Home"
+    end
+  end
+
+  describe ":assigns on push_screen/3 and switch_screen/3 (R-019)" do
+    # The visible state that focus, announcements and the page title depend
+    # on, read after one navigation.
+    defp a11y_state(view) do
+      {nav(view), focus_attr(view), announced(view), page_title(view), screen_class(view),
+       screen_style(view)}
+    end
+
+    test "push_screen/3 hands the assigns to the target", %{conn: conn} do
+      view = mount_transition(conn)
+      send(view.pid, {:push_screen, :details, [assigns: %{count: 7}]})
+
+      assert current(view).name == :details
+      assert_widget(view, id: "details-count", text: "Count: 7")
+    end
+
+    test "switch_screen/3 hands the assigns to the target and clears the history",
+         %{conn: conn} do
+      view = mount_transition(conn)
+      send(view.pid, {:push_screen, :details, []})
+      send(view.pid, {:switch_screen, :home, [assigns: [trail: [:handed_over]]]})
+
+      assert current(view).name == :home
+      assert ScreenManager.history(manager(view)) == []
+      # Home's on_pre_enter/1 appended to the trail the switch handed over.
+      assert current(view).assigns.trail == [:handed_over, :on_pre_enter, :on_enter]
+    end
+
+    test "a push with assigns renders the same focus, announcement and title as one without",
+         %{conn: conn} do
+      plain = mount_transition(conn)
+      send(plain.pid, {:push_screen, :details, []})
+
+      with_assigns = mount_transition(conn)
+      send(with_assigns.pid, {:push_screen, :details, [assigns: %{count: 3}]})
+
+      assert a11y_state(with_assigns) == a11y_state(plain)
+
+      assert {"1", nil, "Details", "Details", _, "--lvn-transition-duration:300ms"} =
+               a11y_state(plain)
+
+      # And after "back", focus and announcement still match.
+      plain |> tap("back")
+      with_assigns |> tap("back")
+      assert a11y_state(with_assigns) == a11y_state(plain)
+      assert assert_accessible(with_assigns)
+    end
+
+    test "invalid assigns and pop_screen/2 with assigns raise ArgumentError naming the helper" do
+      {:ok, home} = Screen.new(LiveViewNativeTest.UI.Screens.Home)
+      {:ok, details} = Screen.new(LiveViewNativeTest.UI.Screens.Details)
+      manager = ScreenManager.new() |> ScreenManager.add(home) |> ScreenManager.add(details)
+      socket = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, lvn_screen_manager: manager}}
+
+      for {fun, call} <- [
+            {"push_screen/3", &ScreenHost.push_screen(socket, :details, assigns: &1)},
+            {"switch_screen/3", &ScreenHost.switch_screen(socket, :details, assigns: &1)}
+          ],
+          bad <- ["x", %{"k" => 1}] do
+        error = assert_raise ArgumentError, fn -> call.(bad) end
+
+        assert error.message ==
+                 "#{fun} expects :assigns to be a map or keyword list with atom keys, " <>
+                   "got: #{inspect(bad)}"
+      end
+
+      assert_raise ArgumentError,
+                   "pop_screen/2 got the unknown option :assigns, allowed options are: [:transition]",
+                   fn -> ScreenHost.pop_screen(socket, assigns: %{}) end
+
+      # The manager the socket holds is unchanged.
+      assert ScreenHost.manager(socket) == manager
     end
   end
 end

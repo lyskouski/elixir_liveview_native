@@ -48,7 +48,9 @@ config :live_view_native_test_endpoint,
     %{path: "/ui/nested", module: LiveViewNativeTest.UI.NestedHostLive},
     %{path: "/ui/nested-routed", module: LiveViewNativeTest.UI.NestedRoutedHostLive},
     %{path: "/ui/nested-routed/:screen", module: LiveViewNativeTest.UI.NestedRoutedHostLive},
-    %{path: "/examples/counter", module: CounterWeb.CounterLive}
+    %{path: "/examples/counter", module: CounterWeb.CounterLive},
+    %{path: "/screens", module: ScreensWeb.ScreensLive},
+    %{path: "/screens/:screen", module: ScreensWeb.ScreensLive}
   ]
 
 config :phoenix, :plug_init_mode, :runtime

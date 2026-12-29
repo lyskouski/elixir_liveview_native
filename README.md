@@ -71,7 +71,6 @@ A counter app with a text label and two buttons runs in the browser through Phoe
 
 An app can hold several named screens, switch between them with transitions, keep a back history and run lifecycle callbacks. This works on the Web.
 
-- [ ] **R-019** Screens example: `examples/screens` shows a login, list and detail flow with transitions, and an integration test walks through the flow and back
 
 ### Phase 4: Component library (Flutter-like)
 
@@ -287,7 +286,7 @@ Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one"
 
 The available components are `Column`, `Row`, `Text` and `Button`. See the [implementation notes](docs/implementation-flow/README.md) for events, hotkeys, accessibility and test helpers.
 
-**Examples:** a complete counter app you can run and copy is in [examples/counter](examples/counter/README.md).
+**Examples:** a complete counter app you can run and copy is in [examples/counter](examples/counter/README.md). A multi-screen app (log in, open a note from a list, go back, with transitions, URLs, hotkeys and screen reader support) is in [examples/screens](examples/screens/README.md).
 
 
 ## Support (Sponsorship)
