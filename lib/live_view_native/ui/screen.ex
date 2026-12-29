@@ -8,8 +8,9 @@ defmodule LiveViewNative.UI.Screen do
   A screen's state is a `%LiveViewNative.UI.Screen{}` struct, not a
   `Phoenix.LiveView.Socket`. Every function in this module is a plain call
   that needs no LiveView, endpoint or process. Keeping screens and history
-  (R-013), hosting them in a LiveView (R-014) and running transitions
-  (R-016) are built on top of the functions here.
+  (`LiveViewNative.UI.ScreenManager`, R-013), hosting them in a LiveView
+  (`LiveViewNative.UI.ScreenHost`, R-014) and running transitions (R-016)
+  are built on top of the functions here.
 
   ## Usage
 
@@ -75,12 +76,30 @@ defmodule LiveViewNative.UI.Screen do
     * `c:render/1` (required) - returns a `%LiveViewNative.UI.Widget{}` or a
       `~LVN` template, like `c:LiveViewNative.UI.App.widget_tree/1`.
     * `c:mount/2` - runs once, in `new/2`. Default: `{:ok, screen}`.
-    * `c:handle_event/3` - runs in `dispatch_event/3`. No default.
+    * `c:handle_event/3` - runs in `dispatch_event/3`. No default. Returns
+      `{:noreply, screen}`, or asks for navigation with
+      `{:push, name, screen}`, `{:switch_to, name, screen}` or
+      `{:pop, screen}`. See "Navigation requests" below.
     * `c:on_pre_enter/1`, `c:on_enter/1`, `c:on_pre_leave/1`,
       `c:on_leave/1` - run during a switch. Default: `{:ok, screen}`.
 
   The defaults can be overridden. Callbacks may change only `assigns`: a
   returned struct with another `module`, `name` or `title` is rejected.
+
+  ## Navigation requests
+
+  A screen asks for navigation from `c:handle_event/3` without seeing a
+  socket or a manager:
+
+      def handle_event("open", _event, screen), do: {:push, :details, screen}
+      def handle_event("home", _event, screen), do: {:switch_to, :home, screen}
+      def handle_event("back", _event, screen), do: {:pop, screen}
+
+  `name` must be an atom. `dispatch_event/3` only checks and returns the
+  request; it does not switch. `LiveViewNative.UI.ScreenManager.dispatch_event/3`
+  (and so `LiveViewNative.UI.ScreenHost`) stores the returned screen first
+  and then pushes, switches or pops. A screen can make one request per
+  event and cannot reply to the client.
 
   ## Callback order
 
@@ -139,6 +158,13 @@ defmodule LiveViewNative.UI.Screen do
   @typedoc "A screen: its module, name, title and plain-map assigns."
   @type t :: %__MODULE__{module: module(), name: atom(), title: String.t(), assigns: map()}
 
+  @typedoc """
+  A navigation request returned by `c:handle_event/3`: push the screen
+  named by the atom, switch to it (clearing the history), or go back one
+  step. The screen inside holds the assigns the handler set.
+  """
+  @type navigation :: {:push, atom(), t()} | {:switch_to, atom(), t()} | {:pop, t()}
+
   @typedoc "An error returned by `tree/2`."
   @type tree_error :: Template.error() | Widget.error() | WidgetDef.error()
 
@@ -158,10 +184,12 @@ defmodule LiveViewNative.UI.Screen do
   @doc """
   Handles a widget event routed to the screen with `dispatch_event/3`.
 
-  Must return `{:noreply, screen}`. There is no default.
+  Must return `{:noreply, screen}`, or one of the navigation requests
+  `{:push, name, screen}`, `{:switch_to, name, screen}` and
+  `{:pop, screen}` (see `t:navigation/0`). There is no default.
   """
   @callback handle_event(handler :: String.t(), event :: Event.t(), screen :: t()) ::
-              {:noreply, t()}
+              {:noreply, t()} | navigation()
 
   @doc "Runs before a switch to this screen starts. The default does nothing."
   @callback on_pre_enter(screen :: t()) :: {:ok, t()}
@@ -388,15 +416,21 @@ defmodule LiveViewNative.UI.Screen do
   end
 
   @doc """
-  Calls the screen's `c:handle_event/3` with `handler` and `event` and
-  returns the new screen.
+  Calls the screen's `c:handle_event/3` with `handler` and `event`.
+
+  Returns the new screen when the handler returns `{:noreply, screen}`.
+  When it returns a navigation request (`{:push, name, screen}`,
+  `{:switch_to, name, screen}` or `{:pop, screen}`), returns that checked
+  tuple with the new screen inside. No switch happens here;
+  `LiveViewNative.UI.ScreenManager.dispatch_event/3` applies the request.
 
   Raises `ArgumentError` when `handler` is not a binary, `event` is not a
   `%LiveViewNative.UI.Event{}`, the module defines no `handle_event/3`, or
-  `handle_event/3` does not return `{:noreply, screen}` with the same
-  module, name and title.
+  `handle_event/3` returns anything else: another shape, a name that is
+  not an atom, or a screen with another module, name or title. The
+  message names the module and the value.
   """
-  @spec dispatch_event(t(), String.t(), Event.t()) :: t()
+  @spec dispatch_event(t(), String.t(), Event.t()) :: t() | navigation()
   def dispatch_event(%__MODULE__{module: module} = screen, handler, %Event{} = event)
       when is_binary(handler) do
     # `function_exported?/3` is false for a module that is not loaded yet,
@@ -490,10 +524,24 @@ defmodule LiveViewNative.UI.Screen do
     check_return!(screen, callback, length(args), value)
   end
 
+  # `{:noreply, screen}` gives the bare screen; a navigation request gives
+  # the tuple with the checked screen inside (docs/adr/R-014.md, 2A).
   defp check_return!(screen, :handle_event, arity, value) do
     case value do
-      {:noreply, %__MODULE__{} = new} -> same_screen!(screen, :handle_event, arity, value, new)
-      _ -> raise_return!(screen, :handle_event, arity, value)
+      {:noreply, %__MODULE__{} = new} ->
+        same_screen!(screen, :handle_event, arity, value, new)
+
+      {:push, name, %__MODULE__{} = new} when is_atom(name) ->
+        {:push, name, same_screen!(screen, :handle_event, arity, value, new)}
+
+      {:switch_to, name, %__MODULE__{} = new} when is_atom(name) ->
+        {:switch_to, name, same_screen!(screen, :handle_event, arity, value, new)}
+
+      {:pop, %__MODULE__{} = new} ->
+        {:pop, same_screen!(screen, :handle_event, arity, value, new)}
+
+      _ ->
+        raise_return!(screen, :handle_event, arity, value)
     end
   end
 
@@ -513,13 +561,18 @@ defmodule LiveViewNative.UI.Screen do
   end
 
   defp raise_return!(%__MODULE__{module: module}, callback, arity, value) do
+    # The `{:noreply, ...}` shape stays first, so the R-012 wording is a
+    # prefix of the R-014 one.
     shape =
       if callback == :handle_event,
-        do: "{:noreply, %LiveViewNative.UI.Screen{}}",
-        else: "{:ok, %LiveViewNative.UI.Screen{}}"
+        do:
+          "{:noreply, %LiveViewNative.UI.Screen{}}, {:push, name, %LiveViewNative.UI.Screen{}}, " <>
+            "{:switch_to, name, %LiveViewNative.UI.Screen{}} or " <>
+            "{:pop, %LiveViewNative.UI.Screen{}} with an atom name and",
+        else: "{:ok, %LiveViewNative.UI.Screen{}} with"
 
     raise ArgumentError,
-          "#{inspect(module)}.#{callback}/#{arity} must return #{shape} with the same module, " <>
+          "#{inspect(module)}.#{callback}/#{arity} must return #{shape} the same module, " <>
             "name and title, got: #{inspect(value, limit: 10)}"
   end
 

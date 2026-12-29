@@ -1,0 +1,411 @@
+defmodule LiveViewNative.UI.ScreenHost do
+  @moduledoc """
+  Keeps one `LiveViewNative.UI.ScreenManager` in a LiveView, renders only
+  the current screen and routes widget events to it. See
+  `docs/adr/R-014.md`.
+
+  ## Usage
+
+      defmodule MyAppWeb.ScreensLive do
+        use Phoenix.LiveView
+        use LiveViewNative.UI.ScreenHost,
+          screens: [MyApp.Screens.Home, MyApp.Screens.Details]
+      end
+
+      defmodule MyApp.Screens.Home do
+        use LiveViewNative.UI.Screen, name: :home, title: "Home"
+
+        alias LiveViewNative.UI.Widget
+
+        @impl LiveViewNative.UI.Screen
+        def render(_assigns) do
+          Widget.new("Column", [], [
+            Widget.new("Text", [id: "home-title"], ["Home"]),
+            Widget.new("Button", id: "open", label: "Open details", events: [on_press: "open"])
+          ])
+        end
+
+        @impl LiveViewNative.UI.Screen
+        def handle_event("open", _event, screen), do: {:push, :details, screen}
+      end
+
+  The LiveView needs no `mount/3`, `render/1` or `widget_tree/1`.
+
+  ## Options
+
+  Options are checked at compile time. Anything wrong raises
+  `ArgumentError` with a message that names the problem.
+
+    * `:screens` (required) - a non-empty literal list of modules that
+      `use LiveViewNative.UI.Screen`, with unique screen names. The first
+      one is the screen shown on mount.
+    * `:widgets` - passed to `use LiveViewNative.UI.App` unchanged.
+
+  There is no `:title` option: the page title is the current screen's
+  title.
+
+  ## How it works
+
+  `use LiveViewNative.UI.ScreenHost` calls `use LiveViewNative.UI.App`,
+  so rendering, event decoding, hotkeys, `LiveViewNative.UI.HTMLRenderer`
+  and `LiveViewNative.UI.Test` work as for any App. On top of that it:
+
+    * builds every screen with `LiveViewNative.UI.Screen.new/2` on mount
+      and adds them, in list order, to one manager. The first screen gets
+      `on_pre_enter/1` and `on_enter/1`. The manager is kept in the single
+      assign `:lvn_screen_manager`; read it with `manager/1` and
+      `current_screen/1`.
+    * defines `widget_tree/1`, which returns only the current screen's
+      `render/1` result. Other screens are not rendered and are not in the
+      DOM. A LiveView that defines `widget_tree/1` itself fails to compile.
+    * defines a `handle_event/3` clause for `%LiveViewNative.UI.Event{}`.
+      Every widget event that `LiveViewNative.UI.App` accepts goes to the
+      current screen's `handle_event/3`, and the returned screen is stored
+      back in the manager. If the LiveView defines its own
+      `handle_event/3`, it still receives every other event (its own
+      `phx-*` elements); a clause of it that matches
+      `%LiveViewNative.UI.Event{}` is never reached. `handle_info/2` is
+      untouched.
+
+  A widget event for a widget that is not on the current screen is
+  rejected by `LiveViewNative.UI.App` with `:unknown_widget`, so a forged
+  event cannot reach a screen that is not shown.
+
+  ## Navigation
+
+  A screen asks for navigation by returning `{:push, name, screen}`,
+  `{:switch_to, name, screen}` or `{:pop, screen}` from its
+  `handle_event/3` (see `LiveViewNative.UI.Screen`). LiveView code, for
+  example in `handle_info/2`, uses `push_screen/2`, `switch_screen/2` and
+  `pop_screen/1`, which `use LiveViewNative.UI.ScreenHost` imports.
+
+  "Back" on the first screen does nothing: `pop_screen/1` returns the
+  socket unchanged and a `{:pop, screen}` request only stores the
+  screen's new assigns.
+
+  ## Page title
+
+  `:page_title` is set to the current screen's title on mount and after
+  every switch. A layout that renders `<.live_title>` or
+  `<title>{assigns[:page_title]}</title>` shows it (WCAG 2.4.2). A
+  `mount/3` that assigns its own `:page_title` wins only until the first
+  switch.
+
+  ## Hotkeys
+
+  A host binds hotkeys the way any App does: define `keymap/1` and give a
+  `Button` an `action`. For "back" use a hotkey such as
+  `Alt+Shift+ArrowLeft`. `Alt+ArrowLeft` is the browser's own history
+  back key, and the browser back button is R-017.
+
+  ## Mounting
+
+  A LiveView mounts twice per page load (disconnected, then connected),
+  so every screen's `mount/2` and the first screen's enter callbacks run
+  once per mount, like `mount/3`. Screen `mount/2` receives the LiveView
+  params, or `%{}` when the LiveView is not mounted at the router. Every
+  screen keeps its assigns while it is not shown (R-015 may change this).
+
+  ## Errors
+
+  Compile time: the option checks above raise `ArgumentError`, and a
+  module that defines `widget_tree/1` raises `CompileError`.
+
+  Run time: programming mistakes raise `ArgumentError` and crash the
+  LiveView, which recovers in LiveView's usual way: a `handle_event/3`
+  that returns another value (the message names the module and the
+  value), an unknown screen name, a switch to the current screen, or a
+  navigation helper called on a socket without a screen manager.
+
+  ## Accessibility
+
+    * Only the current screen exists in the DOM. There is no `hidden`,
+      `aria-hidden` or `inert` subtree, so neither Tab nor a screen reader
+      can reach a screen that is not shown (WCAG 1.3.1, 2.4.3).
+    * The host adds no element, attribute, `tabindex`, key handler, CSS or
+      inline style. Roles, names, states, keyboard behaviour, contrast and
+      reflow are those of `LiveViewNative.UI.App` and
+      `LiveViewNative.UI.HTMLRenderer` (WCAG 1.3.1, 1.4.x, 2.1.1, 2.1.2,
+      4.1.2). Tab order is the screen tree's pre-order.
+    * The page title follows the current screen (WCAG 2.4.2).
+    * **Known gap:** when the screen changes, focus is not moved to the
+      new screen and its title is not announced. The focused button is
+      removed, so browsers put focus on `<body>`, and screen readers say
+      nothing about the change (WCAG 2.4.3, 4.1.3). R-063 fixes this.
+  """
+
+  alias LiveViewNative.UI.{Screen, ScreenManager}
+
+  @allowed_opts [:screens, :widgets]
+
+  @assign :lvn_screen_manager
+
+  @doc """
+  Turns a LiveView into a screen host. See the module documentation for
+  `opts`.
+
+  Raises `ArgumentError` at compile time when `use Phoenix.LiveView` has
+  not been called first, for an unknown option, for a missing, empty or
+  non-literal `:screens`, for a `:screens` item that is not a screen, for
+  two screens with the same name, and for every case where
+  `use LiveViewNative.UI.App` raises.
+  """
+  @spec __using__(keyword()) :: Macro.t()
+  defmacro __using__(opts) do
+    module = __CALLER__.module
+
+    unless module && Keyword.has_key?(__CALLER__.macros, Phoenix.LiveView) do
+      raise ArgumentError,
+            "use LiveViewNative.UI.ScreenHost must come after use Phoenix.LiveView in " <>
+              inspect(module)
+    end
+
+    screens = validate_opts!(opts, __CALLER__)
+    app_opts = Keyword.take(opts, [:widgets])
+
+    quote do
+      use LiveViewNative.UI.App, unquote(app_opts)
+      @lvn_ui_screen_host %{screens: unquote(screens)}
+      require Phoenix.LiveView
+      Phoenix.LiveView.on_mount({LiveViewNative.UI.ScreenHost, :mount})
+
+      import LiveViewNative.UI.ScreenHost,
+        only: [push_screen: 2, switch_screen: 2, pop_screen: 1],
+        warn: false
+
+      @before_compile LiveViewNative.UI.ScreenHost
+    end
+  end
+
+  @doc false
+  @spec __before_compile__(Macro.Env.t()) :: Macro.t()
+  defmacro __before_compile__(env) do
+    if Module.defines?(env.module, {:widget_tree, 1}) do
+      raise CompileError,
+        file: env.file,
+        line: env.line,
+        description:
+          "#{inspect(env.module)} uses LiveViewNative.UI.ScreenHost, which defines " <>
+            "widget_tree/1 for you; put the widgets in the screens' render/1"
+    end
+
+    handle_event =
+      if Module.defines?(env.module, {:handle_event, 3}, :def) do
+        quote generated: true do
+          defoverridable handle_event: 3
+
+          Kernel.def handle_event(handler, %LiveViewNative.UI.Event{} = event, socket) do
+            LiveViewNative.UI.ScreenHost.__handle_event__(handler, event, socket)
+          end
+
+          Kernel.def handle_event(handler, params, socket) do
+            super(handler, params, socket)
+          end
+        end
+      else
+        quote generated: true do
+          Kernel.def handle_event(handler, %LiveViewNative.UI.Event{} = event, socket) do
+            LiveViewNative.UI.ScreenHost.__handle_event__(handler, event, socket)
+          end
+        end
+      end
+
+    quote generated: true do
+      @doc false
+      Kernel.def(__lvn_ui_screen_host__(), do: @lvn_ui_screen_host)
+
+      @doc false
+      Kernel.def(widget_tree(assigns), do: LiveViewNative.UI.ScreenHost.__widget_tree__(assigns))
+
+      unquote(handle_event)
+    end
+  end
+
+  @doc false
+  # Registered by `use LiveViewNative.UI.ScreenHost`. Runs before the
+  # LiveView's own `mount/3`, so that `mount/3` can already navigate.
+  @spec on_mount(:mount, term(), term(), Phoenix.LiveView.Socket.t()) ::
+          {:cont, Phoenix.LiveView.Socket.t()}
+  def on_mount(:mount, params, _session, socket) do
+    %{screens: modules} = socket.view.__lvn_ui_screen_host__()
+    params = if is_map(params), do: params, else: %{}
+
+    manager =
+      Enum.reduce(modules, ScreenManager.new(), fn module, manager ->
+        {:ok, screen} = Screen.new(module, params)
+        ScreenManager.add(manager, screen)
+      end)
+
+    {:cont, put_manager(socket, manager)}
+  end
+
+  @doc false
+  # The host's `widget_tree/1`. The result is validated by
+  # `LiveViewNative.UI.App` against the host's `:widgets`.
+  @spec __widget_tree__(map()) :: LiveViewNative.UI.Widget.t() | Phoenix.LiveView.Rendered.t()
+  def __widget_tree__(assigns) do
+    %Screen{module: module, assigns: screen_assigns} = current_screen(assigns)
+    module.render(screen_assigns)
+  end
+
+  @doc false
+  # The host's `handle_event/3` clause for `%LiveViewNative.UI.Event{}`.
+  @spec __handle_event__(String.t(), LiveViewNative.UI.Event.t(), Phoenix.LiveView.Socket.t()) ::
+          {:noreply, Phoenix.LiveView.Socket.t()}
+  def __handle_event__(handler, event, socket) do
+    case ScreenManager.dispatch_event(manager(socket), handler, event) do
+      {:ok, manager} -> {:noreply, put_manager(socket, manager)}
+      {:error, :empty_history, manager} -> {:noreply, put_manager(socket, manager)}
+    end
+  end
+
+  @doc """
+  Records the current screen in the history and shows the screen named
+  `name`, with `LiveViewNative.UI.ScreenManager.push/3`. Updates
+  `:page_title` and returns the socket.
+
+      def handle_info(:show_details, socket), do: {:noreply, push_screen(socket, :details)}
+
+  Raises `ArgumentError` for an unknown name, for the current screen's
+  name, and when the socket does not belong to a screen host.
+  """
+  @spec push_screen(Phoenix.LiveView.Socket.t(), atom()) :: Phoenix.LiveView.Socket.t()
+  def push_screen(socket, name) do
+    put_manager(socket, ScreenManager.push(manager!(socket, :push_screen), name))
+  end
+
+  @doc """
+  Shows the screen named `name` and clears the history, with
+  `LiveViewNative.UI.ScreenManager.switch_to/3`. Updates `:page_title` and
+  returns the socket.
+
+      def handle_info(:logged_out, socket), do: {:noreply, switch_screen(socket, :login)}
+
+  Raises `ArgumentError` in the same cases as `push_screen/2`.
+  """
+  @spec switch_screen(Phoenix.LiveView.Socket.t(), atom()) :: Phoenix.LiveView.Socket.t()
+  def switch_screen(socket, name) do
+    put_manager(socket, ScreenManager.switch_to(manager!(socket, :switch_screen), name))
+  end
+
+  @doc """
+  Goes back one step, with `LiveViewNative.UI.ScreenManager.pop/1`.
+  Updates `:page_title` and returns the socket.
+
+  On an empty history (the first screen) it returns the socket unchanged
+  and does not raise. Raises `ArgumentError` when the socket does not
+  belong to a screen host.
+  """
+  @spec pop_screen(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def pop_screen(socket) do
+    case ScreenManager.pop(manager!(socket, :pop_screen)) do
+      {:ok, manager} -> put_manager(socket, manager)
+      {:error, :empty_history} -> socket
+    end
+  end
+
+  @doc """
+  Returns the screen manager of a screen host, from its socket or its
+  assigns.
+
+  Raises `ArgumentError` when there is no manager, for example for a
+  LiveView that does not use `LiveViewNative.UI.ScreenHost`.
+  """
+  @spec manager(Phoenix.LiveView.Socket.t() | map()) :: ScreenManager.t()
+  def manager(socket_or_assigns), do: manager!(socket_or_assigns, :manager)
+
+  @doc """
+  Returns the current screen of a screen host, with its latest assigns,
+  from its socket or its assigns.
+
+  Raises `ArgumentError` in the same cases as `manager/1`.
+  """
+  @spec current_screen(Phoenix.LiveView.Socket.t() | map()) :: Screen.t()
+  def current_screen(socket_or_assigns) do
+    socket_or_assigns |> manager!(:current_screen) |> ScreenManager.current()
+  end
+
+  # Private helpers
+
+  defp manager!(%Phoenix.LiveView.Socket{assigns: assigns}, fun), do: manager!(assigns, fun)
+  defp manager!(%{@assign => manager}, _fun), do: manager
+
+  defp manager!(other, fun) do
+    got = if is_map(other), do: "a map without #{inspect(@assign)}", else: inspect(other)
+
+    raise ArgumentError,
+          "#{fun} expects the socket or the assigns of a LiveView that uses " <>
+            "LiveViewNative.UI.ScreenHost, got: #{got}"
+  end
+
+  defp put_manager(socket, manager) do
+    Phoenix.Component.assign(socket,
+      lvn_screen_manager: manager,
+      page_title: ScreenManager.current(manager).title
+    )
+  end
+
+  # Compile-time option checks
+
+  defp validate_opts!(opts, caller) do
+    unless is_list(opts) and Keyword.keyword?(opts) do
+      raise ArgumentError,
+            "use LiveViewNative.UI.ScreenHost expects a keyword list of options, got: " <>
+              Macro.to_string(opts)
+    end
+
+    case Keyword.keys(opts) -- @allowed_opts do
+      [] ->
+        :ok
+
+      [key | _] ->
+        raise ArgumentError,
+              "use LiveViewNative.UI.ScreenHost got the unknown option #{inspect(key)}, " <>
+                "allowed options are: #{inspect(@allowed_opts)}"
+    end
+
+    case Keyword.get(opts, :screens) do
+      empty when empty in [nil, []] ->
+        raise ArgumentError,
+              "use LiveViewNative.UI.ScreenHost requires :screens, a non-empty literal list " <>
+                "of modules that use LiveViewNative.UI.Screen"
+
+      list when is_list(list) ->
+        list |> Enum.map(&screen_module!(Macro.expand(&1, caller))) |> check_unique!()
+
+      other ->
+        raise ArgumentError,
+              "use LiveViewNative.UI.ScreenHost expects :screens to be a literal list of " <>
+                "screen modules, got: #{Macro.to_string(other)}"
+    end
+  end
+
+  defp screen_module!(module) do
+    if is_atom(module) and match?({:module, _}, Code.ensure_compiled(module)) and
+         function_exported?(module, :__screen__, 0) do
+      module
+    else
+      raise ArgumentError,
+            "use LiveViewNative.UI.ScreenHost: #{Macro.to_string(module)} in :screens is not " <>
+              "a screen, add `use LiveViewNative.UI.Screen, name: ..., title: ...` to it"
+    end
+  end
+
+  defp check_unique!(modules) do
+    Enum.reduce(modules, %{}, fn module, seen ->
+      name = module.__screen__().name
+
+      case seen do
+        %{^name => first} ->
+          raise ArgumentError,
+                "use LiveViewNative.UI.ScreenHost: #{inspect(first)} and #{inspect(module)} " <>
+                  "in :screens are both named #{inspect(name)}, screen names must be unique"
+
+        _ ->
+          Map.put(seen, name, module)
+      end
+    end)
+
+    modules
+  end
+end

@@ -3,7 +3,7 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
   # plain function call with no LiveView, endpoint or process.
   use ExUnit.Case, async: true
 
-  alias LiveViewNative.UI.{Screen, ScreenManager}
+  alias LiveViewNative.UI.{Event, Screen, ScreenManager}
   alias LiveViewNativeTest.UI.Screens
 
   doctest LiveViewNative.UI.ScreenManager
@@ -42,6 +42,24 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
   end
 
   defp name(manager), do: ScreenManager.current(manager).name
+
+  # Home (current) and Details, the screens of
+  # `LiveViewNativeTest.UI.ScreenHostLive` (R-014). They record their
+  # callbacks in `assigns.trail` and send no messages.
+  defp home_details do
+    ScreenManager.new()
+    |> ScreenManager.add(new!(Screens.Home))
+    |> ScreenManager.add(new!(Screens.Details))
+  end
+
+  defp press(handler) do
+    %Event{event: :on_press, widget_id: handler, widget_type: "Button", value: nil}
+  end
+
+  defp dispatch!(manager, handler) do
+    {:ok, manager} = ScreenManager.dispatch_event(manager, handler, press(handler))
+    manager
+  end
 
   describe "new/0" do
     test "returns an empty manager" do
@@ -364,6 +382,130 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
     test "an error raised by the first screen's callback propagates from add/2" do
       assert_raise ArgumentError, ~r/BadEnter\.on_enter\/1/, fn ->
         ScreenManager.add(ScreenManager.new(), new!(Screens.BadEnter))
+      end
+    end
+  end
+
+  describe "dispatch_event/3 (R-014)" do
+    test "{:noreply, screen} stores the new assigns and keeps the current screen" do
+      manager = home_details() |> ScreenManager.push(:details)
+
+      assert {:ok, manager} = ScreenManager.dispatch_event(manager, "inc", press("inc"))
+      assert name(manager) == :details
+      assert ScreenManager.current(manager).assigns.count == 1
+      assert ScreenManager.history(manager) == [:home]
+
+      manager = dispatch!(manager, "inc")
+      assert ScreenManager.current(manager).assigns.count == 2
+    end
+
+    test "{:push, name, screen} stores the screen first, then pushes" do
+      manager = dispatch!(home_details(), "open")
+
+      assert name(manager) == :details
+      assert ScreenManager.history(manager) == [:home]
+      assert ScreenManager.current(manager).assigns.trail == [:on_pre_enter, :on_enter]
+
+      # Back on :home, its trail shows that "open" was stored before the
+      # leave callbacks ran.
+      {:ok, manager} = ScreenManager.pop(manager)
+
+      assert ScreenManager.current(manager).assigns.trail ==
+               [
+                 :on_pre_enter,
+                 :on_enter,
+                 :open,
+                 :on_pre_leave,
+                 :on_leave,
+                 :on_pre_enter,
+                 :on_enter
+               ]
+    end
+
+    test "{:switch_to, name, screen} switches and clears the history" do
+      manager = home_details() |> ScreenManager.push(:details)
+      manager = dispatch!(manager, "home")
+
+      assert name(manager) == :home
+      assert ScreenManager.history(manager) == []
+
+      manager = ScreenManager.switch_to(manager, :details)
+
+      assert ScreenManager.current(manager).assigns.trail ==
+               [
+                 :on_pre_enter,
+                 :on_enter,
+                 :home,
+                 :on_pre_leave,
+                 :on_leave,
+                 :on_pre_enter,
+                 :on_enter
+               ]
+    end
+
+    test "{:pop, screen} after a push goes back and stores the screen" do
+      manager = home_details() |> dispatch!("open") |> dispatch!("inc") |> dispatch!("back")
+
+      assert name(manager) == :home
+      assert ScreenManager.history(manager) == []
+
+      manager = ScreenManager.push(manager, :details)
+      assert ScreenManager.current(manager).assigns.count == 1
+      assert :back in ScreenManager.current(manager).assigns.trail
+    end
+
+    test "{:pop, screen} on an empty history returns {:error, :empty_history, manager}" do
+      manager = home_details()
+
+      assert {:error, :empty_history, after_pop} =
+               ScreenManager.dispatch_event(manager, "back", press("back"))
+
+      assert name(after_pop) == :home
+      assert ScreenManager.history(after_pop) == []
+      # The screen's new assigns are kept; no switch callback ran.
+      assert ScreenManager.current(after_pop).assigns.trail == [:on_pre_enter, :on_enter, :back]
+      # The caller's manager is unchanged (pure).
+      assert ScreenManager.current(manager).assigns.trail == [:on_pre_enter, :on_enter]
+    end
+
+    test "an empty manager raises ArgumentError" do
+      assert_raise ArgumentError, ~r/at least one screen, add one with add\/2 first/, fn ->
+        ScreenManager.dispatch_event(ScreenManager.new(), "open", press("open"))
+      end
+    end
+
+    test "a value that is not a manager raises ArgumentError" do
+      assert_raise ArgumentError,
+                   ~r/dispatch_event\/3 expects a %LiveViewNative\.UI\.ScreenManager\{\}, got: :nope/,
+                   fn -> ScreenManager.dispatch_event(:nope, "open", press("open")) end
+    end
+
+    test "a request for an unknown screen raises and lists the added screens" do
+      manager = manager_abc() |> ScreenManager.add(new!(Screens.Details))
+      manager = ScreenManager.push(manager, :details)
+
+      assert_raise ArgumentError,
+                   ~r/switch_to\/3 got the unknown screen :home.*\[:a, :b, :c, :details\]/,
+                   fn ->
+                     ScreenManager.dispatch_event(manager, "home", press("home"))
+                   end
+    end
+
+    test "a wrong handle_event/3 return raises ArgumentError naming the module and the value" do
+      manager = home_details() |> ScreenManager.push(:details)
+
+      for {handler, value} <- [
+            {"bad_nav", ~s({:push, "home",)},
+            {"oops", ":oops"},
+            {"rename_nav", "name: :other"}
+          ] do
+        error =
+          assert_raise ArgumentError, fn ->
+            ScreenManager.dispatch_event(manager, handler, press(handler))
+          end
+
+        assert error.message =~ "LiveViewNativeTest.UI.Screens.Details.handle_event/3 must return"
+        assert error.message =~ value
       end
     end
   end

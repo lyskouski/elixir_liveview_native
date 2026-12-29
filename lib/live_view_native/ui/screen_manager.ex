@@ -6,7 +6,8 @@ defmodule LiveViewNative.UI.ScreenManager do
 
   A manager is a plain struct. Every function is a pure call that returns
   a new manager: no process, LiveView or endpoint is involved. The caller
-  must keep the returned value. Hosting a manager in a LiveView is R-014.
+  must keep the returned value. `LiveViewNative.UI.ScreenHost` keeps a
+  manager in a LiveView (R-014).
 
   ## Usage
 
@@ -43,6 +44,22 @@ defmodule LiveViewNative.UI.ScreenManager do
   A name may appear more than once in the history (a → b → a). Each pop
   goes back exactly one step. There is one state per screen name: a screen
   visited twice shares its assigns between the visits.
+
+  ## Events
+
+  `dispatch_event/3` routes a `%LiveViewNative.UI.Event{}` to the current
+  screen's `handle_event/3`, stores the screen it returns, and then
+  applies any navigation request the screen made:
+
+      {:noreply, screen}           -> {:ok, manager}, same current screen
+      {:push, name, screen}        -> {:ok, push(manager, name)}
+      {:switch_to, name, screen}   -> {:ok, switch_to(manager, name)}
+      {:pop, screen}               -> {:ok, manager} after pop/1, or
+                                      {:error, :empty_history, manager}
+
+  The screen is stored before the switch, so its `on_pre_leave/1` sees
+  the assigns `handle_event/3` set. On an empty history the returned
+  manager still holds those assigns.
 
   ## Callbacks
 
@@ -86,7 +103,7 @@ defmodule LiveViewNative.UI.ScreenManager do
   cannot crash the host.
   """
 
-  alias LiveViewNative.UI.Screen
+  alias LiveViewNative.UI.{Event, Screen}
 
   @allowed_opts []
 
@@ -235,6 +252,53 @@ defmodule LiveViewNative.UI.ScreenManager do
   def pop(manager), do: raise_manager!(:pop, 1, manager)
 
   @doc """
+  Routes `event` to the current screen's `handle_event/3`, stores the
+  screen it returns and applies its navigation request.
+
+  Returns `{:ok, manager}`. When the screen returns `{:pop, screen}` and
+  the history is empty, returns `{:error, :empty_history, manager}`, where
+  `manager` holds the screen's new assigns and the current screen is
+  unchanged. See "Events" in the module documentation.
+
+      event = %LiveViewNative.UI.Event{event: :on_press, widget_id: "open", widget_type: "Button"}
+      {:ok, manager} = LiveViewNative.UI.ScreenManager.dispatch_event(manager, "open", event)
+
+  Raises `ArgumentError` when `manager` is not a manager or holds no
+  screen, and in every case where `LiveViewNative.UI.Screen.dispatch_event/3`,
+  `push/3` or `switch_to/3` raise (a wrong `handle_event/3` return, an
+  unknown screen name, a switch to the current screen). The manager the
+  caller holds is unchanged in every error case.
+  """
+  @spec dispatch_event(t(), String.t(), Event.t()) :: {:ok, t()} | {:error, :empty_history, t()}
+  def dispatch_event(%__MODULE__{current: nil}, _handler, _event) do
+    raise ArgumentError,
+          "dispatch_event/3 expects a manager with at least one screen, add one with add/2 first"
+  end
+
+  def dispatch_event(%__MODULE__{} = manager, handler, event) do
+    case Screen.dispatch_event(current(manager), handler, event) do
+      %Screen{} = screen ->
+        {:ok, store(manager, screen)}
+
+      {:push, name, screen} ->
+        {:ok, manager |> store(screen) |> push(name)}
+
+      {:switch_to, name, screen} ->
+        {:ok, manager |> store(screen) |> switch_to(name)}
+
+      {:pop, screen} ->
+        manager = store(manager, screen)
+
+        case pop(manager) do
+          {:ok, manager} -> {:ok, manager}
+          {:error, :empty_history} -> {:error, :empty_history, manager}
+        end
+    end
+  end
+
+  def dispatch_event(manager, _handler, _event), do: raise_manager!(:dispatch_event, 3, manager)
+
+  @doc """
   Returns the current screen with its latest assigns, or `nil` when no
   screen was added.
 
@@ -306,6 +370,12 @@ defmodule LiveViewNative.UI.ScreenManager do
               "#{fun}/3 got the unknown screen #{inspect(name)}, added screens: " <>
                 inspect(manager.order)
     end
+  end
+
+  # `Screen.dispatch_event/3` has already checked that `screen` keeps the
+  # current screen's module, name and title.
+  defp store(manager, %Screen{name: name} = screen) do
+    %{manager | screens: Map.put(manager.screens, name, screen)}
   end
 
   # Switches from the current screen to `target` and stores both structs.
