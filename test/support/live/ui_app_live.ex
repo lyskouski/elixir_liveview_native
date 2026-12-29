@@ -388,6 +388,64 @@ defmodule LiveViewNativeTest.UI.ConflictKeymapAppLive do
   end
 end
 
+defmodule LiveViewNativeTest.UI.ScreenHostLive do
+  @moduledoc false
+  # Routed at /ui/screens (R-014). Hosts the :home and :details screens.
+  # The keymap binds :back (Alt+Shift+ArrowLeft) to Button#back on
+  # :details. The handle_info clauses change the keymap and navigate the
+  # way an app would, and "ping" is a raw phx event handled by the
+  # LiveView itself. See docs/adr/R-014.md.
+  use Phoenix.LiveView
+
+  use LiveViewNative.UI.ScreenHost,
+    screens: [LiveViewNativeTest.UI.Screens.Home, LiveViewNativeTest.UI.Screens.Details]
+
+  alias LiveViewNative.UI.Action
+  alias LiveViewNative.UI.Action.Keymap
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket) do
+    {:ok, assign(socket, keymap: default_keymap(), pings: 0)}
+  end
+
+  @doc false
+  def default_keymap do
+    {:ok, keymap} =
+      Keymap.new([Action.new!(id: :back, label: "Back", hotkeys: %{web: "Alt+Shift+ArrowLeft"})])
+
+    keymap
+  end
+
+  @impl LiveViewNative.UI.App
+  def keymap(assigns), do: assigns.keymap
+
+  @impl Phoenix.LiveView
+  def handle_event("ping", _params, socket) do
+    {:noreply, assign(socket, :pings, socket.assigns.pings + 1)}
+  end
+
+  @impl Phoenix.LiveView
+  def handle_info({:remap, id, hotkey}, socket) do
+    {:ok, keymap} = Keymap.remap(socket.assigns.keymap, id, :web, hotkey)
+    {:noreply, assign(socket, :keymap, keymap)}
+  end
+
+  def handle_info({:disable_hotkey, id}, socket) do
+    {:ok, keymap} = Keymap.disable(socket.assigns.keymap, id, :web)
+    {:noreply, assign(socket, :keymap, keymap)}
+  end
+
+  def handle_info({:push_screen, name}, socket), do: {:noreply, push_screen(socket, name)}
+
+  def handle_info({:switch_screen, name}, socket), do: {:noreply, switch_screen(socket, name)}
+
+  def handle_info({:pop_screen, pid}, socket) do
+    popped = pop_screen(socket)
+    send(pid, {:popped, popped === socket})
+    {:noreply, popped}
+  end
+end
+
 defmodule LiveViewNativeTest.UI.Layouts do
   @moduledoc false
   # A root layout with a <title>, because the shared test router sets none.

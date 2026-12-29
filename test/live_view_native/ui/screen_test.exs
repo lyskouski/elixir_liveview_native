@@ -420,6 +420,48 @@ defmodule LiveViewNative.UI.ScreenTest do
       assert_raise ArgumentError, fn -> Screen.dispatch_event(screen, "inc", %{}) end
       assert_raise ArgumentError, fn -> Screen.dispatch_event(screen, :inc, event("inc")) end
     end
+
+    test "returns a navigation request with the new screen inside (R-014)" do
+      home = new!(Screens.Home)
+      details = new!(Screens.Details)
+
+      assert {:push, :details, %Screen{name: :home, assigns: %{trail: [:open]}}} =
+               Screen.dispatch_event(home, "open", event("open"))
+
+      assert {:switch_to, :home, %Screen{name: :details, assigns: %{trail: [:home]}}} =
+               Screen.dispatch_event(details, "home", event("home"))
+
+      assert {:pop, %Screen{name: :details, assigns: %{trail: [:back]}}} =
+               Screen.dispatch_event(details, "back", event("back"))
+    end
+
+    test "{:noreply, screen} still returns the bare screen (R-014)" do
+      details = new!(Screens.Details)
+      assert %Screen{assigns: %{count: 1}} = Screen.dispatch_event(details, "inc", event("inc"))
+    end
+
+    test "a wrong navigation request raises ArgumentError naming the module and the value" do
+      details = new!(Screens.Details)
+
+      for {handler, value} <- [
+            {"bad_nav", ~s({:push, "home",)},
+            {"oops", ":oops"},
+            {"rename_nav", "name: :other"}
+          ] do
+        error =
+          assert_raise ArgumentError, fn ->
+            Screen.dispatch_event(details, handler, event(handler))
+          end
+
+        assert error.message =~
+                 "LiveViewNativeTest.UI.Screens.Details.handle_event/3 must return " <>
+                   "{:noreply, %LiveViewNative.UI.Screen{}}, {:push, name, " <>
+                   "%LiveViewNative.UI.Screen{}}, {:switch_to, name, " <>
+                   "%LiveViewNative.UI.Screen{}} or {:pop, %LiveViewNative.UI.Screen{}}"
+
+        assert error.message =~ value
+      end
+    end
   end
 
   describe "accessibility" do

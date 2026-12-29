@@ -38,6 +38,7 @@ config :live_view_native_test_endpoint,
     %{path: "/ui/broken", module: LiveViewNativeTest.UI.BrokenAppLive},
     %{path: "/ui/hotkeys", module: LiveViewNativeTest.UI.HotkeyAppLive},
     %{path: "/ui/redirect", module: LiveViewNativeTest.UI.RedirectAppLive},
+    %{path: "/ui/screens", module: LiveViewNativeTest.UI.ScreenHostLive},
     %{path: "/examples/counter", module: CounterWeb.CounterLive}
   ]
 
