@@ -49,8 +49,15 @@ Put these in `~/.config/elixir-factory.env`:
 | `FACTORY_PAUSE_AFTER_PLAN` | 0 | 1 = stop after the roadmap so you can edit it |
 | `FACTORY_EFFORT` | medium | Claude Code effort level |
 | `FACTORY_MODEL` | your default | For example `opus` or `sonnet` |
+| `FACTORY_MAX_SESSION` | 80 | Start no request while more than this % of the 5-hour Claude limit is used. 100 = no check |
 | `FACTORY_MAX_PER_HOUR` | 6 | Hard limit, also for manual ticks |
 | `FACTORY_MAX_ATTEMPTS` | 3 | Failures before it halts |
+
+## Claude limits
+
+Before each stage the factory asks Claude Code how much of the 5-hour session limit is used (`claude -p "/usage"`, which costs no tokens). Your own Claude use counts too. Over 80%, it starts nothing and checks again every 10 minutes, so it continues after the reset. If that answer cannot be read, it uses the figure that its last request reported.
+
+A stage that is already running is not stopped at 80%. If it runs into a limit, 5-hour or weekly, the stage is repeated after the reset and is not counted as a failure.
 
 ## Safeguards
 
