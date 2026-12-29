@@ -95,6 +95,23 @@ defmodule LiveViewNative.UI.ScreenHost do
   example in `handle_info/2`, uses `push_screen/3`, `switch_screen/3` and
   `pop_screen/2`, which `use LiveViewNative.UI.ScreenHost` imports.
 
+  To hand data to the screen being opened, a screen returns
+  `{:push, name, screen, assigns}` or `{:switch_to, name, screen, assigns}`,
+  and LiveView code passes `assigns:` to `push_screen/3` or
+  `switch_screen/3`:
+
+      def handle_event("open", event, screen) do
+        {:push, :note, screen, note: MyApp.Notes.get(event.widget_id)}
+      end
+
+      push_screen(socket, :note, assigns: %{note: note})
+
+  The assigns are merged into the target after it is mounted and before
+  its `on_pre_enter/1` (docs/adr/R-019.md). They do not travel in the
+  URL: a deep link, a reload or browser forward after a remount opens the
+  target without them, so such a target must render an empty state.
+  `pop_screen/2` takes no `assigns:`.
+
   "Back" on the first screen does nothing: `pop_screen/1` returns the
   socket unchanged and a `{:pop, screen}` request only stores the
   screen's new assigns.
@@ -740,12 +757,16 @@ defmodule LiveViewNative.UI.ScreenHost do
     * `:transition` - the transition of this navigation, a
       `LiveViewNative.UI.Transition` struct. Defaults to the host's
       `:transition` option.
+    * `:assigns` - a map or keyword list with atom keys, merged into the
+      target screen's assigns before its `on_pre_enter/1` (see
+      "Navigation").
 
   On a host with `:path` it also pushes a patch to the new screen's URL,
   which adds a browser history entry (see "Routing").
 
   Raises `ArgumentError` for an unknown name, for the current screen's
-  name, for an unknown option, for an invalid `:transition`, when the
+  name, for an unknown option, for an invalid `:transition` or
+  `:assigns`, when the
   socket does not belong to a screen host, and on a host with `:path`
   before its first `handle_params` (for example in `mount/3`).
   """
@@ -753,7 +774,7 @@ defmodule LiveViewNative.UI.ScreenHost do
           Phoenix.LiveView.Socket.t()
   def push_screen(socket, name, opts \\ []) do
     manager = manager!(socket, :push_screen)
-    opts = check_helper_opts!("push_screen/3", opts)
+    opts = check_helper_opts!("push_screen/3", opts, [:transition, :assigns])
     check_started!(socket, manager, "push_screen/3")
     navigated(socket, manager, ScreenManager.push(manager, name, opts))
   end
@@ -765,15 +786,15 @@ defmodule LiveViewNative.UI.ScreenHost do
 
       def handle_info(:logged_out, socket), do: {:noreply, switch_screen(socket, :login)}
 
-  Takes the same `:transition` option as `push_screen/3`, pushes a patch
-  that adds a browser history entry in the same way, and raises
-  `ArgumentError` in the same cases.
+  Takes the same `:transition` and `:assigns` options as `push_screen/3`,
+  pushes a patch that adds a browser history entry in the same way, and
+  raises `ArgumentError` in the same cases.
   """
   @spec switch_screen(Phoenix.LiveView.Socket.t(), atom(), keyword()) ::
           Phoenix.LiveView.Socket.t()
   def switch_screen(socket, name, opts \\ []) do
     manager = manager!(socket, :switch_screen)
-    opts = check_helper_opts!("switch_screen/3", opts)
+    opts = check_helper_opts!("switch_screen/3", opts, [:transition, :assigns])
     check_started!(socket, manager, "switch_screen/3")
     navigated(socket, manager, ScreenManager.switch_to(manager, name, opts))
   end
@@ -800,7 +821,7 @@ defmodule LiveViewNative.UI.ScreenHost do
   @spec pop_screen(Phoenix.LiveView.Socket.t(), keyword()) :: Phoenix.LiveView.Socket.t()
   def pop_screen(socket, opts \\ []) do
     manager = manager!(socket, :pop_screen)
-    opts = check_helper_opts!("pop_screen/2", opts)
+    opts = check_helper_opts!("pop_screen/2", opts, [:transition])
     check_started!(socket, manager, "pop_screen/2")
 
     case ScreenManager.pop(manager, opts) do
@@ -846,22 +867,35 @@ defmodule LiveViewNative.UI.ScreenHost do
             "LiveViewNative.UI.ScreenHost, got: #{got}"
   end
 
-  # The navigation helpers take only `:transition`. Checked here so that
-  # the message names the helper the caller used.
-  defp check_helper_opts!(fun_arity, opts) do
+  # The navigation helpers take `:transition`, and `push_screen/3` and
+  # `switch_screen/3` also `:assigns` (docs/adr/R-019.md, A3). Checked here
+  # so that the message names the helper the caller used.
+  defp check_helper_opts!(fun_arity, opts, allowed) do
     unless is_list(opts) and Keyword.keyword?(opts) do
       raise ArgumentError,
             "#{fun_arity} expects a keyword list of options, got: #{inspect(opts)}"
     end
 
-    case Keyword.keys(opts) -- [:transition] do
+    case Keyword.keys(opts) -- allowed do
       [] ->
         :ok
 
       [key | _] ->
         raise ArgumentError,
               "#{fun_arity} got the unknown option #{inspect(key)}, allowed options are: " <>
-                inspect([:transition])
+                inspect(allowed)
+    end
+
+    case Keyword.fetch(opts, :assigns) do
+      {:ok, assigns} ->
+        unless Screen.__valid_assigns__(assigns) do
+          raise ArgumentError,
+                "#{fun_arity} expects :assigns to be a map or keyword list with atom keys, " <>
+                  "got: #{inspect(assigns)}"
+        end
+
+      :error ->
+        :ok
     end
 
     case Keyword.fetch(opts, :transition) do

@@ -621,8 +621,8 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
         end
 
       assert error.message =~ ":bogus"
-      # R-016 added :transition to the allowed push/3 options.
-      assert error.message =~ "allowed options are: [:return_focus, :transition]"
+      # R-016 added :transition and R-019 :assigns to the allowed push/3 options.
+      assert error.message =~ "allowed options are: [:return_focus, :transition, :assigns]"
     end
 
     test "switch_to/3 rejects :return_focus, because it clears the history" do
@@ -1451,6 +1451,212 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
       assert_raise ArgumentError, ~r/last_navigation\/1 expects/, fn ->
         ScreenManager.last_navigation(:nope)
       end
+    end
+  end
+
+  describe ":assigns on push/3 and switch_to/3 (R-019)" do
+    # Opener (current), Recorder, LazyRecorder and ForgetRecorder, with
+    # all messages drained.
+    defp opener_manager do
+      manager =
+        ScreenManager.new()
+        |> ScreenManager.add(new!(Screens.Opener))
+        |> ScreenManager.add(new!(Screens.Recorder))
+        |> ScreenManager.add(new!(Screens.LazyRecorder))
+        |> ScreenManager.add(new!(Screens.ForgetRecorder))
+
+      callbacks()
+      manager
+    end
+
+    test "push/3 merges the assigns before the enter callbacks of the target" do
+      manager = ScreenManager.push(opener_manager(), :recorder, assigns: %{item: 1})
+
+      assert name(manager) == :recorder
+      assert ScreenManager.current(manager).assigns.item == 1
+
+      assert callbacks() == [
+               {:opener, :on_pre_leave},
+               {:recorder, {:on_pre_enter, 1}},
+               {:opener, :on_leave},
+               {:recorder, {:on_enter, 1}}
+             ]
+    end
+
+    test "a lazy target is mounted first, then gets the assigns, then is entered" do
+      manager = opener_manager()
+      refute ScreenManager.mounted?(manager, :lazy_recorder)
+
+      manager = ScreenManager.push(manager, :lazy_recorder, assigns: [item: 1])
+
+      assert callbacks() == [
+               {:lazy_recorder, :mount},
+               {:opener, :on_pre_leave},
+               {:lazy_recorder, {:on_pre_enter, 1}},
+               {:opener, :on_leave},
+               {:lazy_recorder, {:on_enter, 1}}
+             ]
+
+      # The handed-over value overrides the default that mount/2 set.
+      assert ScreenManager.current(manager).assigns.item == 1
+    end
+
+    test "a retain: false target that was left before is mounted again, then gets the assigns" do
+      manager =
+        opener_manager()
+        |> ScreenManager.push(:forget_recorder, assigns: %{item: 1})
+        |> ScreenManager.pop()
+        |> elem(1)
+
+      refute ScreenManager.mounted?(manager, :forget_recorder)
+      callbacks()
+
+      manager = ScreenManager.push(manager, :forget_recorder, assigns: %{item: 2})
+
+      assert callbacks() == [
+               {:forget_recorder, :mount},
+               {:opener, :on_pre_leave},
+               {:forget_recorder, {:on_pre_enter, 2}},
+               {:opener, :on_leave},
+               {:forget_recorder, {:on_enter, 2}}
+             ]
+
+      assert ScreenManager.current(manager).assigns.item == 2
+    end
+
+    test "without assigns the target keeps the value mount/2 set" do
+      manager = ScreenManager.push(opener_manager(), :lazy_recorder)
+      assert ScreenManager.current(manager).assigns.item == :default
+      assert {:lazy_recorder, {:on_pre_enter, :default}} in callbacks()
+    end
+
+    test "switch_to/3 merges the assigns the same way and clears the history" do
+      manager =
+        opener_manager()
+        |> ScreenManager.push(:forget_recorder)
+        |> ScreenManager.switch_to(:lazy_recorder, assigns: [item: 3])
+
+      assert ScreenManager.history(manager) == []
+      assert ScreenManager.last_navigation(manager) == :switch_to
+      assert ScreenManager.current(manager).assigns.item == 3
+
+      assert callbacks() |> Enum.drop_while(&(&1 != {:lazy_recorder, :mount})) == [
+               {:lazy_recorder, :mount},
+               {:forget_recorder, :on_pre_leave},
+               {:lazy_recorder, {:on_pre_enter, 3}},
+               {:forget_recorder, :on_leave},
+               {:lazy_recorder, {:on_enter, 3}}
+             ]
+    end
+
+    test "with a repeated keyword key the last value wins" do
+      manager = ScreenManager.push(opener_manager(), :recorder, assigns: [item: 1, item: 2])
+      assert ScreenManager.current(manager).assigns.item == 2
+    end
+
+    test "empty assigns change nothing" do
+      plain = ScreenManager.push(opener_manager(), :recorder)
+      callbacks()
+      with_empty = ScreenManager.push(opener_manager(), :recorder, assigns: %{})
+      callbacks()
+
+      assert with_empty == plain
+      assert ScreenManager.push(opener_manager(), :recorder, assigns: []) == plain
+    end
+
+    test "invalid assigns raise ArgumentError naming the function, before any callback" do
+      manager = opener_manager()
+      before = manager
+
+      for {fun, call} <- [
+            {"push/3", &ScreenManager.push(manager, :recorder, assigns: &1)},
+            {"switch_to/3", &ScreenManager.switch_to(manager, :recorder, assigns: &1)}
+          ],
+          {bad, shown} <- [{"x", ~s("x")}, {%{"k" => 1}, ~s(%{"k" => 1})}, {[1], "[1]"}] do
+        error = assert_raise ArgumentError, fn -> call.(bad) end
+
+        assert error.message ==
+                 "#{fun} expects :assigns to be a map or keyword list with atom keys, " <>
+                   "got: #{shown}"
+      end
+
+      assert callbacks() == []
+      assert manager == before
+    end
+
+    test "pop/2 rejects :assigns as an unknown option" do
+      manager = ScreenManager.push(opener_manager(), :recorder)
+
+      assert_raise ArgumentError,
+                   "pop/2 got the unknown option :assigns, allowed options are: [:transition]",
+                   fn -> ScreenManager.pop(manager, assigns: %{}) end
+    end
+
+    test "dispatch_event/3 applies {:push, name, screen, assigns} and records the opener" do
+      manager = dispatch!(opener_manager(), "open")
+
+      assert name(manager) == :recorder
+      assert ScreenManager.current(manager).assigns.item == "open"
+      assert ScreenManager.history(manager) == [:opener]
+      assert {:recorder, {:on_pre_enter, "open"}} in callbacks()
+
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert ScreenManager.return_focus(manager) == "open"
+    end
+
+    test "dispatch_event/3 applies {:switch_to, name, screen, assigns}" do
+      manager = dispatch!(opener_manager(), "switch")
+
+      assert name(manager) == :recorder
+      assert ScreenManager.current(manager).assigns.item == 2
+      assert ScreenManager.history(manager) == []
+      assert ScreenManager.last_navigation(manager) == :switch_to
+    end
+
+    test "dispatch_event/3 with a lazy target mounts it before merging" do
+      manager = dispatch!(opener_manager(), "open_lazy")
+      assert ScreenManager.current(manager).assigns.item == 1
+      assert [{:lazy_recorder, :mount} | _] = callbacks()
+    end
+
+    test "dispatch_event/3 with invalid assigns raises naming the module, manager unchanged" do
+      manager = opener_manager()
+      before = manager
+
+      for handler <- ["bad", "bad_key", "bad_switch"] do
+        assert_raise ArgumentError, ~r/Screens\.Opener\.handle_event\/3 must return/, fn ->
+          ScreenManager.dispatch_event(manager, handler, press(handler))
+        end
+      end
+
+      assert callbacks() == []
+      assert manager == before
+    end
+
+    test "dispatch_event/3 applies the 4-element push inside a child manager" do
+      manager = ScreenManager.add(ScreenManager.new(), new!(Screens.OpenerParent))
+      callbacks()
+
+      {:ok, after_open} = ScreenManager.dispatch_event(manager, "open", press("open"))
+
+      inner = ScreenManager.current(after_open).assigns.inner
+      assert ScreenManager.current(inner).name == :recorder
+      assert ScreenManager.current(inner).assigns.item == "open"
+      assert ScreenManager.history(inner) == [:opener]
+      assert {:recorder, {:on_pre_enter, "open"}} in callbacks()
+
+      # The parent's own history and counter do not change (R-018).
+      assert ScreenManager.history(after_open) == []
+      assert ScreenManager.navigations(after_open) == ScreenManager.navigations(manager)
+
+      assert ScreenManager.nested_navigations(after_open) ==
+               ScreenManager.nested_navigations(manager) + 1
+
+      # "Back" inside the child returns focus to the opener.
+      {:ok, after_back} =
+        ScreenManager.dispatch_event(after_open, "back", press("recorder-back"))
+
+      assert ScreenManager.nested_focus(after_back) == "open"
     end
   end
 end

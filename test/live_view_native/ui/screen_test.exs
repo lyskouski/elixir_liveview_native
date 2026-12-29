@@ -468,6 +468,57 @@ defmodule LiveViewNative.UI.ScreenTest do
     end
   end
 
+  describe "dispatch_event/3 with assigns for the target (R-019)" do
+    test "{:push, name, screen, keyword} is returned with the assigns as a map" do
+      opener = new!(Screens.Opener)
+
+      assert {:push, :recorder, %Screen{name: :opener}, %{item: "open"}} =
+               Screen.dispatch_event(opener, "open", event("open"))
+    end
+
+    test "{:switch_to, name, screen, map} is returned with the same map" do
+      opener = new!(Screens.Opener)
+
+      assert {:switch_to, :recorder, %Screen{name: :opener}, %{item: 2}} =
+               Screen.dispatch_event(opener, "switch", event("switch"))
+    end
+
+    test "with a repeated keyword key the last value wins" do
+      assert {:push, :recorder, _screen, %{item: 2}} =
+               Screen.dispatch_event(new!(Screens.Opener), "repeat", event("repeat"))
+    end
+
+    test "invalid assigns raise ArgumentError naming the module and the value" do
+      opener = new!(Screens.Opener)
+
+      for {handler, value} <- [
+            {"bad", ~s("x")},
+            {"bad_key", ~s(%{"k" => 1})},
+            {"bad_switch", "[1]"}
+          ] do
+        error =
+          assert_raise ArgumentError, fn ->
+            Screen.dispatch_event(opener, handler, event(handler))
+          end
+
+        assert error.message =~ "LiveViewNativeTest.UI.Screens.Opener.handle_event/3 must return"
+        assert error.message =~ "{:push, name, %LiveViewNative.UI.Screen{}, assigns}"
+        assert error.message =~ "assigns as a map or keyword list with atom keys"
+        assert error.message =~ value
+      end
+    end
+
+    test "__valid_assigns__/1 accepts maps and keyword lists with atom keys only" do
+      for valid <- [%{}, [], %{a: 1}, [a: 1], %{nil: 1, true: 2}] do
+        assert Screen.__valid_assigns__(valid), inspect(valid)
+      end
+
+      for invalid <- ["x", nil, 1, %{"k" => 1}, [{"k", 1}], [1], [:a]] do
+        refute Screen.__valid_assigns__(invalid), inspect(invalid)
+      end
+    end
+  end
+
   describe "accessibility" do
     setup do
       screen = new!(Screens.Sample)

@@ -160,8 +160,9 @@ defmodule LiveViewNative.UI.Screen do
       `retain: false` screen.
     * `c:handle_event/3` - runs in `dispatch_event/3`. No default. Returns
       `{:noreply, screen}`, or asks for navigation with
-      `{:push, name, screen}`, `{:switch_to, name, screen}` or
-      `{:pop, screen}`. See "Navigation requests" below.
+      `{:push, name, screen}`, `{:switch_to, name, screen}`,
+      `{:push, name, screen, assigns}`, `{:switch_to, name, screen, assigns}`
+      or `{:pop, screen}`. See "Navigation requests" below.
     * `c:on_pre_enter/1`, `c:on_enter/1`, `c:on_pre_leave/1`,
       `c:on_leave/1` - run during a switch. Default: `{:ok, screen}`.
 
@@ -186,6 +187,28 @@ defmodule LiveViewNative.UI.Screen do
       def handle_event("open", _event, screen), do: {:push, :details, screen}
       def handle_event("home", _event, screen), do: {:switch_to, :home, screen}
       def handle_event("back", _event, screen), do: {:pop, screen}
+
+  `{:push, name, screen, assigns}` and `{:switch_to, name, screen, assigns}`
+  also hand data to the screen being opened, as Kivy code sets attributes
+  on the target screen before it sets `current`. `assigns` is a map or a
+  keyword list with atom keys; `dispatch_event/3` returns it as a map (with
+  a repeated keyword key, the last value wins). A list screen tells the
+  detail screen which item was pressed:
+
+      def handle_event("open", event, screen) do
+        {:push, :note, screen, note: MyApp.Notes.get(event.widget_id)}
+      end
+
+  The manager mounts the target first if it is not mounted (`lazy: true`,
+  or `retain: false` after it was left), then merges `assigns` into the
+  target's assigns, then runs the enter callbacks. So `c:mount/2` sets the
+  defaults and `c:on_pre_enter/1` already sees the handed-over data. See
+  `docs/adr/R-019.md`.
+
+  Handed-over data is not part of the URL. A deep link, a reload, or
+  browser forward after a remount opens the target without it, so a
+  target that takes assigns must render an empty state when they are
+  missing.
 
   `name` must be an atom. `dispatch_event/3` only checks and returns the
   request; it does not switch. `LiveViewNative.UI.ScreenManager.dispatch_event/3`
@@ -287,9 +310,22 @@ defmodule LiveViewNative.UI.Screen do
   @typedoc """
   A navigation request returned by `c:handle_event/3`: push the screen
   named by the atom, switch to it (clearing the history), or go back one
-  step. The screen inside holds the assigns the handler set.
+  step. The screen inside holds the assigns the handler set. The
+  4-element forms also carry assigns to merge into the target screen
+  before it is entered (see "Navigation requests").
   """
-  @type navigation :: {:push, atom(), t()} | {:switch_to, atom(), t()} | {:pop, t()}
+  @type navigation ::
+          {:push, atom(), t()}
+          | {:push, atom(), t(), assigns()}
+          | {:switch_to, atom(), t()}
+          | {:switch_to, atom(), t(), assigns()}
+          | {:pop, t()}
+
+  @typedoc """
+  Assigns handed to the screen being opened: a map or keyword list with
+  atom keys.
+  """
+  @type assigns :: map() | keyword()
 
   @typedoc "An error returned by `tree/2`."
   @type tree_error :: Template.error() | Widget.error() | WidgetDef.error()
@@ -313,7 +349,8 @@ defmodule LiveViewNative.UI.Screen do
   Handles a widget event routed to the screen with `dispatch_event/3`.
 
   Must return `{:noreply, screen}`, or one of the navigation requests
-  `{:push, name, screen}`, `{:switch_to, name, screen}` and
+  `{:push, name, screen}`, `{:push, name, screen, assigns}`,
+  `{:switch_to, name, screen}`, `{:switch_to, name, screen, assigns}` and
   `{:pop, screen}` (see `t:navigation/0`). There is no default.
   """
   @callback handle_event(handler :: String.t(), event :: Event.t(), screen :: t()) ::
@@ -624,14 +661,17 @@ defmodule LiveViewNative.UI.Screen do
 
   Returns the new screen when the handler returns `{:noreply, screen}`.
   When it returns a navigation request (`{:push, name, screen}`,
-  `{:switch_to, name, screen}` or `{:pop, screen}`), returns that checked
-  tuple with the new screen inside. No switch happens here;
+  `{:switch_to, name, screen}`, `{:push, name, screen, assigns}`,
+  `{:switch_to, name, screen, assigns}` or `{:pop, screen}`), returns that
+  checked tuple with the new screen inside and, for the 4-element forms,
+  the assigns as a map. No switch happens here;
   `LiveViewNative.UI.ScreenManager.dispatch_event/3` applies the request.
 
   Raises `ArgumentError` when `handler` is not a binary, `event` is not a
   `%LiveViewNative.UI.Event{}`, the module defines no `handle_event/3`, or
   `handle_event/3` returns anything else: another shape, a name that is
-  not an atom, or a screen with another module, name or title. The
+  not an atom, assigns that are not a map or keyword list with atom keys,
+  or a screen with another module, name or title. The
   message names the module and the value.
   """
   @spec dispatch_event(t(), String.t(), Event.t()) :: t() | navigation()
@@ -687,6 +727,17 @@ defmodule LiveViewNative.UI.Screen do
   def tree(screen, _opts) do
     raise ArgumentError, "tree/2 expects a %LiveViewNative.UI.Screen{}, got: #{inspect(screen)}"
   end
+
+  # The one rule for handed-over assigns, shared by `ScreenManager` and
+  # `ScreenHost` (docs/adr/R-019.md, A1).
+  @doc false
+  @spec __valid_assigns__(term()) :: boolean()
+  def __valid_assigns__(assigns) when is_map(assigns) do
+    Enum.all?(assigns, fn {key, _value} -> is_atom(key) end)
+  end
+
+  def __valid_assigns__(assigns) when is_list(assigns), do: Keyword.keyword?(assigns)
+  def __valid_assigns__(_assigns), do: false
 
   # Private helpers
 
@@ -746,6 +797,14 @@ defmodule LiveViewNative.UI.Screen do
       {:switch_to, name, %__MODULE__{} = new} when is_atom(name) ->
         {:switch_to, name, same_screen!(screen, :handle_event, arity, value, new)}
 
+      {:push, name, %__MODULE__{} = new, assigns} when is_atom(name) ->
+        checked = same_screen!(screen, :handle_event, arity, value, new)
+        {:push, name, checked, checked_assigns!(screen, arity, value, assigns)}
+
+      {:switch_to, name, %__MODULE__{} = new, assigns} when is_atom(name) ->
+        checked = same_screen!(screen, :handle_event, arity, value, new)
+        {:switch_to, name, checked, checked_assigns!(screen, arity, value, assigns)}
+
       {:pop, %__MODULE__{} = new} ->
         {:pop, same_screen!(screen, :handle_event, arity, value, new)}
 
@@ -761,6 +820,14 @@ defmodule LiveViewNative.UI.Screen do
     end
   end
 
+  # A keyword list becomes a map; the last value of a repeated key wins, as
+  # with `Phoenix.Component.assign/2` (docs/adr/R-019.md, A1).
+  defp checked_assigns!(screen, arity, value, assigns) do
+    if __valid_assigns__(assigns),
+      do: Map.new(assigns),
+      else: raise_return!(screen, :handle_event, arity, value)
+  end
+
   # Callbacks may change only `assigns` (docs/adr/R-015.md, Decision 2).
   defp same_screen!(screen, callback, arity, value, new) do
     if new.module == screen.module and new.name == screen.name and new.title == screen.title and
@@ -774,13 +841,17 @@ defmodule LiveViewNative.UI.Screen do
 
   defp raise_return!(%__MODULE__{module: module}, callback, arity, value) do
     # The `{:noreply, ...}` shape stays first, so the R-012 wording is a
-    # prefix of the R-014 one.
+    # prefix of the R-014 one, and the R-014 list of shapes stays a prefix
+    # of the R-019 one (the two 4-element shapes come after it).
     shape =
       if callback == :handle_event,
         do:
           "{:noreply, %LiveViewNative.UI.Screen{}}, {:push, name, %LiveViewNative.UI.Screen{}}, " <>
             "{:switch_to, name, %LiveViewNative.UI.Screen{}} or " <>
-            "{:pop, %LiveViewNative.UI.Screen{}} with an atom name and",
+            "{:pop, %LiveViewNative.UI.Screen{}}, or " <>
+            "{:push, name, %LiveViewNative.UI.Screen{}, assigns} or " <>
+            "{:switch_to, name, %LiveViewNative.UI.Screen{}, assigns}, with an atom name, " <>
+            "assigns as a map or keyword list with atom keys, and",
         else: "{:ok, %LiveViewNative.UI.Screen{}} with"
 
     raise ArgumentError,
