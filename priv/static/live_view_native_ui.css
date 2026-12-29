@@ -515,6 +515,58 @@
 }
 
 /*
+ * Grids (R-023, docs/adr/R-023.md). A GridView is a labelled list laid out
+ * as a CSS grid. Auto-placement fills rows in DOM order, so reading, focus
+ * and visual order agree. Rows size to their content: no fixed height, no
+ * aspect ratio, no overflow, so text at 200% and focus rings are never
+ * clipped. The grid resets the custom properties it uses, so values set on
+ * an ancestor (for example a Column's spacing) don't flow in; its own
+ * inline style still wins.
+ */
+.lvn-grid-view {
+  --lvn-columns: initial;
+  --lvn-max-extent: initial;
+  --lvn-spacing: initial;
+  --lvn-run-spacing: initial;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  column-gap: var(--lvn-spacing, 0);
+  row-gap: var(--lvn-run-spacing, 0);
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* `minmax(0, 1fr)` lets columns shrink below their content's width. */
+.lvn-grid-view--columns {
+  grid-template-columns: repeat(var(--lvn-columns), minmax(0, 1fr));
+}
+
+/*
+ * As many columns as fit, each at least half of (max extent - spacing), so
+ * every column is at most the max extent wide. A grid narrower than that
+ * gets one full-width column, so nothing scrolls sideways at 320 CSS
+ * pixels. The fallback inside calc() is `0rem`, because a unitless 0 makes
+ * the subtraction invalid.
+ */
+.lvn-grid-view--extent {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(0rem, calc((var(--lvn-max-extent) - var(--lvn-spacing, 0rem)) / 2))), 1fr));
+}
+
+.lvn-grid-view__item {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lvn-grid-view > * {
+  --lvn-columns: initial;
+  --lvn-max-extent: initial;
+  --lvn-spacing: initial;
+  --lvn-run-spacing: initial;
+}
+
+/*
  * Screen switches (docs/adr/R-063.md). The live region of
  * LiveViewNative.UI.ScreenHost is hidden with the clip pattern, not with
  * `display: none` or `visibility: hidden`, so screen readers still read it.

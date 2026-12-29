@@ -713,4 +713,112 @@ defmodule LiveViewNative.UI.StylesheetTest do
       end
     end
   end
+
+  describe "grids (R-023)" do
+    @grid_classes ~w(lvn-grid-view lvn-grid-view--columns lvn-grid-view--extent
+                     lvn-grid-view__item)
+
+    @grid_props ~w(--lvn-columns --lvn-max-extent --lvn-spacing --lvn-run-spacing)
+
+    # `[{selector, body}]` of every top-level rule whose selector names
+    # `lvn-grid-view` (with or without a modifier or element).
+    defp grid_rules(css) do
+      ~r/(?:^|\n)([^{}\n@][^{}]*?)\s*\{([^{}]*)\}/
+      |> Regex.scan(strip_comments(css), capture: :all_but_first)
+      |> Enum.filter(fn [selector, _body] -> selector =~ ~r/\.lvn-grid-view/ end)
+      |> Enum.map(fn [selector, body] -> {String.trim(selector), body} end)
+    end
+
+    defp grid_declarations(body) do
+      ~r/([\w-]+)\s*:\s*([^;]+);/
+      |> Regex.scan(body, capture: :all_but_first)
+      |> Enum.map(fn [property, value] -> {property, String.trim(value)} end)
+    end
+
+    test "every new class has its own rule, plus the reset rule, in a commented block",
+         %{css: css} do
+      for class <- @grid_classes do
+        assert css =~ ~r/(^|\n)\.#{class}\s*\{/, class
+      end
+
+      assert css =~ ~r/Grids \(R-023/
+      selectors = css |> grid_rules() |> Enum.map(&elem(&1, 0))
+      assert selectors == Enum.map(@grid_classes, &".#{&1}") ++ [".lvn-grid-view > *"]
+    end
+
+    test ".lvn-grid-view is a bare grid list with gaps from the custom properties",
+         %{css: css} do
+      assert grid_declarations(rule(css, ".lvn-grid-view")) == [
+               {"--lvn-columns", "initial"},
+               {"--lvn-max-extent", "initial"},
+               {"--lvn-spacing", "initial"},
+               {"--lvn-run-spacing", "initial"},
+               {"list-style", "none"},
+               {"margin", "0"},
+               {"padding", "0"},
+               {"display", "grid"},
+               {"column-gap", "var(--lvn-spacing, 0)"},
+               {"row-gap", "var(--lvn-run-spacing, 0)"},
+               {"max-width", "100%"},
+               {"min-width", "0"}
+             ]
+    end
+
+    test "the columns layout repeats --lvn-columns shrinkable columns (1.4.10)", %{css: css} do
+      assert grid_declarations(rule(css, ".lvn-grid-view--columns")) == [
+               {"grid-template-columns", "repeat(var(--lvn-columns), minmax(0, 1fr))"}
+             ]
+    end
+
+    test "the extent layout auto-fills and falls back to one full-width column (1.4.10)",
+         %{css: css} do
+      assert [{"grid-template-columns", value}] =
+               grid_declarations(rule(css, ".lvn-grid-view--extent"))
+
+      assert value ==
+               "repeat(auto-fill, minmax(min(100%, max(0rem, calc((var(--lvn-max-extent) - " <>
+                 "var(--lvn-spacing, 0rem)) / 2))), 1fr))"
+
+      assert value =~ "auto-fill"
+      assert value =~ "min(100%"
+      refute value =~ "auto-fit"
+    end
+
+    test "items shrink and wrap long words instead of widening the page (1.4.10)",
+         %{css: css} do
+      assert grid_declarations(rule(css, ".lvn-grid-view__item")) == [
+               {"min-width", "0"},
+               {"overflow-wrap", "anywhere"}
+             ]
+    end
+
+    test "the grid resets its custom properties for its children", %{css: css} do
+      assert grid_declarations(rule(css, ".lvn-grid-view > *")) ==
+               Enum.map(@grid_props, &{&1, "initial"})
+    end
+
+    test "no rule reorders, hides, clips, raises, colors or uses px (1.3.2, 1.4.3, 2.4.7)",
+         %{css: css} do
+      rules = grid_rules(css)
+      assert length(rules) == 5
+
+      for {selector, body} <- rules do
+        refute body =~ ~r/(^|[\s;])order\s*:/, selector
+        refute body =~ ~r/grid-auto-flow/, selector
+        refute body =~ ~r/dense/, selector
+        refute body =~ ~r/direction\s*:/, selector
+        refute body =~ ~r/overflow(-[xy])?\s*:/, selector
+        refute body =~ ~r/visibility\s*:/, selector
+        refute body =~ ~r/display:\s*none/, selector
+        refute body =~ ~r/outline/, selector
+        refute body =~ ~r/z-index/, selector
+        refute body =~ ~r/(^|[\s;])color\s*:/, selector
+        refute body =~ ~r/background/, selector
+        refute body =~ ~r/border-color/, selector
+        refute body =~ ~r/(^|[\s;-])height\s*:/, selector
+        refute body =~ ~r/aspect-ratio/, selector
+        refute body =~ ~r/\d\s*px\b/, selector
+      end
+    end
+  end
 end
