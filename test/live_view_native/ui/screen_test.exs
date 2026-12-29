@@ -294,6 +294,24 @@ defmodule LiveViewNative.UI.ScreenTest do
       assert {nil, ^bad} = Screen.begin_switch(nil, bad)
     end
 
+    test "a wrong return from every lifecycle callback names the module and the callback" do
+      plain = new!(Screens.Plain)
+      bad_leave = new!(Screens.BadLeave)
+      bad_pre_enter = new!(Screens.BadPreEnter)
+
+      assert_raise ArgumentError,
+                   ~r/BadLeave\.on_pre_leave\/1 must return .*got: \{:noreply, /,
+                   fn -> Screen.begin_switch(bad_leave, plain) end
+
+      assert_raise ArgumentError,
+                   ~r/BadLeave\.on_leave\/1 must return .*got: nil/,
+                   fn -> Screen.finish_switch(bad_leave, plain) end
+
+      assert_raise ArgumentError,
+                   ~r/BadPreEnter\.on_pre_enter\/1 must return .*got: \{:ok, :not_a_screen\}/,
+                   fn -> Screen.begin_switch(plain, bad_pre_enter) end
+    end
+
     test "a callback that changes the name raises ArgumentError" do
       renaming = new!(Screens.Renaming)
 
@@ -390,6 +408,11 @@ defmodule LiveViewNative.UI.ScreenTest do
       assert_raise ArgumentError,
                    ~r/Plain does not define handle_event\/3, so it cannot handle "inc"/,
                    fn -> Screen.dispatch_event(new!(Screens.Plain), "inc", event("inc")) end
+    end
+
+    test "works on a struct built by hand, without new/2" do
+      screen = %Screen{module: Screens.Login, name: :login, title: "Log in", assigns: %{count: 0}}
+      assert Screen.dispatch_event(screen, "inc", event("inc")).assigns.count == 1
     end
 
     test "arguments of the wrong kind raise ArgumentError" do

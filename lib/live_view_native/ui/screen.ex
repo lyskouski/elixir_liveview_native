@@ -399,7 +399,9 @@ defmodule LiveViewNative.UI.Screen do
   @spec dispatch_event(t(), String.t(), Event.t()) :: t()
   def dispatch_event(%__MODULE__{module: module} = screen, handler, %Event{} = event)
       when is_binary(handler) do
-    unless function_exported?(module, :handle_event, 3) do
+    # `function_exported?/3` is false for a module that is not loaded yet,
+    # for example a struct built by hand before any `new/2` call.
+    unless Code.ensure_loaded?(module) and function_exported?(module, :handle_event, 3) do
       raise ArgumentError,
             "#{inspect(module)} does not define handle_event/3, so it cannot handle " <>
               inspect(handler)

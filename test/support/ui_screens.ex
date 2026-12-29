@@ -154,6 +154,23 @@ defmodule LiveViewNativeTest.UI.Screens do
     def render(_assigns), do: LiveViewNative.UI.Widget.new("Text", [], ["x"])
   end
 
+  defmodule BadLeave do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :bad_leave, title: "Bad leave"
+
+    def on_pre_leave(screen), do: {:noreply, screen}
+    def on_leave(_screen), do: nil
+    def render(_assigns), do: LiveViewNative.UI.Widget.new("Text", [], ["x"])
+  end
+
+  defmodule BadPreEnter do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :bad_pre_enter, title: "Bad pre enter"
+
+    def on_pre_enter(_screen), do: {:ok, :not_a_screen}
+    def render(_assigns), do: LiveViewNative.UI.Widget.new("Text", [], ["x"])
+  end
+
   defmodule Renaming do
     @moduledoc false
     use LiveViewNative.UI.Screen, name: :renaming, title: "Renaming"
