@@ -180,21 +180,40 @@ defmodule LiveViewNative.UI.ScreenHostNestedTest do
       assert_accessible(view)
       assert_widget(view, id: "open-settings", role: :button, name: "Settings")
 
+      # Every button of every nested screen, with its accessible name.
+      names = %{
+        "open-settings" => "Settings",
+        "tab-profile" => "Profile",
+        "tab-security" => "Security",
+        "settings-back" => "Back to home",
+        "open-password" => "Change password",
+        "overview-back" => "Back",
+        "password-back" => "Back"
+      }
+
+      check_buttons = fn ->
+        shown = for id <- ids(view), Map.has_key?(names, id), do: id
+        assert shown != []
+
+        for id <- shown do
+          assert_widget(view, id: id, role: :button, name: Map.fetch!(names, id))
+        end
+
+        shown
+      end
+
       walk(view, fn _step ->
         assert_accessible(view)
-
-        for id <- ids(view), id in ~w(tab-profile tab-security settings-back) do
-          name = %{"tab-profile" => "Profile", "tab-security" => "Security"}
-          assert_widget(view, id: id, role: :button, name: Map.get(name, id, "Back to home"))
-        end
+        check_buttons.()
       end)
 
-      assert_widget(view, id: "password-back", role: :button, name: "Back")
+      assert "password-back" in check_buttons.()
 
       tap(view, "password-back")
       assert_accessible(view)
-      assert_widget(view, id: "open-password", role: :button, name: "Change password")
-      assert_widget(view, id: "overview-back", role: :button, name: "Back")
+      shown = check_buttons.()
+      assert "open-password" in shown
+      assert "overview-back" in shown
     end
 
     test "data-lvn-nav goes up by one per nested navigation and not otherwise (2.4.3)",
