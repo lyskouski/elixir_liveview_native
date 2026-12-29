@@ -3,4 +3,5 @@
 - [R-003: `LiveViewNative.UI.WidgetDef`, typed props for widget kinds](R-003.md)
 - [R-004: `LiveViewNative.UI.Template`, from a `~LVN` template to a widget tree](R-004.md)
 - [R-005: `LiveViewNative.UI.Diff`, minimal ops between two widget trees](R-005.md)
+- [R-006: `LiveViewNative.UI.Renderer` behaviour and the in-memory `LiveViewNative.UI.TestRenderer`](R-006.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
