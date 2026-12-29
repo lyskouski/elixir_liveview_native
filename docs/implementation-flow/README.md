@@ -1,4 +1,5 @@
 - [R-001: Architecture decision record and its guard test](R-001.md)
 - [R-002: `LiveViewNative.UI.Widget`, the widget tree node](R-002.md)
 - [R-003: `LiveViewNative.UI.WidgetDef`, typed props for widget kinds](R-003.md)
+- [R-004: `LiveViewNative.UI.Template`, from a `~LVN` template to a widget tree](R-004.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
