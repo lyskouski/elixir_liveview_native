@@ -251,6 +251,14 @@ export const LvnScreen = {
     // A rejoin renders the counter from 0 again; that is not a navigation.
     this.resync = true
   },
+  reconnected() {
+    // LiveView calls this after the join patch. The join patch may not have
+    // changed the counter (or the element), so `updated()` may not have
+    // cleared the flag; clear it here, or the next real navigation would
+    // be skipped and focus would fall to <body>.
+    this.nav = this.el.getAttribute("data-lvn-nav")
+    this.resync = false
+  },
   updated() {
     const nav = this.el.getAttribute("data-lvn-nav")
     if (nav === this.nav) return

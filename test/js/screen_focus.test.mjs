@@ -252,6 +252,39 @@ describe("LvnScreen (2.4.3)", () => {
     h.updated()
     assert.equal(container.focusCalls, 2)
   })
+
+  test("a reconnect that leaves data-lvn-nav unchanged does not swallow the next navigation", () => {
+    const {container} = screenTree()
+    const h = hook(container)
+    h.mounted()
+
+    // Disconnect on the first screen; the join patch renders "0" again, so
+    // updated() is not called or sees no change. LiveView then calls
+    // reconnected().
+    h.disconnected()
+    h.updated()
+    h.reconnected()
+    assert.equal(container.focusCalls, 0)
+
+    container.setAttribute("data-lvn-nav", "1")
+    h.updated()
+    assert.equal(container.focusCalls, 1)
+  })
+
+  test("reconnected() after a join patch that changed the counter does not focus", () => {
+    const {container} = screenTree({"data-lvn-nav": "4"})
+    const h = hook(container)
+    h.mounted()
+    h.disconnected()
+    container.setAttribute("data-lvn-nav", "0")
+    h.updated()
+    h.reconnected()
+    assert.equal(container.focusCalls, 0)
+
+    container.setAttribute("data-lvn-nav", "1")
+    h.updated()
+    assert.equal(container.focusCalls, 1)
+  })
 })
 
 describe("prefersReducedMotion", () => {
@@ -280,5 +313,6 @@ describe("Hooks", () => {
     assert.equal(typeof Hooks.LvnScreen.mounted, "function")
     assert.equal(typeof Hooks.LvnScreen.updated, "function")
     assert.equal(typeof Hooks.LvnScreen.disconnected, "function")
+    assert.equal(typeof Hooks.LvnScreen.reconnected, "function")
   })
 })
