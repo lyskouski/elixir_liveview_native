@@ -101,6 +101,30 @@ defmodule LiveViewNative.UI.TemplateTest do
     end
   end
 
+  describe "random input" do
+    test "random markup fragments never raise" do
+      pieces =
+        ~w(< > / = " ' ! -- <! <!doctype & &lt; &#39; ; { } - \\ Column Text Button Bag) ++
+          [" ", "\n", "label", "disabled", "spacing", "n", "8", "1.5e400", "é", "</", "/>"]
+
+      :rand.seed(:exsss, {4, 0, 4})
+
+      for _ <- 1..3_000 do
+        input = Enum.map_join(1..:rand.uniform(16), fn _ -> Enum.random(pieces) end)
+
+        result =
+          try do
+            convert(input)
+          rescue
+            exception -> flunk("#{inspect(input)} raised #{Exception.message(exception)}")
+          end
+
+        assert match?({:ok, %Widget{}}, result) or match?({:error, [_ | _]}, result),
+               "unexpected result for #{inspect(input)}: #{inspect(result)}"
+      end
+    end
+  end
+
   describe "nesting" do
     test "a three-level template gives the matching tree" do
       assigns = %{}
@@ -530,6 +554,42 @@ defmodule LiveViewNative.UI.TemplateTest do
       assert {error.path, error.field, error.reason} == {[], :type, :parse_error}
       assert error.range != nil
       assert error.attribute == nil
+    end
+
+    test "content after a stray closing tag or /> at the top level is not dropped" do
+      for input <- [
+            "<Column></Column></Row><Text>lost</Text>",
+            "<Column></Column></Column>",
+            "<Column></Column>/>text",
+            "<Column><Text>a</Text></Column>\n</Column>\n"
+          ] do
+        assert {:error, [error]} = convert(input), "expected an error for #{inspect(input)}"
+        assert {error.path, error.field, error.reason} == {[], :type, :parse_error}
+        assert error.range != nil
+        assert String.starts_with?(error.message, "widget at path ")
+      end
+    end
+
+    test "markup that ends early gives a :parse_error" do
+      for input <- ["<Column>", "<Column", "<Column a=\"x", "<!-- c", "<Column><Text>a"] do
+        assert {:error, [error]} = convert(input), "expected an error for #{inspect(input)}"
+        assert error.reason == :parse_error
+      end
+    end
+
+    test "out-of-range numbers do not raise" do
+      big = String.duplicate("9", 400)
+      assert {:ok, bag} = convert(~s(<Bag n="#{big}" />))
+      assert bag.props.n == String.to_integer(big)
+
+      for {input, attribute} <- [
+            {~s(<Bag f="1.0e400" />), "f"},
+            {~s(<Bag n="1.0e400" />), "n"},
+            {~s(<Bag f="#{big}" />), "f"}
+          ] do
+        assert {:error, [error]} = convert(input), "expected an error for #{input}"
+        assert {error.reason, error.attribute} == {:invalid_attribute_value, attribute}
+      end
     end
 
     test "invalid UTF-8 and parser crashes give a :parse_error" do

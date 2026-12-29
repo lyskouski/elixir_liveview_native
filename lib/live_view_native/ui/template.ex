@@ -39,6 +39,9 @@ defmodule LiveViewNative.UI.Template do
     3. The markup is parsed with
        `LiveViewNative.Template.Parser.parse_document(markup, strip_comments: true)`.
        A parser error, or a crash inside the parser, gives one `:parse_error`.
+       So does markup the parser cannot read to the end, such as a stray
+       closing tag or `/>` after the root (`<Column></Column></Row>...`):
+       the content after it is never dropped silently.
     4. After comments and whitespace-only text are dropped, the document must
        hold exactly one element and no other text. Otherwise the result is
        one `:invalid_root` error.
@@ -152,6 +155,9 @@ defmodule LiveViewNative.UI.Template do
   @unsettable_types [:atom, :map, :list]
   @no_range [start: [line: 1, column: 1], end: [line: 1, column: 1]]
   @markup_preview 80
+  @end_marker_tag "LvnTemplateEndMarker7f3a9c"
+  @end_marker "<#{@end_marker_tag}/>"
+  @end_marker_node {@end_marker_tag, [], []}
 
   @typedoc "The machine-readable cause of an error made by this module."
   @type reason ::
@@ -337,10 +343,34 @@ defmodule LiveViewNative.UI.Template do
   # The parser has a few inputs without a matching clause (for example an
   # unterminated `<!doctype`). Those crashes become a `:parse_error`, so bad
   # template content never raises.
+  #
+  # At the top level the parser stops at a stray `</...>` or `/>` and returns
+  # `{:ok, nodes}` for what it read so far, silently dropping the rest (for
+  # example `<Column></Column></Row><Text>lost</Text>`). To detect this
+  # without changing the parser, an end marker element is appended to the
+  # markup. If the parser read the whole document, the marker is its last
+  # node and is removed; otherwise the markup is rejected. The marker comes
+  # after the markup, so parser ranges inside the markup are unchanged.
   defp do_parse(markup) do
-    case Parser.parse_document(markup, strip_comments: true) do
+    case Parser.parse_document(markup <> @end_marker, strip_comments: true) do
       {:ok, nodes} ->
-        {:ok, nodes}
+        case Enum.split(nodes, -1) do
+          {nodes, [@end_marker_node]} ->
+            {:ok, nodes}
+
+          _incomplete ->
+            {:error,
+             [
+               parse_error(
+                 "markup could not be parsed to the end: it has a closing tag or `/>` " <>
+                   "that matches no open element, or it ends inside a tag or doctype, " <>
+                   "and the content after that point would be lost; check that every " <>
+                   "tag is opened and closed once",
+                 @no_range,
+                 markup
+               )
+             ]}
+        end
 
       {:error, message, range} ->
         {:error,
@@ -546,11 +576,15 @@ defmodule LiveViewNative.UI.Template do
        when type in @unsettable_types or (is_tuple(type) and elem(type, 0) == :list),
        do: {:error, :unsettable}
 
+  # `Float.parse/1` raises `ArgumentError` for values outside the float range,
+  # such as "1.0e400" or a 400-digit integer, so those are rejected here.
   defp parse_float(value) do
     case Float.parse(value) do
       {float, ""} -> {:ok, float}
       _ -> :error
     end
+  rescue
+    ArgumentError -> :error
   end
 
   defp stringable?(value), do: is_atom(value) or is_binary(value) or is_number(value)
