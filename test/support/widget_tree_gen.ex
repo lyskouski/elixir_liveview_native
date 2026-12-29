@@ -264,6 +264,213 @@ defmodule LiveViewNative.UI.WidgetTreeGen do
        |> Enum.sum())
   end
 
+  # Core-widget trees (R-007). Only "Column", "Row", "Text" and "Button",
+  # each with a random subset of its declared props, so the trees pass
+  # `WidgetDef.validate_tree(tree, LiveViewNative.UI.Widgets.core())`. A
+  # "Button" always has a label and never has children. No widget has two
+  # adjacent text children in `core_trees/2` (edits in `core_pairs/2` may
+  # create them).
+
+  @core_types ["Column", "Row", "Text", "Button"]
+  @core_edit_kinds [:reorder, :remove, :insert, :text, :props, :id, :swap]
+  @core_labels ["Save", "Cancel", "+1", "-1", "Save & close", "<Next>", ~s("Quoted" it's)]
+  @core_texts ["Count: 0", "Hello", "a < b & c > d", ~s(say "hi"), " padded "]
+
+  @doc "Builds `count` valid core-widget trees from `seed`."
+  def core_trees(seed, count) do
+    {trees, _state} =
+      Enum.map_reduce(1..count, seed(seed), fn _, state -> core_tree(state) end)
+
+    trees
+  end
+
+  @doc "Builds `count` `{old, new}` pairs of valid core-widget trees from `seed`."
+  def core_pairs(seed, count) do
+    {pairs, _state} =
+      Enum.map_reduce(1..count, seed(seed), fn _, state ->
+        {old, state} = core_tree(state)
+        {new, state} = core_edit(old, state)
+        {{old, new}, state}
+      end)
+
+    pairs
+  end
+
+  @doc "A random valid core-widget tree whose root is a \"Column\" or a \"Row\"."
+  def core_tree(state) do
+    {type, state} = pick(["Column", "Row"], state)
+    {tree, state, _counter, _budget} = gen_core_widget(type, 0, state, 0, @max_nodes)
+    {tree, state}
+  end
+
+  defp gen_core_widget(type, depth, state, counter, budget) do
+    {keyed?, state} = chance(2, state)
+    {id, counter} = if keyed?, do: {"k#{counter}", counter + 1}, else: {nil, counter}
+    {props, state} = gen_core_props(type, state)
+    budget = budget - 1
+
+    {count, state} =
+      cond do
+        type == "Button" -> {0, state}
+        depth >= @max_depth or budget <= 0 -> {0, state}
+        true -> uniform0(5, state)
+      end
+
+    {children, state, counter, budget} =
+      Enum.reduce(1..count//1, {[], state, counter, budget}, fn
+        _, {_children, _state, _counter, budget} = acc when budget <= 0 ->
+          acc
+
+        _, {children, state, counter, budget} ->
+          after_text? = match?([text | _] when is_binary(text), children)
+
+          {child, state, counter, budget} =
+            gen_core_child(depth + 1, after_text?, state, counter, budget)
+
+          {[child | children], state, counter, budget}
+      end)
+
+    {%Widget{type: type, id: id, props: props, children: Enum.reverse(children)}, state, counter,
+     budget}
+  end
+
+  defp gen_core_child(depth, after_text?, state, counter, budget) do
+    {text?, state} = chance(3, state)
+
+    if text? and not after_text? do
+      {text, state} = gen_core_text(state)
+      {text, state, counter, budget - 1}
+    else
+      {type, state} = pick(@core_types, state)
+      gen_core_widget(type, depth, state, counter, budget)
+    end
+  end
+
+  defp gen_core_text(state) do
+    {fixed?, state} = chance(4, state)
+
+    if fixed? do
+      pick(@core_texts, state)
+    else
+      gen_text(state)
+    end
+  end
+
+  defp gen_core_props(type, state) do
+    keys = core_prop_keys(type)
+
+    {props, state} =
+      Enum.reduce(keys, {%{}, state}, fn key, {props, state} ->
+        {present?, state} = if key == :label, do: {true, state}, else: chance(2, state)
+
+        if present? do
+          {value, state} = core_prop_value(key, state)
+          {Map.put(props, key, value), state}
+        else
+          {props, state}
+        end
+      end)
+
+    {props, state}
+  end
+
+  defp core_prop_keys("Column"), do: [:spacing]
+  defp core_prop_keys("Row"), do: [:spacing]
+  defp core_prop_keys("Text"), do: [:font_size]
+  defp core_prop_keys("Button"), do: [:label, :disabled, :variant, :width]
+
+  defp core_prop_value(:spacing, state), do: uniform0(33, state)
+
+  defp core_prop_value(:font_size, state) do
+    {n, state} = :rand.uniform_s(33, state)
+    {n + 7, state}
+  end
+
+  defp core_prop_value(:label, state) do
+    {fixed?, state} = chance(2, state)
+
+    if fixed? do
+      pick(@core_labels, state)
+    else
+      {n, state} = :rand.uniform_s(50, state)
+      {"label #{n}", state}
+    end
+  end
+
+  defp core_prop_value(:disabled, state), do: chance(2, state)
+  defp core_prop_value(:variant, state), do: pick([:filled, :outlined], state)
+
+  defp core_prop_value(:width, state) do
+    {n, state} = :rand.uniform_s(400, state)
+    {float?, state} = chance(2, state)
+    {if(float?, do: n + 0.5, else: n), state}
+  end
+
+  defp core_edit(tree, state) do
+    {count, state} = :rand.uniform_s(5, state)
+
+    Enum.reduce(1..count, {tree, state}, fn _, {tree, state} ->
+      {kind, state} = pick(@core_edit_kinds, state)
+      core_edit_once(kind, tree, state)
+    end)
+  end
+
+  defp core_edit_once(:reorder, tree, state), do: edit_once(:reorder, tree, state)
+  defp core_edit_once(:remove, tree, state), do: edit_once(:remove, tree, state)
+  defp core_edit_once(:id, tree, state), do: edit_once(:id, tree, state)
+
+  defp core_edit_once(:text, tree, state) do
+    with_target(text_paths(tree), tree, state, fn path, tree, state ->
+      {text, state} = gen_core_text(state)
+      {update_at(tree, path, fn _old -> text end), state}
+    end)
+  end
+
+  defp core_edit_once(:insert, tree, state) do
+    targets = Enum.reject(widget_paths(tree), &(get_at(tree, &1).type == "Button"))
+
+    with_target(targets, tree, state, fn path, tree, state ->
+      %Widget{children: children} = get_at(tree, path)
+      {index, state} = uniform0(length(children) + 1, state)
+
+      {child, state, _counter, _budget} =
+        gen_core_child(@max_depth - 1, false, state, max_id(tree) + 1, 6)
+
+      {update_at(tree, path, &%{&1 | children: List.insert_at(&1.children, index, child)}), state}
+    end)
+  end
+
+  defp core_edit_once(:props, tree, state) do
+    with_target(widget_paths(tree), tree, state, fn path, tree, state ->
+      %Widget{type: type, props: props} = get_at(tree, path)
+      {key, state} = pick(core_prop_keys(type), state)
+      {remove?, state} = chance(2, state)
+
+      {props, state} =
+        if key != :label and Map.has_key?(props, key) and remove? do
+          {Map.delete(props, key), state}
+        else
+          {value, state} = core_prop_value(key, state)
+          {Map.put(props, key, value), state}
+        end
+
+      {update_at(tree, path, &%{&1 | props: props}), state}
+    end)
+  end
+
+  defp core_edit_once(:swap, tree, state) do
+    targets = Enum.filter(widget_paths(tree), &(get_at(tree, &1).type in ["Column", "Row"]))
+
+    with_target(targets, tree, state, fn path, tree, state ->
+      swap = fn
+        %Widget{type: "Column"} = w -> %{w | type: "Row"}
+        %Widget{type: "Row"} = w -> %{w | type: "Column"}
+      end
+
+      {update_at(tree, path, swap), state}
+    end)
+  end
+
   # Tree helpers.
 
   defp all_paths(tree), do: tree |> paths([]) |> Enum.map(fn {path, _node} -> path end)
