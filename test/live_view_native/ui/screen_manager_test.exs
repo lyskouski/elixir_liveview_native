@@ -535,4 +535,191 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
       assert List.last(callbacks()) == {:b, :on_enter}
     end
   end
+
+  describe "return_focus (R-063)" do
+    test "a pop returns the id recorded by the push it goes back over (2.4.3)" do
+      manager = manager_abc() |> ScreenManager.push(:b, return_focus: "open")
+      assert ScreenManager.return_focus(manager) == nil
+
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert name(manager) == :a
+      assert ScreenManager.return_focus(manager) == "open"
+    end
+
+    test "a -> b -> c with x and y: two pops return y, then x (2.4.3)" do
+      manager =
+        manager_abc()
+        |> ScreenManager.push(:b, return_focus: "x")
+        |> ScreenManager.push(:c, return_focus: "y")
+
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert name(manager) == :b
+      assert ScreenManager.return_focus(manager) == "y"
+
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert name(manager) == :a
+      assert ScreenManager.return_focus(manager) == "x"
+    end
+
+    test "is nil after new/0, add/2, push/3 without the option and switch_to/3" do
+      assert ScreenManager.return_focus(ScreenManager.new()) == nil
+
+      manager = manager_abc()
+      assert ScreenManager.return_focus(manager) == nil
+
+      {:ok, popped} = manager |> ScreenManager.push(:b, return_focus: "x") |> ScreenManager.pop()
+      assert ScreenManager.return_focus(popped) == "x"
+
+      assert popped |> ScreenManager.add(new!(Screens.Home)) |> ScreenManager.return_focus() ==
+               nil
+
+      assert popped |> ScreenManager.push(:b) |> ScreenManager.return_focus() == nil
+      assert popped |> ScreenManager.switch_to(:c) |> ScreenManager.return_focus() == nil
+
+      {:ok, without} = manager |> ScreenManager.push(:b) |> ScreenManager.pop()
+      assert ScreenManager.return_focus(without) == nil
+    end
+
+    test "switch_to/3 clears the recorded ids with the history" do
+      manager =
+        manager_abc()
+        |> ScreenManager.push(:b, return_focus: "x")
+        |> ScreenManager.push(:c, return_focus: "y")
+        |> ScreenManager.switch_to(:a)
+
+      assert ScreenManager.history(manager) == []
+      assert ScreenManager.pop(manager) == {:error, :empty_history}
+    end
+
+    test "history/1 still returns names only" do
+      manager =
+        manager_abc()
+        |> ScreenManager.push(:b, return_focus: "x")
+        |> ScreenManager.push(:c)
+
+      assert ScreenManager.history(manager) == [:a, :b]
+    end
+
+    test "a :return_focus that is not a string or nil raises ArgumentError naming the option" do
+      manager = manager_abc()
+
+      error =
+        assert_raise ArgumentError, fn ->
+          ScreenManager.push(manager, :b, return_focus: 1)
+        end
+
+      assert error.message =~ ":return_focus"
+      assert error.message =~ "got: 1"
+
+      assert ScreenManager.push(manager, :b, return_focus: nil) |> name() == :b
+    end
+
+    test "an unknown push/3 option still raises, and names the option" do
+      error =
+        assert_raise ArgumentError, fn ->
+          ScreenManager.push(manager_abc(), :b, bogus: true)
+        end
+
+      assert error.message =~ ":bogus"
+      assert error.message =~ "[:return_focus]"
+    end
+
+    test "switch_to/3 rejects :return_focus, because it clears the history" do
+      error =
+        assert_raise ArgumentError, fn ->
+          ScreenManager.switch_to(manager_abc(), :b, return_focus: "a")
+        end
+
+      assert error.message =~ "switch_to/3 got the unknown option :return_focus"
+    end
+
+    test "dispatch_event/3 records the pressed widget for a push, and back returns to it" do
+      manager = home_details() |> dispatch!("open")
+      assert name(manager) == :details
+      assert ScreenManager.return_focus(manager) == nil
+
+      manager = dispatch!(manager, "back")
+      assert name(manager) == :home
+      assert ScreenManager.return_focus(manager) == "open"
+    end
+
+    test "dispatch_event/3 with a {:noreply, screen} event keeps the return focus" do
+      manager = home_details() |> dispatch!("open") |> dispatch!("back")
+      assert ScreenManager.return_focus(manager) == "open"
+
+      # Home's "back" on an empty history is not a navigation either.
+      {:error, :empty_history, manager} =
+        ScreenManager.dispatch_event(manager, "back", press("back"))
+
+      assert ScreenManager.return_focus(manager) == "open"
+
+      # On :details, "inc" returns {:noreply, screen}; the push cleared the id.
+      manager = manager |> dispatch!("open") |> dispatch!("inc")
+      assert ScreenManager.return_focus(manager) == nil
+    end
+
+    test "return_focus/1 raises for a value that is not a manager" do
+      assert_raise ArgumentError,
+                   ~r/return_focus\/1 expects a %LiveViewNative\.UI\.ScreenManager\{\}/,
+                   fn ->
+                     ScreenManager.return_focus(%{})
+                   end
+    end
+  end
+
+  describe "navigations/1 (R-063)" do
+    test "is 0 after new/0 and add/2" do
+      assert ScreenManager.navigations(ScreenManager.new()) == 0
+      assert ScreenManager.navigations(manager_abc()) == 0
+    end
+
+    test "goes up by one for each push, switch_to and successful pop" do
+      manager = manager_abc() |> ScreenManager.push(:b)
+      assert ScreenManager.navigations(manager) == 1
+
+      manager = ScreenManager.switch_to(manager, :c)
+      assert ScreenManager.navigations(manager) == 2
+
+      manager = ScreenManager.push(manager, :a)
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert ScreenManager.navigations(manager) == 4
+
+      # A failed pop changes nothing.
+      assert ScreenManager.pop(manager) == {:error, :empty_history}
+      assert ScreenManager.navigations(manager) == 4
+
+      # add/2 of a later screen is not a navigation.
+      assert manager |> ScreenManager.add(new!(Screens.Home)) |> ScreenManager.navigations() == 4
+    end
+
+    test "dispatch_event/3 counts only navigations" do
+      manager = home_details()
+
+      manager = dispatch!(manager, "open")
+      assert ScreenManager.navigations(manager) == 1
+
+      manager = dispatch!(manager, "inc")
+      assert ScreenManager.navigations(manager) == 1
+
+      manager = dispatch!(manager, "back")
+      assert ScreenManager.navigations(manager) == 2
+      assert ScreenManager.return_focus(manager) == "open"
+
+      # "back" on an empty history: {:error, :empty_history, m} with the
+      # counter and the return focus unchanged.
+      assert {:error, :empty_history, after_pop} =
+               ScreenManager.dispatch_event(manager, "back", press("back"))
+
+      assert ScreenManager.navigations(after_pop) == 2
+      assert ScreenManager.return_focus(after_pop) == "open"
+    end
+
+    test "navigations/1 raises for a value that is not a manager" do
+      assert_raise ArgumentError,
+                   ~r/navigations\/1 expects a %LiveViewNative\.UI\.ScreenManager\{\}/,
+                   fn ->
+                     ScreenManager.navigations(:nope)
+                   end
+    end
+  end
 end

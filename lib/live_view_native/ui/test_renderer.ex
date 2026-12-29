@@ -52,7 +52,8 @@ defmodule LiveViewNative.UI.TestRenderer do
   (1.4.1, 1.4.3, 1.4.4, 1.4.10, 1.4.11, 2.4.7) do not apply, because the test
   renderer produces no visual output; each platform renderer must meet them.
   Status announcements (4.1.3) are not encoded in ops and belong to the
-  platform renderers and R-063.
+  platform renderers; on the Web, `LiveViewNative.UI.ScreenHost`
+  announces screen switches.
 
   ## Examples
 

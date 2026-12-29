@@ -117,21 +117,86 @@ defmodule LiveViewNative.UI.ScreenHost do
   value), an unknown screen name, a switch to the current screen, or a
   navigation helper called on a socket without a screen manager.
 
+  ## Focus and announcements
+
+  A switch removes the focused button with the old screen. So that
+  keyboard and screen reader users keep their place, the host renders the
+  current screen inside a focus container and adds a live region next to
+  it, both inside the `.lvn-app` wrapper (docs/adr/R-063.md):
+
+      <div class="lvn-app" ...>
+        <div class="lvn-screen" id="lvn-screen" phx-hook="LvnScreen" tabindex="-1"
+             data-lvn-screen="home" data-lvn-nav="2" data-lvn-focus="open">
+          ...the current screen's widgets...
+        </div>
+        <div class="lvn-visually-hidden" id="lvn-announcer" role="status"
+             aria-live="polite" aria-atomic="true">Home</div>
+      </div>
+
+    * `data-lvn-nav` is `LiveViewNative.UI.ScreenManager.navigations/1`.
+      It is `0` on mount and goes up by one after every successful push,
+      switch and pop, whether a screen event or `push_screen/2`,
+      `switch_screen/2` or `pop_screen/1` caused it. No other render
+      changes it.
+    * `data-lvn-focus` is present only after a pop, and names the widget
+      that opened the screen just left
+      (`LiveViewNative.UI.ScreenManager.return_focus/1`). A push from
+      `push_screen/2` records no widget, so its pop has no
+      `data-lvn-focus`.
+    * The live region is empty after mount, and holds the current screen's
+      title after each navigation. It stays the same element across
+      switches, so screen readers announce the new text politely
+      (WCAG 4.1.3). Give consecutive screens distinct titles: a title that
+      does not change is not announced again.
+
+  The `LvnScreen` hook in `priv/static/live_view_native_ui.js` moves focus
+  when `data-lvn-nav` changes: to the element named by `data-lvn-focus`
+  when it is inside the container and enabled, otherwise to the container
+  itself. After a push or a switch the next Tab reaches the new screen's
+  first control; after "back" focus is on the button that opened the
+  screen (WCAG 2.4.3). The hook does not move focus on page load, on an
+  event that does not navigate, on "back" from the first screen, or right
+  after a LiveView reconnect. Register it together with `LvnHotkeys`:
+
+      import {Hooks as LvnUiHooks} from "../../deps/live_view_native/priv/static/live_view_native_ui.js"
+
+      let liveSocket = new LiveSocket("/live", Socket, {hooks: {...LvnUiHooks}})
+
+  `LvnUiHooks` holds both `LvnHotkeys` and `LvnScreen`. Without the hook
+  the announcement still works, because it is server-rendered, but focus
+  falls to `<body>` on every switch, which fails WCAG 2.4.3.
+
+  With `prefers-reduced-motion: reduce`, the stylesheet turns off every
+  animation and transition under `.lvn-app`. Focus never waits for an
+  animation. Screen transitions (R-016) must be styled under `.lvn-app`
+  so that this rule covers them.
+
+  One screen host per page is supported: the ids `lvn-screen` and
+  `lvn-announcer` are fixed.
+
   ## Accessibility
 
     * Only the current screen exists in the DOM. There is no `hidden`,
       `aria-hidden` or `inert` subtree, so neither Tab nor a screen reader
       can reach a screen that is not shown (WCAG 1.3.1, 2.4.3).
-    * The host adds no element, attribute, `tabindex`, key handler, CSS or
-      inline style. Roles, names, states, keyboard behaviour, contrast and
-      reflow are those of `LiveViewNative.UI.App` and
+    * The host adds the focus container and the live region described in
+      "Focus and announcements", and nothing else: no key handler and no
+      inline style. The container has `tabindex="-1"`, so it is a focus
+      target for script but not a Tab stop, and it has no `role` and no
+      name, so the title is spoken once, by the live region. Roles,
+      names, states, keyboard behaviour, contrast and reflow of the
+      widgets are those of `LiveViewNative.UI.App` and
       `LiveViewNative.UI.HTMLRenderer` (WCAG 1.3.1, 1.4.x, 2.1.1, 2.1.2,
       4.1.2). Tab order is the screen tree's pre-order.
+    * Focus moves to the new screen on push and switch, and returns to
+      the opener on pop, including a pop by hotkey (WCAG 2.4.3).
+    * Each switch announces the new screen's title (WCAG 4.1.3).
+    * The live region is hidden with the clip pattern of
+      `.lvn-visually-hidden`, not with `display: none`, so screen readers
+      still read it. The container's focus outline is removed because it
+      is not a control; every control keeps its focus indicator
+      (WCAG 2.4.7).
     * The page title follows the current screen (WCAG 2.4.2).
-    * **Known gap:** when the screen changes, focus is not moved to the
-      new screen and its title is not announced. The focused button is
-      removed, so browsers put focus on `<body>`, and screen readers say
-      nothing about the change (WCAG 2.4.3, 4.1.3). R-063 fixes this.
   """
 
   alias LiveViewNative.UI.{Screen, ScreenManager}
@@ -165,6 +230,7 @@ defmodule LiveViewNative.UI.ScreenHost do
 
     quote do
       use LiveViewNative.UI.App, unquote(app_opts)
+      @lvn_ui_inner_wrap {LiveViewNative.UI.ScreenHost, :__wrap_screen__}
       @lvn_ui_screen_host %{screens: unquote(screens)}
       require Phoenix.LiveView
       Phoenix.LiveView.on_mount({LiveViewNative.UI.ScreenHost, :mount})
@@ -246,6 +312,50 @@ defmodule LiveViewNative.UI.ScreenHost do
   def __widget_tree__(assigns) do
     %Screen{module: module, assigns: screen_assigns} = current_screen(assigns)
     module.render(screen_assigns)
+  end
+
+  @doc false
+  # Called by `LiveViewNative.UI.App.__render__/2` through
+  # `@lvn_ui_inner_wrap` (docs/adr/R-063.md, Decision 1). Puts the current
+  # screen's HTML in the focus container and adds the live region next to
+  # it, both inside the `.lvn-app` wrapper.
+  @spec __wrap_screen__(iodata(), map()) :: iodata()
+  def __wrap_screen__(html, assigns) do
+    manager = manager!(assigns, :render)
+    %Screen{name: name, title: title} = ScreenManager.current(manager)
+    navigations = ScreenManager.navigations(manager)
+
+    focus =
+      case ScreenManager.return_focus(manager) do
+        id when is_binary(id) and id != "" -> [{"data-lvn-focus", id}]
+        _ -> []
+      end
+
+    attributes =
+      Phoenix.HTML.attributes_escape(
+        [
+          class: "lvn-screen",
+          id: "lvn-screen",
+          "phx-hook": "LvnScreen",
+          tabindex: "-1",
+          "data-lvn-screen": Atom.to_string(name),
+          "data-lvn-nav": Integer.to_string(navigations)
+        ] ++ focus
+      )
+
+    announcement = if navigations == 0, do: "", else: title
+
+    [
+      "<div",
+      Phoenix.HTML.safe_to_string(attributes),
+      ">",
+      html,
+      "</div>",
+      ~s(<div class="lvn-visually-hidden" id="lvn-announcer" role="status" ),
+      ~s(aria-live="polite" aria-atomic="true">),
+      announcement |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string(),
+      "</div>"
+    ]
   end
 
   @doc false

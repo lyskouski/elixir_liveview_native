@@ -45,6 +45,30 @@ defmodule LiveViewNative.UI.ScreenManager do
   goes back exactly one step. There is one state per screen name: a screen
   visited twice shares its assigns between the visits.
 
+  ## Return focus and the navigation counter
+
+  `push/3` accepts `return_focus: id`, the id of the widget that should
+  get focus when the user comes back to the current screen. It is stored
+  with the history entry. After `pop/1`, `return_focus/1` returns the id
+  recorded for the step just popped. After `push/3`, `switch_to/3` and
+  `add/2` it returns `nil`, and `switch_to/3` clears the recorded ids
+  together with the history. `dispatch_event/3` records the event's
+  `widget_id` for a `{:push, name, screen}` request, so "back" returns
+  focus to the widget that opened the screen.
+
+      manager = ScreenManager.push(manager, :details, return_focus: "open")
+      {:ok, manager} = ScreenManager.pop(manager)
+      ScreenManager.return_focus(manager)
+      #=> "open"
+
+  `switch_to/3` does not accept `:return_focus`: it clears the history,
+  so there is no step to come back to.
+
+  `navigations/1` counts successful `push/3`, `switch_to/3` and `pop/1`
+  calls. It is `0` after `new/0` and `add/2`.
+  `LiveViewNative.UI.ScreenHost` renders both values so that the browser
+  can move focus after a switch (docs/adr/R-063.md).
+
   ## Events
 
   `dispatch_event/3` routes a `%LiveViewNative.UI.Event{}` to the current
@@ -52,7 +76,7 @@ defmodule LiveViewNative.UI.ScreenManager do
   applies any navigation request the screen made:
 
       {:noreply, screen}           -> {:ok, manager}, same current screen
-      {:push, name, screen}        -> {:ok, push(manager, name)}
+      {:push, name, screen}        -> {:ok, push(manager, name, return_focus: event.widget_id)}
       {:switch_to, name, screen}   -> {:ok, switch_to(manager, name)}
       {:pop, screen}               -> {:ok, manager} after pop/1, or
                                       {:error, :empty_history, manager}
@@ -78,8 +102,9 @@ defmodule LiveViewNative.UI.ScreenManager do
   Programming mistakes raise `ArgumentError` with a message that names the
   problem: a value that is not a manager or not a screen, a duplicate
   screen name, an unknown screen name (the message lists the added
-  names), a switch to the current screen, an unknown option, and a
-  non-atom name given to `has_screen?/2`. An exception raised by a screen
+  names), a switch to the current screen, an unknown option, a
+  `:return_focus` that is neither a string nor `nil`, and a non-atom name
+  given to `has_screen?/2`. An exception raised by a screen
   callback propagates unchanged. Because the module is pure, the manager
   the caller holds is unchanged in every error case.
 
@@ -96,8 +121,11 @@ defmodule LiveViewNative.UI.ScreenManager do
 
   The manager renders nothing and handles no keyboard input. It keeps
   each screen's title unchanged, so the host can use it as the page title
-  and announce it (WCAG 2.4.2). `to.on_enter/1` is always the last
-  callback of a switch, which is where focus can move (R-063). Hotkeys
+  and announce it (WCAG 2.4.2, 4.1.3). It records, for each step back,
+  the widget that should get focus again (`return_focus/1`), and counts
+  navigations (`navigations/1`). `LiveViewNative.UI.ScreenHost` renders
+  both, and its browser hook moves focus after the page is patched
+  (WCAG 2.4.3). Hotkeys
   such as "back" are bound by the host (R-014); because `pop/1` does not
   raise on an empty history, such a hotkey pressed on the first screen
   cannot crash the host.
@@ -105,17 +133,26 @@ defmodule LiveViewNative.UI.ScreenManager do
 
   alias LiveViewNative.UI.{Event, Screen}
 
-  @allowed_opts []
+  @push_opts [:return_focus]
+  @switch_to_opts []
 
-  defstruct screens: %{}, order: [], current: nil, history: []
+  defstruct screens: %{},
+            order: [],
+            current: nil,
+            history: [],
+            return_focus: nil,
+            navigations: 0
 
-  # `history` is kept newest first; `history/1` returns it oldest first.
+  # `history` is kept newest first as `{name, return_focus}` entries;
+  # `history/1` returns the names oldest first.
   @typedoc "A screen manager. Use the functions of this module to read it."
   @opaque t :: %__MODULE__{
             screens: %{atom() => Screen.t()},
             order: [atom()],
             current: atom() | nil,
-            history: [atom()]
+            history: [{atom(), String.t() | nil}],
+            return_focus: String.t() | nil,
+            navigations: non_neg_integer()
           }
 
   @doc """
@@ -163,7 +200,9 @@ defmodule LiveViewNative.UI.ScreenManager do
               "screen names must be unique, added screens: #{inspect(manager.order)}"
     end
 
-    manager = %{manager | order: manager.order ++ [name]}
+    # Adding a screen is not a navigation: the counter stays, and the
+    # return focus of an earlier pop is dropped (docs/adr/R-063.md).
+    manager = %{manager | order: manager.order ++ [name], return_focus: nil}
 
     if manager.current == nil do
       {nil, screen} = Screen.switch(nil, screen)
@@ -198,7 +237,7 @@ defmodule LiveViewNative.UI.ScreenManager do
   def switch_to(manager, name, opts \\ [])
 
   def switch_to(%__MODULE__{} = manager, name, opts) do
-    check_opts!(:switch_to, opts)
+    check_opts!(:switch_to, opts, @switch_to_opts)
     target = fetch_screen!(manager, :switch_to, name)
     %{navigate(manager, target) | history: []}
   end
@@ -213,18 +252,33 @@ defmodule LiveViewNative.UI.ScreenManager do
   `pop/1` goes back to the recorded screen.
 
       manager = LiveViewNative.UI.ScreenManager.push(manager, :details)
+      manager = LiveViewNative.UI.ScreenManager.push(manager, :details, return_focus: "open")
 
-  Raises `ArgumentError` in the same cases as `switch_to/3`.
+  Options:
+
+    * `:return_focus` - the id of the widget to focus when `pop/1` comes
+      back to the current screen, or `nil` (the default). Read it after
+      that pop with `return_focus/1`.
+
+  Raises `ArgumentError` in the same cases as `switch_to/3`, and when
+  `:return_focus` is neither a string nor `nil`.
   """
   @spec push(t(), atom(), keyword()) :: t()
   def push(manager, name, opts \\ [])
 
   def push(%__MODULE__{} = manager, name, opts) do
-    check_opts!(:push, opts)
+    check_opts!(:push, opts, @push_opts)
+    return_focus = Keyword.get(opts, :return_focus)
+
+    unless is_nil(return_focus) or is_binary(return_focus) do
+      raise ArgumentError,
+            "push/3 expects :return_focus to be a string or nil, got: #{inspect(return_focus)}"
+    end
+
     target = fetch_screen!(manager, :push, name)
     previous = manager.current
     manager = navigate(manager, target)
-    %{manager | history: [previous | manager.history]}
+    %{manager | history: [{previous, return_focus} | manager.history]}
   end
 
   def push(manager, _name, _opts), do: raise_manager!(:push, 3, manager)
@@ -234,7 +288,9 @@ defmodule LiveViewNative.UI.ScreenManager do
   switches to that screen.
 
   Returns `{:ok, manager}`, or `{:error, :empty_history}` when there is no
-  history. In that case no callback runs.
+  history. In that case no callback runs. After a successful pop,
+  `return_focus/1` returns the `:return_focus` given to the `push/3` that
+  recorded this step.
 
       iex> LiveViewNative.UI.ScreenManager.pop(LiveViewNative.UI.ScreenManager.new())
       {:error, :empty_history}
@@ -244,9 +300,9 @@ defmodule LiveViewNative.UI.ScreenManager do
   @spec pop(t()) :: {:ok, t()} | {:error, :empty_history}
   def pop(%__MODULE__{history: []}), do: {:error, :empty_history}
 
-  def pop(%__MODULE__{history: [name | rest]} = manager) do
+  def pop(%__MODULE__{history: [{name, return_focus} | rest]} = manager) do
     target = Map.fetch!(manager.screens, name)
-    {:ok, %{navigate(manager, target) | history: rest}}
+    {:ok, %{navigate(manager, target) | history: rest, return_focus: return_focus}}
   end
 
   def pop(manager), do: raise_manager!(:pop, 1, manager)
@@ -281,7 +337,7 @@ defmodule LiveViewNative.UI.ScreenManager do
         {:ok, store(manager, screen)}
 
       {:push, name, screen} ->
-        {:ok, manager |> store(screen) |> push(name)}
+        {:ok, manager |> store(screen) |> push(name, return_focus: event.widget_id)}
 
       {:switch_to, name, screen} ->
         {:ok, manager |> store(screen) |> switch_to(name)}
@@ -339,24 +395,56 @@ defmodule LiveViewNative.UI.ScreenManager do
 
   """
   @spec history(t()) :: [atom()]
-  def history(%__MODULE__{history: history}), do: Enum.reverse(history)
+  def history(%__MODULE__{history: history}) do
+    history |> Enum.reverse() |> Enum.map(&elem(&1, 0))
+  end
+
   def history(manager), do: raise_manager!(:history, 1, manager)
+
+  @doc """
+  Returns the id of the widget to focus after the last navigation, or
+  `nil`.
+
+  It is the `:return_focus` recorded by the `push/3` whose step the last
+  `pop/1` went back over. It is `nil` after `new/0`, `add/2`, `push/3` and
+  `switch_to/3`, and after popping a step recorded without the option.
+
+      iex> LiveViewNative.UI.ScreenManager.return_focus(LiveViewNative.UI.ScreenManager.new())
+      nil
+
+  """
+  @spec return_focus(t()) :: String.t() | nil
+  def return_focus(%__MODULE__{return_focus: return_focus}), do: return_focus
+  def return_focus(manager), do: raise_manager!(:return_focus, 1, manager)
+
+  @doc """
+  Returns how many successful `push/3`, `switch_to/3` and `pop/1` calls
+  the manager went through. `add/2` and a pop on an empty history do not
+  count.
+
+      iex> LiveViewNative.UI.ScreenManager.navigations(LiveViewNative.UI.ScreenManager.new())
+      0
+
+  """
+  @spec navigations(t()) :: non_neg_integer()
+  def navigations(%__MODULE__{navigations: navigations}), do: navigations
+  def navigations(manager), do: raise_manager!(:navigations, 1, manager)
 
   # Private helpers
 
-  defp check_opts!(fun, opts) do
+  defp check_opts!(fun, opts, allowed) do
     unless is_list(opts) and Keyword.keyword?(opts) do
       raise ArgumentError, "#{fun}/3 expects a keyword list of options, got: #{inspect(opts)}"
     end
 
-    case Keyword.keys(opts) -- @allowed_opts do
+    case Keyword.keys(opts) -- allowed do
       [] ->
         :ok
 
       [key | _] ->
         raise ArgumentError,
               "#{fun}/3 got the unknown option #{inspect(key)}, allowed options are: " <>
-                inspect(@allowed_opts)
+                inspect(allowed)
     end
   end
 
@@ -379,7 +467,8 @@ defmodule LiveViewNative.UI.ScreenManager do
   end
 
   # Switches from the current screen to `target` and stores both structs.
-  # The caller sets the history.
+  # Counts the navigation and clears the return focus. The caller sets the
+  # history, and `pop/1` sets the return focus again.
   defp navigate(manager, target) do
     from = Map.fetch!(manager.screens, manager.current)
     {from, to} = Screen.switch(from, target)
@@ -389,7 +478,13 @@ defmodule LiveViewNative.UI.ScreenManager do
       |> Map.put(from.name, from)
       |> Map.put(to.name, to)
 
-    %{manager | screens: screens, current: to.name}
+    %{
+      manager
+      | screens: screens,
+        current: to.name,
+        return_focus: nil,
+        navigations: manager.navigations + 1
+    }
   end
 
   defp raise_manager!(fun, arity, value) do

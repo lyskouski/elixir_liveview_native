@@ -193,6 +193,10 @@ defmodule LiveViewNative.UI.App do
 
       let liveSocket = new LiveSocket("/live", Socket, {hooks: {...LvnUiHooks}})
 
+  The spread registers both hooks of the file: `LvnHotkeys` and
+  `LvnScreen`, which moves focus when a `LiveViewNative.UI.ScreenHost`
+  switches screens. Apps that list hooks one by one must add both.
+
   Without a bundler, serve the file (see "Serving the stylesheet") and
   `import` it from an `app.js` loaded with `type="module"`. If the hook is
   not registered, the hint and `aria-keyshortcuts` still show, but keys do
@@ -235,7 +239,8 @@ defmodule LiveViewNative.UI.App do
         from: {:live_view_native, "priv/static"},
         only: ~w(live_view_native_ui.css live_view_native_ui.js)
 
-  `live_view_native_ui.js` is the hotkey hook (see "Hotkeys"); list it only
+  `live_view_native_ui.js` holds the hotkey and screen focus hooks (see
+  "Hotkeys"); list it only
   if you load it from this path instead of bundling it. `only:` matches
   whole file names, so each file must be listed. Link the stylesheet in
   your root layout with `stylesheet/1`:
@@ -299,11 +304,14 @@ defmodule LiveViewNative.UI.App do
     * Hotkeys for a Mac browser (`⌘` instead of `Ctrl`), non-US keyboard
       layouts for digit and punctuation hotkeys, native desktop menu
       accelerators and clashes with OS and screen reader keys: R-064.
-      Announcing a triggered action: R-063.
-    * **Status messages (4.1.3)** are not applicable: there are no live
-      regions. Announcements come in R-063.
-    * Keeping focus when the focused element moves,
-      is disabled or is removed: R-063. `assert_accessible/1`
+      Announcing a triggered action: no roadmap item covers this yet.
+    * **Status messages (4.1.3)** are not applicable to a plain App: it
+      renders no live region. `LiveViewNative.UI.ScreenHost` adds one
+      that announces screen switches.
+    * Keeping focus when the focused element moves, is disabled or is
+      removed inside one screen: no roadmap item covers this yet. Focus on
+      a screen switch is handled by `LiveViewNative.UI.ScreenHost`.
+      `assert_accessible/1`
       (`LiveViewNative.UI.Test`) checks role, name, reach and hotkeys in
       tests.
       Landmarks and the page `lang` in `Scaffold` and app layouts: R-030.
@@ -405,12 +413,28 @@ defmodule LiveViewNative.UI.App do
     # as `module.keymap/1` and is not the callback.
     keymap? = Module.defines?(env.module, {:keymap, 1}, :def)
 
+    # Internal extension point (docs/adr/R-063.md, Decision 3): a module
+    # such as `LiveViewNative.UI.ScreenHost` sets `@lvn_ui_inner_wrap` to
+    # `{module, function}`, and `__render__/2` passes the widget HTML
+    # through `module.function(html, assigns)` before `wrap/2`.
+    inner_wrap = Module.get_attribute(env.module, :lvn_ui_inner_wrap)
+
+    unless is_nil(inner_wrap) or
+             match?({m, f} when is_atom(m) and is_atom(f), inner_wrap) do
+      raise ArgumentError,
+            "@lvn_ui_inner_wrap in #{inspect(env.module)} must be nil or " <>
+              "{module, function}, got: #{inspect(inner_wrap)}"
+    end
+
     quote generated: true do
       @doc false
       Kernel.def(__lvn_ui_app__(), do: @lvn_ui_app)
 
       @doc false
       Kernel.def(__lvn_ui_has_keymap__(), do: unquote(keymap?))
+
+      @doc false
+      Kernel.def(__lvn_ui_inner_wrap__(), do: unquote(Macro.escape(inner_wrap)))
 
       @doc false
       Kernel.def(render(assigns), do: LiveViewNative.UI.App.__render__(__MODULE__, assigns))
@@ -529,8 +553,15 @@ defmodule LiveViewNative.UI.App do
     {filled, keymap} = current_tree!(module, assigns)
 
     case HTMLRenderer.render(filled, keymap: keymap) do
-      {:ok, state} -> wrap(HTMLRenderer.html(state), keymap)
+      {:ok, state} -> state |> HTMLRenderer.html() |> inner_wrap(module, assigns) |> wrap(keymap)
       {:error, errors} -> raise RenderError, module: module, errors: errors
+    end
+  end
+
+  defp inner_wrap(html, module, assigns) do
+    case module.__lvn_ui_inner_wrap__() do
+      nil -> html
+      {mod, fun} -> apply(mod, fun, [html, assigns])
     end
   end
 
