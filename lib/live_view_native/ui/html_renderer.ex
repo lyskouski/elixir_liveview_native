@@ -31,8 +31,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-button--filled` and `lvn-button--outlined`.
 
     * **Attributes** come in a fixed order, `id`, `class`, `type`,
-      `disabled`, `style`, each only when present. Values are double-quoted.
-      `disabled` is written as the bare word.
+      `disabled`, `style`, `phx-click`, `phx-value-lvn_widget`,
+      `phx-value-lvn_event`, each only when present. Values are
+      double-quoted. `disabled` is written as the bare word.
     * **`id`:** a widget's non-nil `id` becomes the `id` attribute, without a
       prefix. Unkeyed widgets get no `id`.
     * **Text nodes** are emitted exactly as given, untrimmed. No whitespace
@@ -45,7 +46,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       the user's text size.
     * **Defaults** are applied before rendering, so a `Button` without
       `:variant` gets `lvn-button--filled`.
-    * **Events** are ignored and emit no attributes (roadmap item R-009).
+    * **Events.** An enabled `Button` with a bound `on_press` handler gets
+      `phx-click="<handler>" phx-value-lvn_widget="<id>"
+      phx-value-lvn_event="on_press"`, which is the wire format of
+      `LiveViewNative.UI.Event`. A disabled `Button` gets no `phx-*`
+      attribute. Only `phx-click` is emitted: it fires on pointer up and on
+      Enter and Space of the native `<button>`. No key, mouse-down, pointer
+      or touch binding and no `tabindex` is ever added. See
+      `docs/adr/R-009.md`.
+    * **A widget with events must have an `id`,** because events find their
+      widget by id. A widget with a non-empty `events` map and `id: nil` is
+      rejected with `:missing_id`.
     * **A `Button` must have no children.** Its visible text is its `label`,
       which is also its accessible name. A `Button` with any child is
       rejected with `:children_not_allowed`.
@@ -97,7 +108,12 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * **Keyboard (2.1.1, 2.1.2).** Every enabled `Button` is a native
       `<button type="button">`: it is in the tab order and activates with
       Enter and Space without script. No `tabindex` and no key handlers are
-      emitted, so nothing can trap focus.
+      emitted, so nothing can trap focus. A bound `on_press` uses only
+      `phx-click`, which the browser fires for Enter and Space too, and which
+      fires on pointer up, so a press can be cancelled (2.5.2). Binding adds
+      no `role` or `aria-*` attribute and does not change the button's text.
+      A disabled button emits no `phx-*` attribute, and its events are also
+      rejected on the server (`LiveViewNative.UI.Event`).
     * **Meaningful order (1.3.2, 2.4.3).** Document order, and so tab order,
       is the widget tree's pre-order.
     * **Focus visible, contrast, not color alone, resize and reflow (2.4.7,
@@ -149,9 +165,21 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           message: String.t()
         }
 
+  @typedoc "Returned for a widget that has events but no `id`."
+  @type missing_id_error :: %{
+          path: Widget.path(),
+          field: :events,
+          reason: :missing_id,
+          message: String.t()
+        }
+
   @typedoc "A `render/2` error."
   @type render_error ::
-          Widget.error() | WidgetDef.error() | blank_label_error() | children_error()
+          Widget.error()
+          | WidgetDef.error()
+          | blank_label_error()
+          | children_error()
+          | missing_id_error()
 
   @typedoc "Returned by `apply_ops/2` when the ops apply but leave an invalid tree."
   @type invalid_tree_error :: %{
@@ -167,20 +195,26 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @stylesheet "priv/static/live_view_native_ui.css"
 
+  # The Web binding for each declared event of a core widget.
+  @dom_bindings %{{"Button", :on_press} => :"phx-click"}
+
   @doc """
   Renders `tree` from scratch and returns a new state.
 
   `opts` must be `[]`; this renderer takes no options. The tree is checked
   with `LiveViewNative.UI.WidgetDef.validate_tree/2` against
   `LiveViewNative.UI.Widgets.core/0`, then every `Button` is checked for
-  a blank `label` and for children.
+  a blank `label` and for children, and every widget with events for an
+  `id`.
 
   Returns `{:ok, state}`, whose tree is `tree` as given, or
-  `{:error, errors}`: the `validate_tree/2` errors unchanged, or the
-  `Button` errors in pre-order: `%{path: path, field: :props, reason:
-  :blank_label, prop: :label, message: message}` for a `label` that is
-  empty or only whitespace, then `%{path: path, field: :children, reason:
-  :children_not_allowed, message: message}` for a `Button` with children.
+  `{:error, errors}`: the `validate_tree/2` errors unchanged, or these
+  errors in pre-order, per node in this order: `%{path: path, field:
+  :props, reason: :blank_label, prop: :label, message: message}` for a
+  `Button` `label` that is empty or only whitespace, `%{path: path, field:
+  :children, reason: :children_not_allowed, message: message}` for a
+  `Button` with children, and `%{path: path, field: :events, reason:
+  :missing_id, message: message}` for a widget with events and no `id`.
   Raises `ArgumentError` for any `opts` other than `[]`.
   """
   @impl LiveViewNative.UI.Renderer
@@ -255,15 +289,43 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp validate(tree) do
     with {:ok, filled} <- WidgetDef.validate_tree(tree, Widgets.core()) do
-      case filled |> button_errors([], []) |> Enum.reverse() do
+      case filled |> node_errors([], []) |> Enum.reverse() do
         [] -> {:ok, filled}
         errors -> {:error, errors}
       end
     end
   end
 
-  # Collects the errors of every `Button`, prepended to `acc`: a blank
-  # label (no accessible name, WCAG 4.1.2) and then children (WCAG 2.5.3).
+  # Collects the errors of every node in pre-order, prepended to `acc`. Per
+  # node: the `Button` checks, then `:missing_id`, then the children.
+  defp node_errors(%Widget{} = widget, path, acc) do
+    acc = button_errors(widget, path, acc)
+
+    acc =
+      if map_size(widget.events) > 0 and is_nil(widget.id) do
+        error = %{
+          path: path,
+          field: :events,
+          reason: :missing_id,
+          message:
+            "a widget with events must have an id, because events find their widget by " <>
+              "id; set :id"
+        }
+
+        [error | acc]
+      else
+        acc
+      end
+
+    widget.children
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn {child, i}, acc -> node_errors(child, path ++ [i], acc) end)
+  end
+
+  defp node_errors(_text, _path, acc), do: acc
+
+  # The errors of one `Button`, prepended to `acc`: a blank label (no
+  # accessible name, WCAG 4.1.2) and then children (WCAG 2.5.3).
   defp button_errors(%Widget{type: "Button", props: props, children: children}, path, acc) do
     acc =
       if String.trim(props.label) == "" do
@@ -300,13 +362,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     end
   end
 
-  defp button_errors(%Widget{children: children}, path, acc) do
-    children
-    |> Enum.with_index()
-    |> Enum.reduce(acc, fn {child, i}, acc -> button_errors(child, path ++ [i], acc) end)
-  end
-
-  defp button_errors(_text, _path, acc), do: acc
+  defp button_errors(_widget, _path, acc), do: acc
 
   defp invalid_tree([first | _] = errors) do
     %{
@@ -337,13 +393,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   end
 
   defp render_node(%Widget{type: "Button", props: props} = widget) do
-    attrs = [
-      id: widget.id,
-      class: "lvn-button lvn-button--#{props.variant}",
-      type: "button",
-      disabled: props.disabled,
-      style: style("width", props[:width])
-    ]
+    attrs =
+      [
+        id: widget.id,
+        class: "lvn-button lvn-button--#{props.variant}",
+        type: "button",
+        disabled: props.disabled,
+        style: style("width", props[:width])
+      ] ++ event_attrs(widget, :on_press, props.disabled)
 
     ["<button", attrs(attrs), ">", escape(props.label), "</button>"]
   end
@@ -359,6 +416,25 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       tag,
       ">"
     ]
+  end
+
+  # The `phx-*` attributes for one bound event, or none when the event is
+  # unbound or the widget is disabled. Only `phx-click` is ever emitted: it
+  # fires on pointer up and on Enter and Space of a native `<button>`, so
+  # keyboard and pointer share one path (WCAG 2.1.1, 2.5.2). See
+  # `@dom_bindings`.
+  defp event_attrs(%Widget{type: type, id: id, events: events}, event, disabled) do
+    case {events, disabled} do
+      {%{^event => handler}, false} ->
+        [
+          {Map.fetch!(@dom_bindings, {type, event}), handler},
+          "phx-value-lvn_widget": id,
+          "phx-value-lvn_event": Atom.to_string(event)
+        ]
+
+      _unbound_or_disabled ->
+        []
+    end
   end
 
   defp style(_property, nil), do: nil

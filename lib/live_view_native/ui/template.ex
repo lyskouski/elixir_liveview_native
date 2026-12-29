@@ -68,12 +68,21 @@ defmodule LiveViewNative.UI.Template do
       replaced with `_`. So both `font_size` and `font-size` set
       `:font_size`. The prop atom always comes from the widget declaration;
       template input never creates atoms.
-    * An attribute that matches no declared prop gives `:unknown_attribute`.
-      That includes `class`, `style` and `phx-*` event attributes; events are
-      not supported yet (roadmap item R-009).
-    * Two attributes on one element that set the same prop (for example
-      `font-size` and `font_size`, or `id` twice) give `:duplicate_attribute`
-      for each later one. The first value is used.
+    * **Events.** An attribute that matches an event the widget declares
+      with `event/2` (by the same rule, so `on_press` and `on-press` both
+      match `:on_press`) becomes an entry in `Widget.events`, not a prop:
+      `<Button id="inc" label="+" on_press="inc" />` gives
+      `events: %{on_press: "inc"}`. The value is the handler name passed to
+      `handle_event/3` and is kept as the string. An empty value gives
+      `:invalid_attribute_value`. The event atom comes from the declaration.
+    * An attribute that matches no declared prop or event gives
+      `:unknown_attribute`. That includes `class`, `style` and `phx-*`
+      attributes such as `phx-click`: write the platform-neutral `on_*`
+      event names the widget declares instead.
+    * Two attributes on one element that set the same prop or event (for
+      example `font-size` and `font_size`, `on_press` and `on-press`, or `id`
+      twice) give `:duplicate_attribute` for each later one. The first value
+      is used.
     * **Text** children become binary children exactly as the parser returns
       them: they are not trimmed and not wrapped in a `"Text"` widget.
       Interpolation such as `Hello {@name}!` is rendered first, so it arrives
@@ -305,7 +314,17 @@ defmodule LiveViewNative.UI.Template do
                   "pass only one of them in :widgets"
 
         :error ->
-          lookup = Map.new(definition.props, &{Atom.to_string(&1.name), &1})
+          # `WidgetDef` rejects an event named like a prop, so the two
+          # sets of names never clash.
+          props = Map.new(definition.props, &{Atom.to_string(&1.name), {:prop, &1}})
+
+          lookup =
+            definition
+            |> Map.get(:events, %{})
+            |> Map.values()
+            |> Map.new(&{Atom.to_string(&1.name), {:event, &1}})
+            |> Map.merge(props)
+
           Map.put(index, definition.type, {module, definition, lookup})
       end
     end)
@@ -447,7 +466,7 @@ defmodule LiveViewNative.UI.Template do
   # Returns {widget, acc}. Errors are prepended to `acc`; `to_widget/2`
   # reverses once at the end, as in `Widget.validate/1`.
   defp walk({type, attrs, children}, path, index, acc) do
-    {id, props, acc} =
+    {id, props, events, acc} =
       case Map.fetch(index, type) do
         {:ok, entry} ->
           convert_attrs(attrs, entry, path, acc)
@@ -459,7 +478,7 @@ defmodule LiveViewNative.UI.Template do
               nil -> nil
             end
 
-          {id, %{}, [unknown_widget_type_error(type, index, path) | acc]}
+          {id, %{}, %{}, [unknown_widget_type_error(type, index, path) | acc]}
       end
 
     {children, acc} =
@@ -471,44 +490,57 @@ defmodule LiveViewNative.UI.Template do
         {node, i}, acc -> walk(node, path ++ [i], index, acc)
       end)
 
-    {%Widget{type: type, id: id, props: props, children: children, events: %{}}, acc}
+    {%Widget{type: type, id: id, props: props, children: children, events: events}, acc}
   end
 
   defp convert_attrs(attrs, {_module, definition, lookup}, path, acc) do
-    {id, props, _seen, acc} =
-      Enum.reduce(attrs, {nil, %{}, MapSet.new(), acc}, fn
-        {"id", value}, {id, props, seen, acc} ->
-          if MapSet.member?(seen, :id) do
-            {id, props, seen, [duplicate_attribute_error("id", nil, definition, path) | acc]}
+    # `seen` holds the prop names, event names and `:id` already set. Prop
+    # and event names never clash, so one map serves both.
+    {id, props, events, _seen, acc} =
+      Enum.reduce(attrs, {nil, %{}, %{}, %{}, acc}, fn
+        {"id", value}, {id, props, events, seen, acc} ->
+          if is_map_key(seen, :id) do
+            error = duplicate_attribute_error("id", nil, definition, path)
+            {id, props, events, seen, [error | acc]}
           else
-            {value, props, MapSet.put(seen, :id), acc}
+            {value, props, events, Map.put(seen, :id, true), acc}
           end
 
-        {name, value}, {id, props, seen, acc} ->
+        {name, value}, {id, props, events, seen, acc} ->
           case resolve(lookup, name) do
-            {:ok, spec} ->
-              if MapSet.member?(seen, spec.name) do
-                error = duplicate_attribute_error(name, spec, definition, path)
-                {id, props, seen, [error | acc]}
+            {:ok, {_kind, spec}} when is_map_key(seen, spec.name) ->
+              error = duplicate_attribute_error(name, spec, definition, path)
+              {id, props, events, seen, [error | acc]}
+
+            {:ok, {:prop, spec}} ->
+              seen = Map.put(seen, spec.name, true)
+
+              case convert_value(spec.type, name, value) do
+                {:ok, converted} ->
+                  {id, Map.put(props, spec.name, converted), events, seen, acc}
+
+                {:error, text} ->
+                  error = invalid_value_error(name, value, spec, definition, path, text)
+                  {id, props, events, seen, [error | acc]}
+              end
+
+            {:ok, {:event, spec}} ->
+              seen = Map.put(seen, spec.name, true)
+
+              if value == "" do
+                error = empty_handler_error(name, value, spec, definition, path)
+                {id, props, events, seen, [error | acc]}
               else
-                seen = MapSet.put(seen, spec.name)
-
-                case convert_value(spec.type, name, value) do
-                  {:ok, converted} ->
-                    {id, Map.put(props, spec.name, converted), seen, acc}
-
-                  {:error, text} ->
-                    error = invalid_value_error(name, value, spec, definition, path, text)
-                    {id, props, seen, [error | acc]}
-                end
+                {id, props, Map.put(events, spec.name, value), seen, acc}
               end
 
             :error ->
-              {id, props, seen, [unknown_attribute_error(name, value, definition, path) | acc]}
+              error = unknown_attribute_error(name, value, definition, path)
+              {id, props, events, seen, [error | acc]}
           end
       end)
 
-    {id, props, acc}
+    {id, props, events, acc}
   end
 
   defp resolve(lookup, name) do
@@ -519,6 +551,21 @@ defmodule LiveViewNative.UI.Template do
   end
 
   ## Value conversion
+
+  # Used by `LiveViewNative.UI.Event.decode/3`, so template attributes and
+  # event values share one conversion table. Never raises.
+  @doc false
+  @spec __convert_value__(WidgetDef.prop_type(), String.t(), term()) :: {:ok, term()} | :error
+  def __convert_value__(type, name, value) when is_binary(value) and is_binary(name) do
+    case convert_value(type, name, value) do
+      {:ok, converted} -> {:ok, converted}
+      {:error, _text} -> :error
+    end
+  rescue
+    _exception -> :error
+  end
+
+  def __convert_value__(_type, _name, _value), do: :error
 
   defp convert_value(type, _name, value) when type in [:string, :any], do: {:ok, value}
 
@@ -612,6 +659,7 @@ defmodule LiveViewNative.UI.Template do
 
   defp unknown_attribute_error(name, value, definition, path) do
     names = Enum.map(definition.props, & &1.name)
+    events = definition |> Map.get(:events, %{}) |> Map.keys() |> Enum.sort()
 
     error(
       path,
@@ -619,8 +667,22 @@ defmodule LiveViewNative.UI.Template do
       :unknown_attribute,
       name,
       nil,
-      "attribute #{inspect(name)} is not a prop of #{inspect(definition.type)}, declared " <>
-        "props are #{inspect(names)}; remove it (phx-* events are not supported yet)",
+      "attribute #{inspect(name)} is not a prop of #{inspect(definition.type)} and not " <>
+        "one of its events, declared props are #{inspect(names)} and declared events are #{inspect(events)}; " <>
+        "remove it, and use the on_* event names the widget declares, not phx-*",
+      value
+    )
+  end
+
+  defp empty_handler_error(name, value, spec, definition, path) do
+    error(
+      path,
+      :props,
+      :invalid_attribute_value,
+      name,
+      nil,
+      "attribute #{inspect(name)} must be a non-empty handler name for event " <>
+        "#{inspect(spec.name)} of #{inspect(definition.type)}",
       value
     )
   end
@@ -645,8 +707,9 @@ defmodule LiveViewNative.UI.Template do
       :duplicate_attribute,
       name,
       nil,
-      "attribute #{inspect(name)} sets prop #{inspect(spec.name)} of " <>
-        "#{inspect(definition.type)}, which an earlier attribute already set; " <>
+      "attribute #{inspect(name)} sets #{if Map.has_key?(spec, :type), do: "prop", else: "event"} " <>
+        "#{inspect(spec.name)} of #{inspect(definition.type)}, which an earlier attribute " <>
+        "already set; " <>
         "keep only one of them",
       name
     )

@@ -31,12 +31,39 @@ defmodule LiveViewNative.UI.TestWidgets do
     prop(:disabled, :boolean, default: false)
     prop(:variant, {:one_of, [:filled, :outlined]}, default: :filled)
     prop(:width, :number)
+    event(:on_press)
 
     accessibility(
       role: :button,
       name: {:prop, :label},
       state: [disabled: {:prop, :disabled}]
     )
+  end
+
+  # Not in `all/0`: an input-like widget that emits `on_change` with a
+  # string value (R-009). No core widget emits `on_change` yet.
+  defmodule Field do
+    @moduledoc false
+    use LiveViewNative.UI.WidgetDef, type: "Field"
+    prop(:label, :string, required: true)
+    prop(:text, :string, default: "")
+    prop(:disabled, :boolean, default: false)
+    event(:on_change, value: :string)
+
+    accessibility(
+      role: :textbox,
+      name: {:prop, :label},
+      value: {:prop, :text},
+      state: [disabled: {:prop, :disabled}]
+    )
+  end
+
+  # Not in `all/0`: emits `on_change` with an integer value (R-009).
+  defmodule Stepper do
+    @moduledoc false
+    use LiveViewNative.UI.WidgetDef, type: "Stepper"
+    event(:on_change, value: :integer)
+    accessibility(role: :generic)
   end
 
   defmodule Divider do

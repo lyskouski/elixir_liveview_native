@@ -1,0 +1,213 @@
+defmodule LiveViewNative.UI.EventTest do
+  use ExUnit.Case, async: true
+
+  alias LiveViewNative.UI.{Event, TestWidgets, Widget, WidgetTreeGen, Widgets}
+
+  doctest Event
+
+  @widgets Widgets.core() ++ [TestWidgets.Field, TestWidgets.Stepper]
+
+  defp tree(opts \\ []) do
+    disabled = Keyword.get(opts, :disabled, false)
+
+    Widget.new("Column", [], [
+      Widget.new("Text", [id: "count"], ["0"]),
+      Widget.new("Button", id: "dec", label: "-", events: [on_press: "dec"]),
+      Widget.new("Button", id: "inc", label: "+", disabled: disabled, events: [on_press: "inc"]),
+      Widget.new("Button", id: "plain", label: "No handler"),
+      Widget.new("Row", [], [
+        Widget.new("Field", id: "name", label: "Name", events: [on_change: "rename"]),
+        Widget.new("Stepper", id: "n", events: [on_change: "step"])
+      ])
+    ])
+  end
+
+  defp params(widget, event, extra \\ %{}) do
+    Map.merge(%{"lvn_widget" => widget, "lvn_event" => event}, extra)
+  end
+
+  describe "decode/3" do
+    test "decodes an on_press into the struct and the bound handler" do
+      assert Event.decode(tree(), @widgets, params("inc", "on_press")) ==
+               {:ok, "inc",
+                %Event{event: :on_press, widget_id: "inc", widget_type: "Button", value: nil}}
+
+      assert {:ok, "dec", %Event{widget_id: "dec"}} =
+               Event.decode(tree(), @widgets, params("dec", "on_press"))
+    end
+
+    test "ignores the value of an event that declares none" do
+      # Real browsers send "value" => "" with every button click.
+      for value <- ["", "x", %{"a" => 1}] do
+        assert {:ok, "inc", %Event{value: nil}} =
+                 Event.decode(tree(), @widgets, params("inc", "on_press", %{"value" => value}))
+      end
+    end
+
+    test "converts a :string value" do
+      assert Event.decode(tree(), @widgets, params("name", "on_change", %{"value" => "Ann"})) ==
+               {:ok, "rename",
+                %Event{event: :on_change, widget_id: "name", widget_type: "Field", value: "Ann"}}
+
+      assert {:ok, "rename", %Event{value: ""}} =
+               Event.decode(tree(), @widgets, params("name", "on_change", %{"value" => ""}))
+    end
+
+    test "converts an :integer value" do
+      assert {:ok, "step", %Event{value: 8, widget_type: "Stepper"}} =
+               Event.decode(tree(), @widgets, params("n", "on_change", %{"value" => "8"}))
+    end
+
+    test "a value that does not convert is :invalid_value" do
+      for value <- ["x", "1.5", ""] do
+        assert Event.decode(tree(), @widgets, params("n", "on_change", %{"value" => value})) ==
+                 {:error, :invalid_value}
+      end
+    end
+
+    test "a missing or non-binary value is :invalid_value" do
+      assert Event.decode(tree(), @widgets, params("name", "on_change")) ==
+               {:error, :invalid_value}
+
+      for value <- [%{"a" => "b"}, ["x"], 1, nil] do
+        assert Event.decode(tree(), @widgets, params("name", "on_change", %{"value" => value})) ==
+                 {:error, :invalid_value}
+      end
+    end
+
+    test "an id that is not in the tree is :unknown_widget" do
+      assert Event.decode(tree(), @widgets, params("nope", "on_press")) ==
+               {:error, :unknown_widget}
+    end
+
+    test "params without a usable lvn_widget are :unknown_widget" do
+      for bad <- [
+            %{},
+            %{"lvn_event" => "on_press"},
+            %{"lvn_widget" => "", "lvn_event" => "on_press"},
+            %{"lvn_widget" => 1, "lvn_event" => "on_press"},
+            %{"lvn_widget" => ["inc"], "lvn_event" => "on_press"},
+            nil,
+            "inc",
+            [lvn_widget: "inc"]
+          ] do
+        assert Event.decode(tree(), @widgets, bad) == {:error, :unknown_widget}
+      end
+    end
+
+    test "a tree that is not a widget is :unknown_widget" do
+      assert Event.decode(nil, @widgets, params("inc", "on_press")) == {:error, :unknown_widget}
+
+      assert Event.decode("text", @widgets, params("inc", "on_press")) ==
+               {:error, :unknown_widget}
+    end
+
+    test "an event the widget does not bind is :unbound_event" do
+      # Declared by Button, but this Button binds no handler.
+      assert Event.decode(tree(), @widgets, params("plain", "on_press")) ==
+               {:error, :unbound_event}
+
+      # A Text declares no events at all.
+      assert Event.decode(tree(), @widgets, params("count", "on_press")) ==
+               {:error, :unbound_event}
+    end
+
+    test "a bound but undeclared event is :unbound_event" do
+      tree = Widget.new("Button", id: "b", label: "B", events: [on_change: "c"])
+
+      assert Event.decode(tree, @widgets, params("b", "on_change", %{"value" => "x"})) ==
+               {:error, :unbound_event}
+    end
+
+    test "an unknown or malformed event is :unbound_event" do
+      for event <- ["on_nope", "press", "", "ON_PRESS", nil, 1, %{}] do
+        assert Event.decode(tree(), @widgets, params("inc", event)) == {:error, :unbound_event}
+      end
+
+      assert Event.decode(tree(), @widgets, %{"lvn_widget" => "inc"}) == {:error, :unbound_event}
+    end
+
+    test "a widget type with no definition is :unbound_event" do
+      assert Event.decode(tree(), Widgets.core(), params("n", "on_change", %{"value" => "1"})) ==
+               {:error, :unbound_event}
+    end
+
+    test "a disabled Button is :disabled" do
+      assert Event.decode(tree(disabled: true), @widgets, params("inc", "on_press")) ==
+               {:error, :disabled}
+
+      assert {:ok, "dec", _} =
+               Event.decode(tree(disabled: true), @widgets, params("dec", "on_press"))
+    end
+
+    test "a disabled Field is :disabled before its value is checked" do
+      tree = Widget.new("Field", id: "f", label: "F", disabled: true, events: [on_change: "c"])
+      assert Event.decode(tree, @widgets, params("f", "on_change")) == {:error, :disabled}
+    end
+
+    test "a tree that is not validated decodes with prop defaults" do
+      tree = %Widget{type: "Button", id: "b", props: %{label: "B"}, events: %{on_press: "p"}}
+      assert {:ok, "p", %Event{}} = Event.decode(tree, @widgets, params("b", "on_press"))
+    end
+
+    test "an unknown event string creates no atom" do
+      name = "on_nonexistent_xyz" <> Integer.to_string(System.unique_integer([:positive]))
+      assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+
+      assert Event.decode(tree(), @widgets, params("inc", name)) == {:error, :unbound_event}
+
+      assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+    end
+
+    test "raises ArgumentError for a widgets list that is not definitions" do
+      assert_raise ArgumentError, ~r/expects a list of widget definition modules/, fn ->
+        Event.decode(tree(), :nope, params("inc", "on_press"))
+      end
+
+      assert_raise ArgumentError, ~r/String is not a widget definition/, fn ->
+        Event.decode(tree(), [String], params("inc", "on_press"))
+      end
+    end
+
+    test "never raises for random params on random core trees" do
+      trees = 20_240_529 |> WidgetTreeGen.core_trees(50) |> Enum.map(&bind_buttons/1)
+      seed = :rand.seed_s(:exsss, {1, 2, 3})
+
+      strings = ["", "k0", "k1", "k2", "k3", "on_press", "on_change", "value", "true", "1"]
+
+      Enum.reduce(trees, seed, fn tree, state ->
+        Enum.reduce(1..20, state, fn _, state ->
+          {widget, state} = pick([nil, 1, %{} | strings], state)
+          {event, state} = pick([nil, :on_press | strings], state)
+          {value, state} = pick([nil, [], %{"x" => 1} | strings], state)
+          params = %{"lvn_widget" => widget, "lvn_event" => event, "value" => value}
+
+          result = Event.decode(tree, Widgets.core(), params)
+
+          assert match?({:ok, handler, %Event{}} when is_binary(handler), result) or
+                   match?(
+                     {:error, reason}
+                     when reason in [:unknown_widget, :unbound_event, :disabled, :invalid_value],
+                     result
+                   )
+
+          state
+        end)
+      end)
+    end
+  end
+
+  # Binds `on_press` to the id of every keyed Button.
+  defp bind_buttons(%Widget{type: "Button", id: id} = widget) when is_binary(id),
+    do: %{widget | events: %{on_press: id}}
+
+  defp bind_buttons(%Widget{children: children} = widget),
+    do: %{widget | children: Enum.map(children, &bind_buttons/1)}
+
+  defp bind_buttons(text), do: text
+
+  defp pick(list, state) do
+    {n, state} = :rand.uniform_s(length(list), state)
+    {Enum.at(list, n - 1), state}
+  end
+end

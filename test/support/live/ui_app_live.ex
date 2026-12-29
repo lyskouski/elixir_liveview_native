@@ -1,70 +1,122 @@
-# Fixtures for `LiveViewNative.UI.App` (R-008). See `docs/adr/R-008.md`.
+# Fixtures for `LiveViewNative.UI.App` (R-008, R-009). See
+# `docs/adr/R-008.md` and `docs/adr/R-009.md`.
+
+defmodule LiveViewNativeTest.UI.EventHandlers do
+  @moduledoc false
+  # The `handle_event/3` and `handle_info/2` clauses shared by the two
+  # counter fixtures. `send(view.pid, {:observe, self()})` makes the view
+  # report every event it handles to the test process.
+
+  defmacro __using__(_opts) do
+    quote do
+      alias LiveViewNative.UI.Event
+
+      @impl Phoenix.LiveView
+      def handle_event("inc", %Event{} = event, socket) do
+        notify(socket, {:lvn_event, "inc", event})
+        {:noreply, update(socket, :count, &(&1 + 1))}
+      end
+
+      def handle_event("dec", %Event{} = event, socket) do
+        notify(socket, {:lvn_event, "dec", event})
+        {:noreply, update(socket, :count, &(&1 - 1))}
+      end
+
+      def handle_event("reply", %Event{} = event, socket) do
+        notify(socket, {:lvn_event, "reply", event})
+        {:reply, %{ok: true}, socket}
+      end
+
+      def handle_event("other", params, socket) do
+        notify(socket, {:raw_event, "other", params})
+        {:noreply, socket}
+      end
+
+      defp notify(socket, message) do
+        if pid = socket.assigns[:observer], do: send(pid, message)
+        :ok
+      end
+
+      @impl Phoenix.LiveView
+      def handle_info({:set, n}, socket), do: {:noreply, assign(socket, :count, n)}
+
+      def handle_info({:disable, id}, socket),
+        do: {:noreply, update(socket, :disabled, &MapSet.put(&1, id))}
+
+      def handle_info({:enable, id}, socket),
+        do: {:noreply, update(socket, :disabled, &MapSet.delete(&1, id))}
+
+      def handle_info({:observe, pid}, socket), do: {:noreply, assign(socket, :observer, pid)}
+      def handle_info(:show_reply, socket), do: {:noreply, assign(socket, :reply_button, true)}
+    end
+  end
+end
 
 defmodule LiveViewNativeTest.UI.CounterAppLive do
   @moduledoc false
   use Phoenix.LiveView
   use LiveViewNative.UI.App, title: "Counter"
+  use LiveViewNativeTest.UI.EventHandlers
 
   alias LiveViewNative.UI.Widget
 
   @impl Phoenix.LiveView
   def mount(_params, _session, socket) do
-    {:ok, assign(socket, count: 0, disabled: MapSet.new())}
+    {:ok, assign(socket, count: 0, disabled: MapSet.new(), observer: nil, reply_button: false)}
   end
 
   @impl LiveViewNative.UI.App
   def widget_tree(assigns) do
-    Widget.new("Column", [], [
-      Widget.new("Text", [id: "count"], [to_string(assigns.count)]),
-      button("dec", "-", assigns.disabled),
-      button("inc", "+", assigns.disabled)
-    ])
+    reply = if assigns[:reply_button], do: [button("reply", "Reply", assigns.disabled)], else: []
+
+    Widget.new(
+      "Column",
+      [],
+      [
+        Widget.new("Text", [id: "count"], [to_string(assigns.count)]),
+        button("dec", "-", assigns.disabled),
+        button("inc", "+", assigns.disabled)
+      ] ++ reply
+    )
   end
 
   defp button(id, label, disabled) do
-    Widget.new("Button", id: id, label: label, disabled: MapSet.member?(disabled, id))
+    Widget.new("Button",
+      id: id,
+      label: label,
+      disabled: MapSet.member?(disabled, id),
+      events: [on_press: id]
+    )
   end
-
-  @impl Phoenix.LiveView
-  def handle_info({:set, n}, socket), do: {:noreply, assign(socket, :count, n)}
-
-  def handle_info({:disable, id}, socket),
-    do: {:noreply, update(socket, :disabled, &MapSet.put(&1, id))}
-
-  def handle_info({:enable, id}, socket),
-    do: {:noreply, update(socket, :disabled, &MapSet.delete(&1, id))}
 end
 
 defmodule LiveViewNativeTest.UI.LvnAppLive do
   @moduledoc false
   use Phoenix.LiveView
   use LiveViewNative.UI.App, title: "Counter"
+  use LiveViewNativeTest.UI.EventHandlers
 
   import LiveViewNative.Component, only: [sigil_LVN: 2]
 
+  @impl Phoenix.LiveView
   def mount(_params, _session, socket) do
     {:ok,
      assign(socket,
        count: 0,
        disabled: MapSet.new(),
        buttons: [{"dec", "-"}, {"inc", "+"}],
-       page_title: "Counter (LVN)"
+       page_title: "Counter (LVN)",
+       observer: nil,
+       reply_button: false
      )}
   end
 
+  @impl LiveViewNative.UI.App
   def widget_tree(assigns) do
     ~LVN"""
-    <Column><Text id="count">{@count}</Text><Button :for={{id, label} <- @buttons} id={id} label={label} disabled={MapSet.member?(@disabled, id)} /></Column>
+    <Column><Text id="count">{@count}</Text><Button :for={{id, label} <- @buttons} id={id} label={label} disabled={MapSet.member?(@disabled, id)} on_press={id} /><Button :if={@reply_button} id="reply" label="Reply" on_press="reply" /></Column>
     """
   end
-
-  def handle_info({:set, n}, socket), do: {:noreply, assign(socket, :count, n)}
-
-  def handle_info({:disable, id}, socket),
-    do: {:noreply, update(socket, :disabled, &MapSet.put(&1, id))}
-
-  def handle_info({:enable, id}, socket),
-    do: {:noreply, update(socket, :disabled, &MapSet.delete(&1, id))}
 end
 
 defmodule LiveViewNativeTest.UI.BrokenAppLive do

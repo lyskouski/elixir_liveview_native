@@ -657,6 +657,92 @@ defmodule LiveViewNative.UI.TemplateTest do
                ["Text", "first", "second", "third", "Divider"]
     end
   end
+
+  describe "events" do
+    alias LiveViewNative.UI.Widgets
+
+    defp convert_core(template), do: Template.to_widget(template, widgets: Widgets.core())
+
+    test "a declared event attribute becomes an entry in events, not a prop" do
+      for attr <- ["on_press", "on-press"] do
+        assert {:ok, button} = convert_core(~s(<Button id="inc" label="+" #{attr}="inc" />))
+        assert button.events == %{on_press: "inc"}
+        refute Map.has_key?(button.props, :on_press)
+        assert button.props.label == "+"
+      end
+    end
+
+    test "events also work with the test widgets" do
+      assert {:ok, button} = convert(~s(<Button id="b" label="+" on_press="go" />))
+      assert button.events == %{on_press: "go"}
+    end
+
+    test "an empty handler gives :invalid_attribute_value" do
+      assert {:error, [error]} = convert_core(~s(<Button id="inc" label="+" on_press="" />))
+
+      assert %{reason: :invalid_attribute_value, attribute: "on_press", path: [], field: :props} =
+               error
+
+      assert error.message =~ "non-empty handler name for event :on_press"
+    end
+
+    test "the same event twice gives :duplicate_attribute for the later one" do
+      assert {:error, [error]} =
+               convert_core(~s(<Button id="inc" label="+" on_press="a" on-press="b" />))
+
+      assert %{reason: :duplicate_attribute, attribute: "on-press"} = error
+      assert error.message =~ "event :on_press"
+    end
+
+    test "phx-click is still an unknown attribute" do
+      assert {:error, [error]} = convert_core(~s(<Button id="inc" label="+" phx-click="x" />))
+      assert %{reason: :unknown_attribute, attribute: "phx-click"} = error
+      assert error.message =~ ":on_press"
+      assert error.message =~ "not phx-*"
+    end
+
+    test "an event a widget does not declare is an unknown attribute" do
+      assert {:error, [error]} = convert_core(~s(<Text id="t" on_press="x">a</Text>))
+      assert %{reason: :unknown_attribute, attribute: "on_press"} = error
+    end
+
+    test "~LVN with a dynamic handler keeps the handler" do
+      assigns = %{h: "save"}
+
+      assert {:ok, tree} =
+               convert_core(~LVN"""
+               <Column><Button id="s" label="Save" on_press={@h} /></Column>
+               """)
+
+      assert [%Widget{events: %{on_press: "save"}}] = tree.children
+    end
+
+    test "a widget without event attributes has no events" do
+      assert {:ok, button} = convert_core(~s(<Button id="b" label="+" />))
+      assert button.events == %{}
+    end
+
+    test "an undeclared on_* attribute creates no atom" do
+      name = "on_zz" <> Integer.to_string(System.unique_integer([:positive]))
+      assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+
+      assert {:error, [%{reason: :unknown_attribute}]} =
+               convert_core(~s(<Button id="b" label="+" #{name}="x" />))
+
+      assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+    end
+
+    test "__convert_value__/3 never raises and returns :error for non-binaries" do
+      assert Template.__convert_value__(:integer, "on_change", "8") == {:ok, 8}
+      assert Template.__convert_value__(:integer, "on_change", "x") == :error
+      assert Template.__convert_value__(:integer, "on_change", %{}) == :error
+      assert Template.__convert_value__(:string, "on_change", nil) == :error
+      assert Template.__convert_value__(:float, "on_change", "1.0e400") == :error
+      assert Template.__convert_value__(:boolean, "on_change", "on_change") == {:ok, true}
+      assert Template.__convert_value__({:one_of, [:a, :b]}, "on_change", "b") == {:ok, :b}
+      assert Template.__convert_value__(:map, "on_change", "{}") == :error
+    end
+  end
 end
 
 defmodule LiveViewNative.UI.TemplateAtomTest do

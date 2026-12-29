@@ -379,6 +379,214 @@ defmodule LiveViewNative.UI.AppTest do
     end
   end
 
+  describe "events" do
+    defp count(view) do
+      view |> render() |> app_node() |> Floki.find("#count") |> Floki.text()
+    end
+
+    defp observe(view) do
+      send(view.pid, {:observe, self()})
+      # A render round trip makes sure the message was handled.
+      render(view)
+      :ok
+    end
+
+    for path <- ["/ui/counter", "/ui/lvn"] do
+      @path path
+
+      test "#{path}: clicking #inc then #dec changes the count", %{conn: conn} do
+        {:ok, view, _html} = live(conn, @path)
+        assert count(view) == "0"
+
+        view |> element("#inc") |> render_click()
+        assert count(view) == "1"
+
+        view |> element("#dec") |> render_click()
+        assert count(view) == "0"
+      end
+
+      test "#{path}: handle_event/3 receives a %LiveViewNative.UI.Event{}", %{conn: conn} do
+        {:ok, view, _html} = live(conn, @path)
+        observe(view)
+
+        view |> element("#inc") |> render_click()
+
+        assert_receive {:lvn_event, "inc",
+                        %LiveViewNative.UI.Event{
+                          event: :on_press,
+                          widget_id: "inc",
+                          widget_type: "Button",
+                          value: nil
+                        }}
+      end
+
+      test "#{path}: a disabled button has no phx-click, and works again once enabled",
+           %{conn: conn} do
+        {:ok, view, _html} = live(conn, @path)
+
+        assert has_element?(view, "#inc[phx-click]")
+        send(view.pid, {:disable, "inc"})
+        assert has_element?(view, "#inc[disabled]")
+        refute has_element?(view, "#inc[phx-click]")
+
+        send(view.pid, {:enable, "inc"})
+        assert has_element?(view, "#inc[phx-click]")
+        view |> element("#inc") |> render_click()
+        assert count(view) == "1"
+      end
+
+      test "#{path}: an unknown widget is ignored with one warning", %{conn: conn} do
+        {:ok, view, _html} = live(conn, @path)
+        observe(view)
+
+        log =
+          ExUnit.CaptureLog.capture_log(fn ->
+            render_click(view, "inc", %{"lvn_widget" => "nope", "lvn_event" => "on_press"})
+          end)
+
+        assert Process.alive?(view.pid)
+        assert count(view) == "0"
+        refute_received {:lvn_event, _, _}
+        assert length(Regex.scan(~r/ignored a widget event/, log)) == 1
+        assert log =~ ":unknown_widget"
+        assert log =~ ~s("nope")
+      end
+
+      test "#{path}: a click on a disabled button sent directly is ignored", %{conn: conn} do
+        {:ok, view, _html} = live(conn, @path)
+        observe(view)
+        send(view.pid, {:disable, "inc"})
+        render(view)
+
+        log =
+          ExUnit.CaptureLog.capture_log(fn ->
+            render_click(view, "inc", %{"lvn_widget" => "inc", "lvn_event" => "on_press"})
+          end)
+
+        assert Process.alive?(view.pid)
+        assert count(view) == "0"
+        refute_received {:lvn_event, _, _}
+        assert length(Regex.scan(~r/ignored a widget event/, log)) == 1
+        assert log =~ ":disabled"
+      end
+
+      test "#{path}: a handler name that does not match the widget is ignored", %{conn: conn} do
+        {:ok, view, _html} = live(conn, @path)
+        observe(view)
+
+        log =
+          ExUnit.CaptureLog.capture_log(fn ->
+            render_click(view, "dec", %{"lvn_widget" => "inc", "lvn_event" => "on_press"})
+          end)
+
+        assert Process.alive?(view.pid)
+        assert count(view) == "0"
+        refute_received {:lvn_event, _, _}
+        assert log =~ ":unbound_event"
+      end
+
+      test "#{path}: the warning never contains the event value", %{conn: conn} do
+        {:ok, view, _html} = live(conn, @path)
+
+        # Only warnings: LiveView's own debug log prints all params.
+        log =
+          ExUnit.CaptureLog.capture_log([level: :warning], fn ->
+            render_click(view, "inc", %{
+              "lvn_widget" => "nope",
+              "lvn_event" => "on_press",
+              "value" => "secret-typed-text"
+            })
+          end)
+
+        assert log =~ "ignored a widget event"
+        refute log =~ "secret-typed-text"
+      end
+
+      test "#{path}: an ordinary event reaches handle_event/3 with raw params", %{conn: conn} do
+        {:ok, view, _html} = live(conn, @path)
+        observe(view)
+
+        render_click(view, "other", %{})
+        assert_receive {:raw_event, "other", %{}}
+
+        render_click(view, "other", %{"x" => "1"})
+        assert_receive {:raw_event, "other", %{"x" => "1"}}
+      end
+
+      test "#{path}: a {:reply, map, socket} reaches the client", %{conn: conn} do
+        {:ok, view, _html} = live(conn, @path)
+        send(view.pid, :show_reply)
+        assert has_element?(view, "#reply[phx-click=reply]")
+
+        render_hook(view, "reply", %{"lvn_widget" => "reply", "lvn_event" => "on_press"})
+        assert_reply(view, %{ok: true})
+      end
+
+      test "#{path}: the pressed button is patched in place, so focus stays (2.4.3)",
+           %{conn: conn} do
+        {:ok, view, html} = live(conn, @path)
+        before = ids(html, "[id]")
+
+        html = view |> element("#inc") |> render_click()
+        assert html =~ ~s(<button id="inc")
+        assert render(view) =~ ~s(<button id="inc")
+        assert ids(render(view), "[id]") == before
+      end
+    end
+
+    test "both screens render the same bound HTML", %{conn: conn} do
+      {:ok, _view, counter} = live(conn, "/ui/counter")
+      {:ok, _view, lvn} = live(conn, "/ui/lvn")
+
+      assert app_html(lvn) == app_html(counter)
+    end
+  end
+
+  describe "events: accessibility" do
+    test "a bound button stays a native button named by its label (1.3.1, 4.1.2, 2.5.3)",
+         %{conn: conn} do
+      {:ok, _view, html} = live(conn, "/ui/counter")
+      node = app_node(html)
+
+      assert [{"button", attrs, _}] = Floki.find(node, "#inc")
+      assert {"type", "button"} in attrs
+      assert {"phx-click", "inc"} in attrs
+      assert Floki.text(Floki.find(node, "#inc")) == "+"
+      assert Floki.text(Floki.find(node, "#dec")) == "-"
+
+      names = attribute_names(html)
+      refute "role" in names
+      refute "aria-label" in names
+      refute Enum.any?(names, &String.starts_with?(&1, "aria-"))
+    end
+
+    test "binding adds no tabindex, key, pointer-down or hotkey attribute (2.1.1, 2.1.2, 2.5.2, 2.1.4)",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+      view |> element("#inc") |> render_click()
+      names = attribute_names(render(view))
+
+      for name <-
+            ~w(tabindex onclick phx-keydown phx-keyup phx-key phx-window-keydown phx-window-keyup
+               phx-mousedown phx-pointerdown phx-touchstart accesskey aria-keyshortcuts) do
+        refute name in names, name
+      end
+
+      assert ids(render(view), "button") == ["dec", "inc"]
+    end
+
+    test "a disabled button is exposed as disabled and emits no phx attribute (4.1.2)",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+      send(view.pid, {:disable, "inc"})
+      html = render(view)
+
+      assert [{"button", attrs, _}] = html |> app_node() |> Floki.find("#inc")
+      assert List.keymember?(attrs, "disabled", 0)
+      refute Enum.any?(attrs, fn {name, _} -> String.starts_with?(name, "phx-") end)
+    end
+  end
+
   describe "stylesheet" do
     test "stylesheet/1 links the default path" do
       assert render_component(&App.stylesheet/1, %{}) ==
