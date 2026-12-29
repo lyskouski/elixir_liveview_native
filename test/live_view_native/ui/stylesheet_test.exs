@@ -120,6 +120,7 @@ defmodule LiveViewNative.UI.StylesheetTest do
     test "every transition class has its keyframes and the duration custom property",
          %{css: css} do
       frames = keyframes(css)
+
       assert rule(css, ".lvn-app .lvn-transition") =~
                ~r/animation-duration:\s*var\(--lvn-transition-duration,\s*400ms\);/
 
@@ -152,7 +153,9 @@ defmodule LiveViewNative.UI.StylesheetTest do
           |> List.flatten()
 
         assert properties != [], name
-        assert Enum.all?(properties, &(&1 in ["opacity", "transform"])), "#{name}: #{inspect(properties)}"
+
+        assert Enum.all?(properties, &(&1 in ["opacity", "transform"])),
+               "#{name}: #{inspect(properties)}"
 
         refute declarations =~
                  ~r/(^|[\s;])(width|height|left|top|right|bottom|margin[\w-]*)\s*:/,

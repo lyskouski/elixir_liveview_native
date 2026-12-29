@@ -140,7 +140,11 @@ defmodule LiveViewNative.UI.TransitionTest do
     end
 
     test "returns NoTransition, FadeTransition and SwapTransition unchanged" do
-      for transition <- [NoTransition.new(), FadeTransition.new(duration: 10), SwapTransition.new()] do
+      for transition <- [
+            NoTransition.new(),
+            FadeTransition.new(duration: 10),
+            SwapTransition.new()
+          ] do
         assert Transition.reverse(transition) == transition
       end
     end

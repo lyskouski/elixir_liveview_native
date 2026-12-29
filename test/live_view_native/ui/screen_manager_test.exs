@@ -1079,7 +1079,11 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
         |> ScreenManager.push(:b, transition: %SlideTransition{direction: :up, duration: 250})
 
       {:ok, manager} = ScreenManager.pop(manager)
-      assert ScreenManager.transition(manager) == %SlideTransition{direction: :down, duration: 250}
+
+      assert ScreenManager.transition(manager) == %SlideTransition{
+               direction: :down,
+               duration: 250
+             }
     end
 
     test "pop/2 with :transition plays that transition" do
@@ -1118,7 +1122,10 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
     test "a pop on an empty history leaves transition/1 unchanged" do
       manager = abc_with([]) |> ScreenManager.switch_to(:b, transition: FadeTransition.new())
       assert ScreenManager.pop(manager) == {:error, :empty_history}
-      assert ScreenManager.pop(manager, transition: SwapTransition.new()) == {:error, :empty_history}
+
+      assert ScreenManager.pop(manager, transition: SwapTransition.new()) ==
+               {:error, :empty_history}
+
       assert ScreenManager.transition(manager) == FadeTransition.new()
 
       fresh = abc_with([])
