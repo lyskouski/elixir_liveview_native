@@ -4,6 +4,8 @@ Status: Accepted
 
 Date: 2026-12-28
 
+Revised: 2026-12-29. Mobile is now offline first: Elixir runs on the device. The first version of this record had mobile apps connect to an Elixir server.
+
 Roadmap item: R-001. The pipeline's working record for this decision is `docs/adr/R-001.md`.
 
 ## Context
@@ -28,15 +30,24 @@ The goal is stated in `docs/ABOUT.md`, which takes priority over `README.md`:
 2. Most of the work must be testable with `mix test` on Linux CI, without simulators or a display.
 3. Six targets must be covered by a small team. Writing a full renderer per platform from scratch is not affordable.
 4. Later roadmap items (R-002 onward) need fixed names and paths so they do not reopen these questions.
+5. Installed apps (desktop and mobile) must start and work without a network connection.
 
 ## Decision
 
-Build the new framework on top of LiveView Native. Use one HTML renderer for the Web and for desktop (shown in an OTP `:wx` WebView window). For mobile, translate the widget tree into markup for the existing SwiftUI and Jetpack clients. Put all new code under the `LiveViewNative.UI` namespace.
+Build the new framework on top of LiveView Native. Use one HTML renderer for the Web and for desktop (shown in an OTP `:wx` WebView window). Put all new code under the `LiveViewNative.UI` namespace.
+
+**Installed apps are offline first.** On desktop and on mobile, the Elixir app, its assets and its data are on the device. The app starts and works with no network. A server is optional and is used only for what needs one, such as syncing data between devices. The Web is the exception: a browser cannot run Elixir, so a Web app keeps its connection to a server.
+
+Mobile gets there in two steps:
+
+1. **WebView first, in the way NativePHP for Mobile started.** The iOS or Android app is a thin shell that contains the Erlang/OTP runtime and the compiled Elixir app. It starts the Phoenix endpoint on a loopback port with a per-launch token and shows it in the system WebView (`WKWebView` on iOS, `android.webkit.WebView` on Android). This is the desktop design on a phone, so it uses the same HTML renderer, widgets and tests. Device features go through a native bridge (R-068, R-069).
+2. **Native rendering second.** The widget tree is translated to SwiftUI and Jetpack markup for the existing clients, which connect to the endpoint inside the app instead of a remote server. An app can move to native rendering without changing its screens.
 
 Rejected or deferred alternatives, in short:
 
 - Native wxWidgets controls for desktop: deferred. It would be a third full renderer and could only be tested under a display. It can be added later as another `LiveViewNative.UI.Renderer` implementation.
-- An embedded BEAM on mobile for offline apps: deferred. It cannot be tested on Linux CI and needs client changes outside this repository.
+- Mobile clients that connect to a remote Elixir server: rejected as the default, because the app is unusable without a connection. This was the first version of this decision.
+- Native SwiftUI and Jetpack rendering as the first mobile step: deferred to step 2. It needs a second and third renderer before any app runs on a phone.
 - A separate new framework and package: rejected. It throws away working, tested code and breaks current users.
 
 ### What is kept from LiveView Native
@@ -50,7 +61,7 @@ Nothing listed here is renamed or removed.
 | Tag engine | `LiveViewNative.TagEngine` (`lib/live_view_native/tag_engine.ex`), `LiveViewNative.Renderer` (`lib/live_view_native/renderer.ex`), `LiveViewNative.Template.Safe` (`lib/live_view_native/template/safe.ex`) | Compiles templates, dispatches `render/2` by interface and escapes values. Unchanged. |
 | Plugin and format registry | `use LiveViewNative`, `LiveViewNative.plugins/0`, `LiveViewNative.fetch_plugin/1`, `LiveViewNative.fetch_plugin!/1`, `LiveViewNative.available_formats/0` (`lib/live_view_native.ex`), `LiveViewNative.PluginError` (`lib/live_view_native/plugin_error.ex`) | The mobile translators deliver their output through the existing `:swiftui` and `:jetpack` formats. |
 | Content negotiation | `LiveViewNative.ContentNegotiator` (`lib/live_view_native/content_negotiator.ex`), `LiveViewNative.LiveView` (`lib/live_view_native/live_view.ex`) | Chooses HTML or native output for each connection. |
-| LiveView transport | `Phoenix.LiveView` (`phoenix_live_view ~> 1.0.18`) over the LiveView socket, `LiveViewNative.LVN` client commands (`lib/live_view_native/lvn.ex`), `LiveViewNative.LiveReloader` (`lib/live_view_native/live_reloader.ex`) | The single transport for every platform. |
+| LiveView transport | `Phoenix.LiveView` (`phoenix_live_view ~> 1.0.18`) over the LiveView socket, `LiveViewNative.LVN` client commands (`lib/live_view_native/lvn.ex`), `LiveViewNative.LiveReloader` (`lib/live_view_native/live_reloader.ex`) | The single transport for every platform. On desktop and mobile both ends are on the device. |
 | Test client | `LiveViewNativeTest` (`lib/live_view_native_test.ex`) and the modules in `lib/live_view_native/test/` (`ClientProxy`, `ViewTree`, `UploadClient`, and the structs in `lib/live_view_native/test/structs.ex`) | Tests native-format output. `LiveViewNative.UI.Test` (R-010) is built on top of it. |
 | Mix tasks | `lib/mix/tasks/lvn*.ex` (`mix lvn`, `lvn.gen`, `lvn.gen.layout`, `lvn.gen.live`, `lvn.setup`, `lvn.setup.config`, `lvn.setup.gen`) | Stay as they are. New tasks use the `ui.*` prefix: `mix ui.package` (R-042), `mix ui.new` (R-053), `mix ui.gen.screen` (R-054). |
 
@@ -62,8 +73,10 @@ Nothing listed here is renamed or removed.
 | Linux | The same HTML renderer | The app's Phoenix endpoint on a loopback port with a per-launch token, shown in an OTP `:wx` window with `:wxWebView` (WebKitGTK backend) | A native window with web content | Smoke test under `xvfb-run` (R-041); mock window backend otherwise (R-039) |
 | Windows | The same HTML renderer (WebView2 backend) | Same as Linux | A native window with web content | Mock window backend only. A person checks the real app (R-043) |
 | macOS | The same HTML renderer (WKWebView backend) | Same as Linux | A native window with web content | Mock window backend only. A person checks the real app (R-044) |
-| iOS | SwiftUI translator: widget tree to markup for the existing SwiftUI client | Existing `:swiftui` format over the LiveView socket | Native SwiftUI views through the existing LiveView Native SwiftUI client | Markup tests (R-045, R-046). A person checks device runs (R-052) |
-| Android | Jetpack translator: widget tree to markup for the existing Jetpack client | Existing `:jetpack` format over the LiveView socket | Native Jetpack Compose views through the existing LiveView Native Jetpack client | Markup tests (R-047, R-048). A person checks device runs (R-051) |
+| iOS, step 1 | The same HTML renderer (`WKWebView`) | The app's Phoenix endpoint, running in the app on a loopback port with a per-launch token | An installed app with web content, working offline | Runtime tests with a mock shell (R-086). A person checks the real app (R-088) |
+| Android, step 1 | The same HTML renderer (`android.webkit.WebView`) | Same as iOS, step 1 | An installed app with web content, working offline | Runtime tests with a mock shell (R-086) and an emulator run with the network off (R-087) |
+| iOS, step 2 | SwiftUI translator: widget tree to markup for the existing SwiftUI client | Existing `:swiftui` format over the LiveView socket to the endpoint in the app | Native SwiftUI views through the existing LiveView Native SwiftUI client | Markup tests (R-045, R-046). A person checks device runs (R-052) |
+| Android, step 2 | Jetpack translator: widget tree to markup for the existing Jetpack client | Existing `:jetpack` format over the LiveView socket to the endpoint in the app | Native Jetpack Compose views through the existing LiveView Native Jetpack client | Markup tests (R-047, R-048). A person checks device runs (R-051) |
 
 Shared pipeline for every platform:
 
@@ -72,23 +85,25 @@ flowchart LR
     T["~LVN template"] -->|render| M[markup]
     M -->|LiveViewNative.Template.Parser| W[LiveViewNative.UI.Widget tree]
     W -->|LiveViewNative.UI.Diff| O[diff ops]
-    O -->|LiveViewNative.UI.Renderer| H["HTML (Web, desktop WebView)"]
-    O -->|LiveViewNative.UI.Renderer| S["SwiftUI markup (iOS)"]
-    O -->|LiveViewNative.UI.Renderer| J["Jetpack markup (Android)"]
+    O -->|LiveViewNative.UI.Renderer| H["HTML (Web, desktop WebView, mobile WebView)"]
+    O -->|LiveViewNative.UI.Renderer| S["SwiftUI markup (iOS, step 2)"]
+    O -->|LiveViewNative.UI.Renderer| J["Jetpack markup (Android, step 2)"]
 ```
 
 ### Namespace
 
 - All new framework code goes under the `LiveViewNative.UI` namespace, in the directory lib/live_view_native/ui/ (created by R-002). Its tests go under test/live_view_native/ui/.
-- Modules already planned in the roadmap: `LiveViewNative.UI.Widget`, `LiveViewNative.UI.WidgetDef`, `LiveViewNative.UI.Diff`, `LiveViewNative.UI.Renderer`, `LiveViewNative.UI.App`, `LiveViewNative.UI.Screen`, `LiveViewNative.UI.ScreenManager`, `LiveViewNative.UI.Test` and `LiveViewNative.UI.Desktop`. Their own tickets may refine these names.
+- Modules already planned in the roadmap: `LiveViewNative.UI.Widget`, `LiveViewNative.UI.WidgetDef`, `LiveViewNative.UI.Diff`, `LiveViewNative.UI.Renderer`, `LiveViewNative.UI.App`, `LiveViewNative.UI.Screen`, `LiveViewNative.UI.ScreenManager`, `LiveViewNative.UI.Test`, `LiveViewNative.UI.Desktop` and `LiveViewNative.UI.Mobile`. Their own tickets may refine these names.
 - Existing public modules are not renamed or removed. The existing test suite must keep passing unchanged.
 
 ## Consequences
 
 **Positive**
 
-- The Web and desktop share one renderer, one theme and one set of snapshot tests.
-- Mobile reuses the SwiftUI and Jetpack clients that already exist, so this repository only has to produce markup.
+- Installed apps are offline first: they start and work without a network, answer without a round trip to a server, and keep their data on the device.
+- The Web, desktop and the first mobile step share one renderer, one theme and one set of snapshot tests. Every widget that works on the Web can run on a phone before any native renderer exists.
+- SQLite and Mnesia can run inside the mobile app, because Elixir does (R-075, R-076).
+- Native mobile rendering can reuse the SwiftUI and Jetpack clients that already exist, so for step 2 this repository only has to produce markup.
 - Most of the stack (widget tree, diff, HTML renderer, screen manager, mobile translators) can be tested with `mix test` on Linux, with no display.
 - Current LiveView Native users see no API change.
 - Later tickets can cite this record instead of deciding these questions again.
@@ -96,10 +111,14 @@ flowchart LR
 **Negative**
 
 - Desktop UI is web-rendered inside a WebView, not built from native wx controls. Look, feel and the accessibility tree come from the WebView.
-- Desktop runs a local HTTP endpoint. Its safety depends on binding to loopback and on the per-launch token (R-038).
-- Mobile needs a reachable server and cannot run offline.
+- Until step 2, the same is true of mobile: a WebView app can feel less native than SwiftUI or Jetpack views.
+- Desktop and mobile run a local HTTP endpoint. Its safety depends on binding to loopback and on the per-launch token (R-038, R-086).
+- Each mobile app contains the Erlang/OTP runtime. This makes the download larger, and the runtime has to be built or obtained for iOS and Android and kept on the same OTP version as the app (R-085).
+- iOS and Android suspend apps in the background, and Elixir stops with them. The app must save its state and reconnect the WebView when it returns (R-086, R-089). Work that must happen while the app is closed has to use the system's own scheduling (R-072).
+- Data created offline on several devices can conflict. Apps that use a server need a sync rule (R-090).
+- Code and secrets shipped in the app can be extracted by its user. Anything that must stay secret or be enforced belongs on a server.
 - Templates are rendered to markup and then parsed again to build the widget tree (R-004). This costs time on each update, and the widget tree exists next to LiveView's own `Rendered` diffing. R-004 and R-005 must measure this cost.
-- Limits of the SwiftUI and Jetpack clients become limits of the framework on mobile, and their releases are outside this repository's control.
+- Limits of the SwiftUI and Jetpack clients become limits of native rendering on mobile, and their releases are outside this repository's control.
 - The `live_view_native` package name stays for now, although it no longer describes the product.
 - The test `test/docs/adr_0001_test.exs` checks that every backticked path under lib/ quoted in this record exists, so moving a quoted file requires editing this record.
 
@@ -110,11 +129,13 @@ Carried over from the "Roadmap assumptions" section of `README.md`:
 - The package keeps the `live_view_native` name and its current API, so existing tests keep passing. New framework code goes under `LiveViewNative.UI`, and a rename is left for a person to decide.
 - The Web is the first platform because it can be fully tested with `mix test` on Linux.
 - Desktop uses a local Phoenix endpoint shown in an OTP `:wx` WebView window, so it reuses the HTML renderer. Fully native wxWidgets controls are out of scope.
-- Mobile reuses the existing LiveView Native SwiftUI and Jetpack clients, which connect to an Elixir server. Running an embedded BEAM on the device for offline use is not planned here.
+- Installed apps are offline first. On mobile, as on desktop, Elixir runs inside the app and a server is optional. Mobile starts with the HTML renderer in a WebView, and native SwiftUI and Jetpack rendering follows on the same on-device runtime.
 
 Added by this record:
 
 - Keeping the package name is a temporary decision, and a person should revisit it (see R-057 and R-058).
 - Not verified: that `:wxWebView` is available in the OTP builds used by CI and by end users. It depends on how wxWidgets was built. R-039 must skip cleanly when it is missing.
 - Not verified: that the current SwiftUI and Jetpack clients support every element the translators will need. R-045 to R-048 own this.
+- Not verified: that the existing SwiftUI and Jetpack clients work against an endpoint inside the same app. R-051 and R-052 own this.
+- Not verified: that an app with an embedded Erlang/OTP runtime passes App Store and Google Play review for this project. R-085 must record the store rules it relies on. No code may be downloaded and run after installation.
 - The planned directory lib/live_view_native/ui/ is written without backticks here because it does not exist yet, and the guard test checks every backticked path under lib/.
