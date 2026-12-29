@@ -32,7 +32,10 @@ config :live_view_native_test_endpoint,
     %{path: "/multi-targets", module: LiveViewNativeTest.WithMultipleTargets},
     %{path: "/thermo", module: LiveViewNativeTest.ThermostatLive},
     %{path: "/assign_async", module: LiveViewNativeTest.AssignAsyncLive},
-    %{path: "/interface", module: LiveViewNativeTest.NestedFunctionComponents}
+    %{path: "/interface", module: LiveViewNativeTest.NestedFunctionComponents},
+    %{path: "/ui/counter", module: LiveViewNativeTest.UI.CounterAppLive},
+    %{path: "/ui/lvn", module: LiveViewNativeTest.UI.LvnAppLive},
+    %{path: "/ui/broken", module: LiveViewNativeTest.UI.BrokenAppLive}
   ]
 
 config :phoenix, :plug_init_mode, :runtime
