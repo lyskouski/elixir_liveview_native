@@ -1735,7 +1735,17 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
     end
 
     test "tab order of buttons inside Align, Expanded and Container is the tree order (2.4.3)" do
-      for alignment <- [:bottom_end, :top_start, :center_end] do
+      for alignment <- [
+            :top_start,
+            :top_center,
+            :top_end,
+            :center_start,
+            :center,
+            :center_end,
+            :bottom_start,
+            :bottom_center,
+            :bottom_end
+          ] do
         tree =
           Widget.new("Column", [], [
             Widget.new("Align", [alignment: alignment], [

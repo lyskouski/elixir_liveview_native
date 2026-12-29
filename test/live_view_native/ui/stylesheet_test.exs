@@ -289,6 +289,23 @@ defmodule LiveViewNative.UI.StylesheetTest do
       assert body =~ ~r/--lvn-color-focus:\s*var\(--lvn-color-on-primary\);/
     end
 
+    test "a focused Button in a :primary box gets a root-focus band outside the ring (2.4.7)",
+         %{css: css} do
+      body = rule(css, ".lvn-container--primary .lvn-button:focus-visible")
+      assert body =~ ~r/box-shadow:\s*0\s+0\s+0\s+0\.375rem\s+var\(--lvn-base-focus\);/
+      refute body =~ ~r/(^|[\s;])outline/
+
+      # The band (root focus color) is visible against the page background,
+      # the white ring against the :primary fill.
+      c = Contrast.colors(css)
+      assert Contrast.ratio(c["--lvn-color-focus"], c["--lvn-color-background"]) >= 3.0
+      assert Contrast.ratio(c["--lvn-color-on-primary"], c["--lvn-color-primary"]) >= 3.0
+
+      # The pinned outline rule is unchanged.
+      assert rule(css, ".lvn-button:focus-visible") =~
+               ~r/outline:\s*2px solid var\(--lvn-color-focus\);/
+    end
+
     test "the Container border uses the border token and a 0 default", %{css: css} do
       body = rule(css, ".lvn-container")
       assert body =~ ~r/border:\s*var\(--lvn-border,\s*0\)\s+solid\s+var\(--lvn-color-border\);/

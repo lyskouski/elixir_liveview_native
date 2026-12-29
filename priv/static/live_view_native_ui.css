@@ -152,6 +152,18 @@
   --lvn-color-focus: var(--lvn-color-on-primary);
 }
 
+/*
+ * The 2px focus outline sits 2px outside the button. When a button touches
+ * the edge of a :primary box (no padding, or stretched by Expanded), the
+ * on-primary ring falls outside the box, onto the page background, where
+ * white would be invisible. A band of the root focus color just outside
+ * the ring keeps the indicator visible on either side of the edge (2.4.7,
+ * 1.4.11). It is a box-shadow, so the pinned outline rule stays unchanged.
+ */
+.lvn-container--primary .lvn-button:focus-visible {
+  box-shadow: 0 0 0 0.375rem var(--lvn-base-focus);
+}
+
 .lvn-align {
   display: flex;
 }

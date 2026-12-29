@@ -941,7 +941,8 @@ defmodule LiveViewNative.UI.ScreenHost do
   end
 
   defp routing(%Phoenix.LiveView.Socket{view: view}) when is_atom(view) and not is_nil(view) do
-    if function_exported?(view, :__lvn_ui_screen_routing__, 0),
+    # `function_exported?/3` is false for a module that is not loaded yet.
+    if Code.ensure_loaded?(view) and function_exported?(view, :__lvn_ui_screen_routing__, 0),
       do: view.__lvn_ui_screen_routing__()
   end
 
