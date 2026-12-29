@@ -40,7 +40,7 @@ defmodule LiveViewNative.UI.Widgets.Button do
   `style="width:<width/16>rem"` when `:width` is set. A bound `:on_press`
   on an enabled button adds `phx-click` and two `phx-value-*` attributes.
   A `Button` must have no children: its visible text comes from `:label`
-  alone. With an `:action` whose `:web` hotkey is on, it also gets
+  alone. With an `:action` whose Web hotkey is on, it also gets
   `aria-keyshortcuts` and a visible hint
   `<kbd class="lvn-hotkey" aria-hidden="true">` after the label.
   """

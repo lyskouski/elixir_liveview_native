@@ -38,6 +38,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `Stack` | `<div class="lvn-stack lvn-stack--<alignment>">…children…</div>` | `alignment` with `_` replaced by `-` (`bottom_end` → `lvn-stack--bottom-end`) |
   | `Positioned` | `<div class="lvn-positioned">…child…</div>` | `top`, `bottom`, `start`, `end`, `width`, `height` → `--lvn-top`, `--lvn-bottom`, `--lvn-start`, `--lvn-end`, `--lvn-width`, `--lvn-height` in `style`, in this order, only when set |
   | `Wrap` | `<div class="lvn-wrap lvn-wrap--<direction> lvn-wrap--align-<alignment> lvn-wrap--cross-<cross_alignment>">…children…</div>` | `spacing`, `run_spacing` → `--lvn-spacing`, `--lvn-run-spacing` in `style`; `alignment` with `_` replaced by `-` |
+  | `ScrollView` | `<div class="lvn-scroll-view lvn-scroll-view--<direction>" role="group" aria-label="<label>" tabindex="0">…children…</div>` | `height` → `style="--lvn-height:<n/16>rem"` |
+  | `ListView` | `<ul class="lvn-list-view" role="list" aria-label="<label>">` and per child `<li id="<child id>" class="lvn-list-view__item">…child without its id…</li>` | `height` → class `lvn-list-view--scroll`; `spacing`, `height` → `--lvn-spacing`, `--lvn-height` in `style`; bound `on_select` → each child inside `<button class="lvn-list-view__select" type="button" value="<child id>" phx-click="<handler>" phx-value-lvn_widget="<list id>" phx-value-lvn_event="on_select">`; `stream` → `phx-update="stream"` and no children (filled by `LiveViewNative.UI.App`) |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-hotkey`,
@@ -55,15 +57,19 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-wrap--align-start`, `lvn-wrap--align-center`, `lvn-wrap--align-end`,
   `lvn-wrap--align-space-between`, `lvn-wrap--align-space-around`,
   `lvn-wrap--align-space-evenly`, `lvn-wrap--cross-start`,
-  `lvn-wrap--cross-center` and `lvn-wrap--cross-end`.
+  `lvn-wrap--cross-center`, `lvn-wrap--cross-end`, `lvn-scroll-view`,
+  `lvn-scroll-view--vertical`, `lvn-scroll-view--horizontal`,
+  `lvn-list-view`, `lvn-list-view--scroll`, `lvn-list-view__item` and
+  `lvn-list-view__select`.
 
   Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
   `--lvn-padding-y`, `--lvn-margin`, `--lvn-margin-x`, `--lvn-margin-y`,
   `--lvn-width`, `--lvn-height`, `--lvn-border`, `--lvn-radius`,
   `--lvn-flex`, `--lvn-top`, `--lvn-bottom`, `--lvn-start`, `--lvn-end` and
-  `--lvn-run-spacing`, plus the color token `--lvn-color-surface`. The
+  `--lvn-run-spacing`, plus the color token `--lvn-color-surface`.
+  `ScrollView` and `ListView` reuse `--lvn-height` and `--lvn-spacing`. The
   stylesheet's `--lvn-base-text` and `--lvn-base-focus` are internal. See
-  `docs/adr/R-020.md` and `docs/adr/R-021.md`.
+  `docs/adr/R-020.md`, `docs/adr/R-021.md` and `docs/adr/R-022.md`.
 
   ### Screen transitions
 
@@ -90,8 +96,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   rule under `.lvn-app`, and so turns all of them off with
   `prefers-reduced-motion: reduce`.
 
-    * **Attributes** come in a fixed order, `id`, `class`, `type`,
-      `disabled`, `aria-hidden`, `style`, `aria-keyshortcuts`, `phx-click`,
+    * **Attributes** come in a fixed order, `id`, `class`, `type`, `role`,
+      `aria-label`, `tabindex`, `value`, `disabled`, `aria-hidden`,
+      `style`, `aria-keyshortcuts`, `phx-update`, `phx-click`,
       `phx-value-lvn_widget`, `phx-value-lvn_event`, each only when
       present. Values are
       double-quoted. `disabled` is written as the bare word.
@@ -113,8 +120,12 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `LiveViewNative.UI.Event`. A disabled `Button` gets no `phx-*`
       attribute. Only `phx-click` is emitted: it fires on pointer up and on
       Enter and Space of the native `<button>`. No key, mouse-down, pointer
-      or touch binding and no `tabindex` is ever added. See
-      `docs/adr/R-009.md`.
+      or touch binding is ever added, and the only `tabindex` is the
+      `tabindex="0"` of a `ScrollView`. See `docs/adr/R-009.md`. A
+      `ListView` that binds `on_select` puts each item in a
+      `<button class="lvn-list-view__select">` with the same three
+      attributes, naming the list, plus `value="<item id>"`, which the
+      browser sends as the event's value (`docs/adr/R-022.md`).
     * **A widget with events must have an `id`,** because events find their
       widget by id. A widget with a non-empty `events` map and `id: nil` is
       rejected with `:missing_id`.
@@ -154,7 +165,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       (`:out_of_range`). `Spacer`, `Expanded` and `Flexible` inside a
       `Stack` or a `Wrap` are `:not_in_flex_parent`. Per node the order is
       `:out_of_range`, the child count, `:not_in_flex_parent`, then
-      `:not_in_stack`.
+      `:not_in_stack`. `docs/adr/R-022.md` adds: a `ScrollView` or
+      `ListView` must have a non-blank `label` (`:blank_label`); a
+      `ListView` must have an `id`, and so must every item of a static
+      `ListView`, text included (`:missing_id`, with `field: :id`); a
+      `ListView` with `stream` set has no children
+      (`:children_not_allowed`); `height` and `spacing` must be `0` or
+      more (`:out_of_range`); a widget with events or a `Button` inside an
+      item of a `ListView` that binds `on_select` is `:nested_interactive`;
+      and a widget with events inside a stream item is
+      `:events_in_stream_item` (checked by `render_list_item/3`). These
+      two come after `:not_in_stack`.
 
   The styles for these classes are in
   `priv/static/live_view_native_ui.css`; `stylesheet_path/0` returns its
@@ -177,7 +198,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       yet.
     * **(c) Accessibility.** Each widget maps to the native HTML element for
       its declared role (`docs/adr/R-059.md`, "Web"), so the browser exposes
-      role, name and state with no ARIA. See "Accessibility" below.
+      role, name and state with no ARIA, except the `role` and
+      `aria-label` of `ScrollView` and `ListView`. See "Accessibility"
+      below.
     * **(d) Errors.** The state is a plain struct. On `{:error, _}` the
       caller keeps its old state, whose `html/1` is unchanged.
 
@@ -198,7 +221,19 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `Padding`, `Center`, `Align`, `SizedBox`, `Expanded` and `Flexible`,
       and the stack layout widgets `Stack`, `Positioned` and `Wrap`, are
       `<div>` with no role of their own, so their children are read as
-      without them. No `role` and no `aria-label` attribute is emitted.
+      without them. No `role` and no `aria-label` attribute is emitted,
+      with exactly two exceptions (`docs/adr/R-022.md`): `ListView` is
+      `<ul role="list" aria-label="<label>">` with one `<li>` per item, so
+      screen readers announce its name and item count; `role="list"` is
+      kept on purpose, because with `list-style: none` Safari and
+      VoiceOver drop the list semantics of a plain `<ul>`. `ScrollView`
+      is `<div role="group" aria-label="<label>">`, because it is a focus
+      stop and a focused element needs a role and a name; a group is used
+      instead of a landmark region so many scroll areas don't flood the
+      landmark list. A blank `label` is rejected (`:blank_label`). A
+      selectable item is a native `<button>` named by its text; no
+      `aria-selected` is emitted, because selecting is a one-off action,
+      not a state the list keeps.
     * **Decorative widgets (1.1.1, 1.3.1).** `Spacer` is the only
       decorative widget and gets `aria-hidden="true"`. It can have no
       children, so `aria-hidden` never hides content.
@@ -218,7 +253,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       fires on pointer up, so a press can be cancelled (2.5.2). Binding adds
       no `role` or `aria-*` attribute and does not change the button's text.
       A disabled button emits no `phx-*` attribute, and its events are also
-      rejected on the server (`LiveViewNative.UI.Event`).
+      rejected on the server (`LiveViewNative.UI.Event`). The one
+      `tabindex` is `tabindex="0"` on `ScrollView`, so keyboard users can
+      reach a scroll area and scroll it with the arrow keys, Page Up, Page
+      Down, Home and End in every engine, without script; it is never
+      positive. Each selectable `ListView` item is a native `<button>`,
+      reached with Tab and activated with Enter or Space through
+      `phx-click`. DOM order is tree order for static items and stream
+      order for stream items.
     * **Meaningful order (1.3.2, 2.4.3).** Document order, and so tab order,
       is the widget tree's pre-order. `Align` and `Center` move their one
       child visually only; the stylesheet uses no `order` and no reversed
@@ -264,6 +306,20 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       another child in a `Stack` is the app's responsibility. The hotkey
       hint inherits the label's color and size, has no opacity and sizes
       only in `em`, so its contrast and reflow are the label's.
+      `ScrollView` and `ListView` follow the same rules: `height` is `rem`
+      and only a `max-block-size`, both have `max-width: 100%`, a vertical
+      `ScrollView` and a `ListView` never scroll sideways because of their
+      own rules, the select button inherits color and has a transparent
+      background, and `.lvn-scroll-view:focus-visible` and
+      `.lvn-list-view__select:focus-visible` have a 2px outline in
+      `--lvn-color-focus`. Scroll areas have 0.25rem padding and the
+      select ring is inset, so `overflow` never clips a focus ring.
+    * **Hotkeys for lists (2.1.4).** `ScrollView` and `ListView` have no
+      `action` prop, because a hotkey can't name one item of a changing
+      list. A `Button` with `action` inside a static `ListView` without
+      `on_select` keeps its `aria-keyshortcuts` and hint; it can't be in an
+      `on_select` item (`:nested_interactive`) or in a stream item
+      (`:events_in_stream_item`).
 
   Not applicable here, or left to later items:
 
@@ -272,7 +328,12 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `LiveViewNative.UI.Test.assert_accessible/1`.
     * **Status messages (4.1.3)** are not applicable: this module emits no
       live region. `LiveViewNative.UI.ScreenHost` adds one that announces
-      screen switches.
+      screen switches. Inserting into or deleting from a `ListView` is not
+      announced by the list; apps announce changes with a status widget
+      (R-031).
+    * Arrow-key roving focus between `ListView` items, and moving focus
+      when the focused item is deleted or the list is reset: no roadmap
+      item covers these yet.
     * Keeping focus on a moved element in the live DOM, and moving focus
       after the focused element is removed: no roadmap item covers this
       yet. Screen switches are handled by `LiveViewNative.UI.ScreenHost`.
@@ -315,7 +376,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           optional(:first_path) => Widget.path()
         }
 
-  @typedoc "Returned for a `Button` or a `Spacer` that has children."
+  @typedoc """
+  Returned for a `Button` or a `Spacer` that has children, and for a
+  `ListView` with `stream` set that has children.
+  """
   @type children_error :: %{
           path: Widget.path(),
           field: :children,
@@ -323,7 +387,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           message: String.t()
         }
 
-  @typedoc "Returned for a `Button` whose `label` is empty or only whitespace."
+  @typedoc """
+  Returned for a `Button`, `ScrollView` or `ListView` whose `label` is
+  empty or only whitespace.
+  """
   @type blank_label_error :: %{
           path: Widget.path(),
           field: :props,
@@ -334,8 +401,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @typedoc """
   Returned for a negative size, padding, margin, border or radius, or a
-  `flex` below `1`, of a box layout widget, and for a negative `Positioned`
-  offset or size or `Wrap` spacing.
+  `flex` below `1`, of a box layout widget, for a negative `Positioned`
+  offset or size or `Wrap` spacing, and for a negative `ScrollView` or
+  `ListView` `height` or `ListView` `spacing`.
   """
   @type range_error :: %{
           path: Widget.path(),
@@ -378,11 +446,40 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           message: String.t()
         }
 
-  @typedoc "Returned for a widget that has events but no `id`."
+  @typedoc """
+  Returned for a widget that has events but no `id` (`field: :events`),
+  and for a `ListView` without an `id` or an item of a static `ListView`
+  without an `id` (`field: :id`).
+  """
   @type missing_id_error :: %{
           path: Widget.path(),
-          field: :events,
+          field: :events | :id,
           reason: :missing_id,
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for a widget with events (`field: :events`) or a `Button`
+  without events (`field: :type`) inside an item of a `ListView` that binds
+  `on_select`. Each such item is already one button, and a button inside a
+  button has no usable name.
+  """
+  @type nested_interactive_error :: %{
+          path: Widget.path(),
+          field: :events | :type,
+          reason: :nested_interactive,
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for a widget with events inside a stream item of a `ListView`.
+  Its events could not be decoded, because the server tree does not hold
+  stream items.
+  """
+  @type events_in_stream_item_error :: %{
+          path: Widget.path(),
+          field: :events,
+          reason: :events_in_stream_item,
           message: String.t()
         }
 
@@ -398,6 +495,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           | too_many_children_error()
           | not_in_flex_parent_error()
           | not_in_stack_error()
+          | nested_interactive_error()
+          | events_in_stream_item_error()
 
   @typedoc "Returned by `apply_ops/2` when the ops apply but leave an invalid tree."
   @type invalid_tree_error :: %{
@@ -414,7 +513,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   @stylesheet "priv/static/live_view_native_ui.css"
 
   # The Web binding for each declared event of a core widget.
-  @dom_bindings %{{"Button", :on_press} => :"phx-click"}
+  @dom_bindings %{{"Button", :on_press} => :"phx-click", {"ListView", :on_select} => :"phx-click"}
 
   # Box layout rules (docs/adr/R-020.md). The size props of a `Container`,
   # in declaration order, which is also the order of `style` and of
@@ -441,8 +540,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     "Expanded" => [flex: 1],
     "Flexible" => [flex: 1],
     "Positioned" => [top: 0, bottom: 0, start: 0, end: 0, width: 0, height: 0],
-    "Wrap" => [spacing: 0, run_spacing: 0]
+    "Wrap" => [spacing: 0, run_spacing: 0],
+    "ScrollView" => [height: 0],
+    "ListView" => [spacing: 0, height: 0]
   }
+
+  # Scrolling lists (docs/adr/R-022.md). The context of a node while its
+  # errors are collected: the parent's type, whether it is an item of a
+  # static `ListView` (and so needs an `id`), whether it is inside an item
+  # of a `ListView` that binds `on_select` (so inside a button), and
+  # whether it is inside a stream item.
+  @root_ctx %{parent: nil, list_item?: false, select_item?: false, stream_item?: false}
 
   @single_child_types ~w(Container Padding Center Align SizedBox Expanded Flexible Positioned)
   @flex_child_types ~w(Spacer Expanded Flexible)
@@ -485,6 +593,20 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `Flexible` that is not a direct child of a `Column` or `Row`; and
   `%{path: path, field: :type, reason: :not_in_stack, message: message}`
   for a `Positioned` that is not a direct child of a `Stack`.
+
+  Scrolling lists (`docs/adr/R-022.md`) add: `%{..., reason: :blank_label}`
+  for a `ScrollView` or `ListView` with a blank `label`, right after the
+  `Button` checks; `%{path: path, field: :id, reason: :missing_id, message:
+  message}` for a `ListView` without an `id` (once, even when it binds
+  `on_select`) and for an item of a static `ListView` without an `id`,
+  including a text child; `:out_of_range` for a negative `height` or
+  `spacing`; `:children_not_allowed` for a `ListView` with `stream` set and
+  any child; then `%{path: path, field: :events | :type, reason:
+  :nested_interactive, message: message}` for a widget with events or a
+  `Button` inside an item of a `ListView` that binds `on_select`; and
+  `%{path: path, field: :events, reason: :events_in_stream_item, message:
+  message}` for a widget with events inside a stream item (see
+  `render_list_item/3`).
 
   Raises `ArgumentError` for any other `opts`: another key, a repeated key,
   a value that is not a keyword list, or a `keymap` that is neither `nil`
@@ -533,9 +655,76 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   @doc """
   Returns the HTML of the state's tree as a binary, with prop defaults
   applied.
+
+  A `ListView` with `stream` set is an empty
+  `<ul … phx-update="stream"></ul>` here: its items exist only in the
+  client. `LiveViewNative.UI.App` fills it from the LiveView stream.
   """
   @spec html(t()) :: String.t()
   def html(%__MODULE__{html: html}), do: html
+
+  @doc """
+  Checks and renders one stream item of the `ListView` `list`.
+
+  `opts` takes `keymap:` as `render/2` does. `item` is checked with
+  `LiveViewNative.UI.WidgetDef.validate_tree/2` against
+  `LiveViewNative.UI.Widgets.core/0`, then with the `render/2` rules as an
+  item of `list`: the item needs an `id` (`:missing_id`, `field: :id`), no
+  widget inside it may have events (`:events_in_stream_item`), and, when
+  `list` binds `on_select`, no `Button` either (`:nested_interactive`).
+  Error paths are relative to the item: `[]` is the item itself.
+
+  Returns `{:ok, iodata}` with the inner HTML of the item's
+  `<li class="lvn-list-view__item">`: the item without its `id` (the
+  `<li>` carries it), wrapped in the select button when `list` binds
+  `on_select`. The `<li>` itself is written by the caller, because
+  LiveView needs the stream's DOM id on it.
+
+      iex> alias LiveViewNative.UI.{HTMLRenderer, Widget}
+      iex> list = Widget.new("ListView", id: "notes", label: "Notes", stream: "notes")
+      iex> item = Widget.new("Text", [id: "notes-1"], ["Milk"])
+      iex> {:ok, html} = HTMLRenderer.render_list_item(list, item, [])
+      iex> IO.iodata_to_binary(html)
+      ~s(<span class="lvn-text">Milk</span>)
+
+  Raises `ArgumentError` when `list` is not a `ListView` widget, or for
+  `opts` that `render/2` would reject.
+  """
+  @spec render_list_item(Widget.t(), Widget.t() | term(), keyword()) ::
+          {:ok, iodata()} | {:error, [render_error(), ...]}
+  def render_list_item(%Widget{type: "ListView"} = list, item, opts) do
+    keymap = check_opts!(opts, "render_list_item/3")
+    ctx = %{@root_ctx | parent: "ListView", list_item?: true, stream_item?: true}
+    ctx = %{ctx | select_item?: is_map(list.events) and is_map_key(list.events, :on_select)}
+
+    with {:ok, filled} <- WidgetDef.validate_tree(item, Widgets.core()),
+         {:ok, filled} <- check(filled, keymap, ctx) do
+      {:ok, list |> item_content(filled, keymap) |> segments() |> Enum.map(&segment_html/1)}
+    end
+  end
+
+  def render_list_item(list, _item, _opts) do
+    raise ArgumentError,
+          "#{inspect(__MODULE__)}.render_list_item/3 expects a ListView widget as the list, " <>
+            "got: #{inspect(list)}"
+  end
+
+  @doc false
+  # The HTML of the state's tree split around each `ListView` with
+  # `stream` set: binaries and `{:stream, %{id: id, stream: name, attrs:
+  # attrs, list: list}}`, where `attrs` are the `<ul>` attributes in the
+  # documented order and `list` is the default-filled `ListView`. A tree
+  # without such a list gives `[html(state)]`. Read by
+  # `LiveViewNative.UI.App` (docs/adr/R-022.md, D4).
+  @spec __segments__(t()) :: [String.t() | {:stream, map()}, ...]
+  def __segments__(%__MODULE__{tree: tree, html: html, keymap: keymap}) do
+    if stream_list?(tree) do
+      {:ok, filled} = validate(tree, keymap)
+      filled |> render_node(keymap) |> segments()
+    else
+      [html]
+    end
+  end
 
   @doc """
   Renders `tree` and returns its HTML.
@@ -620,62 +809,197 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # Options and validation
 
   # Returns the keymap (or nil). `[]` and `[keymap: nil]` are the same.
-  defp check_opts!([]), do: nil
-  defp check_opts!(keymap: nil), do: nil
-  defp check_opts!(keymap: %Keymap{} = keymap), do: keymap
+  defp check_opts!(opts, fun \\ "render/2")
+  defp check_opts!([], _fun), do: nil
+  defp check_opts!([keymap: nil], _fun), do: nil
+  defp check_opts!([keymap: %Keymap{} = keymap], _fun), do: keymap
 
-  defp check_opts!(opts) do
+  defp check_opts!(opts, fun) do
     raise ArgumentError,
-          "#{inspect(__MODULE__)}.render/2 takes no options other than :keymap, expected [] " <>
+          "#{inspect(__MODULE__)}.#{fun} takes no options other than :keymap, expected [] " <>
             "or [keymap: %LiveViewNative.UI.Action.Keymap{} | nil], got: #{inspect(opts)}"
   end
 
   defp validate(tree, keymap) do
     with {:ok, filled} <- WidgetDef.validate_tree(tree, Widgets.core()) do
-      {errors, _seen} = node_errors(filled, [], {[], %{}}, keymap, nil)
+      check(filled, keymap, @root_ctx)
+    end
+  end
 
-      case Enum.reverse(errors) do
-        [] -> {:ok, filled}
-        errors -> {:error, errors}
-      end
+  # The `render/2` rules for a validated, default-filled tree whose root
+  # sits in `ctx`.
+  defp check(filled, keymap, ctx) do
+    {errors, _seen} = node_errors(filled, [], {[], %{}}, keymap, ctx)
+
+    case Enum.reverse(errors) do
+      [] -> {:ok, filled}
+      errors -> {:error, errors}
     end
   end
 
   # Collects the errors of every node in pre-order, prepended to `acc`. `seen`
   # maps each `action` string already named to the path of the first widget
-  # that named it. `parent` is the parent's type, or `nil` for the root. Per
-  # node: the `Button` checks, then the `action` checks, then `:missing_id`,
-  # then the box layout checks, then the children.
-  defp node_errors(%Widget{} = widget, path, {acc, seen}, keymap, parent) do
+  # that named it. `ctx` is the node's context (see `@root_ctx`). Per node:
+  # the `Button` checks, `:blank_label` of a `ScrollView` or `ListView`, the
+  # `action` checks, `:missing_id`, the layout checks, `:nested_interactive`,
+  # `:events_in_stream_item`, then the children.
+  defp node_errors(%Widget{} = widget, path, {acc, seen}, keymap, ctx) do
     acc = button_errors(widget, path, acc)
+    acc = label_errors(widget, path, acc)
     {acc, seen} = action_errors(widget, path, {acc, seen}, keymap)
-
-    acc =
-      if map_size(widget.events) > 0 and is_nil(widget.id) do
-        error = %{
-          path: path,
-          field: :events,
-          reason: :missing_id,
-          message:
-            "a widget with events must have an id, because events find their widget by " <>
-              "id; set :id"
-        }
-
-        [error | acc]
-      else
-        acc
-      end
-
-    acc = box_errors(widget, path, parent, acc)
+    acc = id_errors(widget, path, ctx, acc)
+    acc = box_errors(widget, path, ctx.parent, acc)
+    acc = item_errors(widget, path, ctx, acc)
+    child_ctx = child_ctx(widget, ctx)
 
     widget.children
     |> Enum.with_index()
     |> Enum.reduce({acc, seen}, fn {child, i}, state ->
-      node_errors(child, path ++ [i], state, keymap, widget.type)
+      node_errors(child, path ++ [i], state, keymap, child_ctx)
     end)
   end
 
-  defp node_errors(_text, _path, state, _keymap, _parent), do: state
+  # A text item of a static `ListView` has no `id`, so it can't be an item.
+  defp node_errors(text, path, {acc, seen}, _keymap, %{list_item?: true}) when is_binary(text) do
+    error = %{
+      path: path,
+      field: :id,
+      reason: :missing_id,
+      message:
+        "every item of a static ListView must be a widget with an id, got the text " <>
+          "#{inspect(text)}; wrap it in a widget such as a Text and set :id"
+    }
+
+    {[error | acc], seen}
+  end
+
+  defp node_errors(_text, _path, state, _keymap, _ctx), do: state
+
+  defp child_ctx(%Widget{type: "ListView", props: props, events: events}, ctx) do
+    %{
+      ctx
+      | parent: "ListView",
+        list_item?: is_nil(props[:stream]),
+        select_item?: ctx.select_item? or is_map_key(events, :on_select)
+    }
+  end
+
+  defp child_ctx(%Widget{type: type}, ctx), do: %{ctx | parent: type, list_item?: false}
+
+  # `:blank_label` of a `ScrollView` or `ListView`, prepended to `acc`.
+  defp label_errors(%Widget{type: type, props: %{label: label}}, path, acc)
+       when type in ["ScrollView", "ListView"] do
+    if String.trim(label) == "" do
+      noun = if type == "ListView", do: "list", else: "scroll area"
+
+      error = %{
+        path: path,
+        field: :props,
+        reason: :blank_label,
+        prop: :label,
+        message:
+          "a #{type}'s :label is the accessible name of the #{noun}, so it cannot be empty " <>
+            "or only whitespace; set :label to text that names the #{noun}"
+      }
+
+      [error | acc]
+    else
+      acc
+    end
+  end
+
+  defp label_errors(_widget, _path, acc), do: acc
+
+  # `:missing_id` of one node, prepended to `acc`. A `ListView` and an item
+  # of a static `ListView` get one error with `field: :id`; any other
+  # widget with events gets one with `field: :events`.
+  defp id_errors(%Widget{id: nil, type: "ListView"}, path, _ctx, acc) do
+    error = %{
+      path: path,
+      field: :id,
+      reason: :missing_id,
+      message:
+        "a ListView must have an id: its items' selection events name it, and LiveView " <>
+          "needs it to keep its items; set :id"
+    }
+
+    [error | acc]
+  end
+
+  defp id_errors(%Widget{id: nil}, path, %{list_item?: true}, acc) do
+    error = %{
+      path: path,
+      field: :id,
+      reason: :missing_id,
+      message:
+        "every item of a ListView must have an id, which keys the item across updates " <>
+          "and is the value of on_select; set :id"
+    }
+
+    [error | acc]
+  end
+
+  defp id_errors(%Widget{id: nil, events: events}, path, _ctx, acc) when map_size(events) > 0 do
+    error = %{
+      path: path,
+      field: :events,
+      reason: :missing_id,
+      message:
+        "a widget with events must have an id, because events find their widget by " <>
+          "id; set :id"
+    }
+
+    [error | acc]
+  end
+
+  defp id_errors(_widget, _path, _ctx, acc), do: acc
+
+  # `:nested_interactive` and then `:events_in_stream_item` of one node,
+  # prepended to `acc`.
+  defp item_errors(%Widget{type: type, events: events}, path, ctx, acc) do
+    acc =
+      cond do
+        not ctx.select_item? ->
+          acc
+
+        map_size(events) > 0 ->
+          [nested_interactive_error(path, :events, "a widget with events") | acc]
+
+        type == "Button" ->
+          [nested_interactive_error(path, :type, "a Button") | acc]
+
+        true ->
+          acc
+      end
+
+    if ctx.stream_item? and map_size(events) > 0 do
+      error = %{
+        path: path,
+        field: :events,
+        reason: :events_in_stream_item,
+        message:
+          "a widget inside a stream item of a ListView cannot have events, because the " <>
+            "server does not keep stream items and could not decode them; remove the " <>
+            "events and act on the item with the ListView's on_select"
+      }
+
+      [error | acc]
+    else
+      acc
+    end
+  end
+
+  defp nested_interactive_error(path, field, what) do
+    %{
+      path: path,
+      field: field,
+      reason: :nested_interactive,
+      message:
+        "#{what} is inside an item of a ListView that binds on_select, so it would be a " <>
+          "control inside the item's button, which has no usable name; remove the control " <>
+          "or the ListView's on_select"
+    }
+  end
 
   # The layout errors of one node (R-020, R-021), prepended to `acc`, in
   # this order: `:out_of_range` per prop in declaration order, then
@@ -696,6 +1020,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       end)
 
     acc = child_count_errors(type, children, path, acc)
+    acc = stream_children_errors(type, props, children, path, acc)
 
     acc =
       if type in @flex_child_types and parent not in @flex_parent_types do
@@ -760,6 +1085,22 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   end
 
   defp child_count_errors(_type, _children, _path, acc), do: acc
+
+  defp stream_children_errors("ListView", %{stream: stream}, [_ | _], path, acc)
+       when is_binary(stream) do
+    error = %{
+      path: path,
+      field: :children,
+      reason: :children_not_allowed,
+      message:
+        "a ListView with :stream #{inspect(stream)} gets its items from the stream, so it " <>
+          "cannot have children; remove the children and build each item in list_item/3"
+    }
+
+    [error | acc]
+  end
+
+  defp stream_children_errors(_type, _props, _children, _path, acc), do: acc
 
   defp range_error(path, prop, min, value) do
     %{
@@ -914,7 +1255,49 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   # HTML
 
-  defp to_html(tree, keymap), do: tree |> render_node(keymap) |> IO.iodata_to_binary()
+  # A tree without a stream-mode `ListView` takes the plain path; otherwise
+  # the iodata holds `{:stream_list, list, attrs}` markers (see
+  # `segments/1`), each written as an empty `<ul>`.
+  defp to_html(tree, keymap) do
+    iodata = render_node(tree, keymap)
+
+    if stream_list?(tree) do
+      iodata |> segments() |> Enum.map(&segment_html/1) |> IO.iodata_to_binary()
+    else
+      IO.iodata_to_binary(iodata)
+    end
+  end
+
+  defp stream_list?(%Widget{type: "ListView", props: %{stream: stream}}) when is_binary(stream),
+    do: true
+
+  defp stream_list?(%Widget{children: children}) when is_list(children),
+    do: Enum.any?(children, &stream_list?/1)
+
+  defp stream_list?(_text), do: false
+
+  # Splits rendered iodata at each stream-list marker into binaries and
+  # `{:stream, info}` segments. Handles improper iolists, as
+  # `Phoenix.HTML.Engine.html_escape/1` may return them.
+  defp segments(iodata) do
+    {segments, buffer} = collect(iodata, {[], []})
+    Enum.reverse([buffer_html(buffer) | segments])
+  end
+
+  defp collect([head | tail], acc), do: collect(tail, collect(head, acc))
+  defp collect([], acc), do: acc
+
+  defp collect({:stream_list, %Widget{} = list, attrs}, {segments, buffer}) do
+    info = %{id: list.id, stream: list.props.stream, attrs: attrs, list: list}
+    {[{:stream, info}, buffer_html(buffer) | segments], []}
+  end
+
+  defp collect(binary_or_byte, {segments, buffer}), do: {segments, [binary_or_byte | buffer]}
+
+  defp buffer_html(buffer), do: buffer |> Enum.reverse() |> IO.iodata_to_binary()
+
+  defp segment_html({:stream, %{attrs: attrs}}), do: ["<ul", attrs(attrs), "></ul>"]
+  defp segment_html(binary) when is_binary(binary), do: binary
 
   defp render_node(text, _keymap) when is_binary(text), do: escape(text)
 
@@ -1002,6 +1385,87 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     box(widget, class, size_pairs(props, [:spacing, :run_spacing]), [], keymap)
   end
 
+  defp render_node(%Widget{type: "ScrollView", props: props} = widget, keymap) do
+    attrs = [
+      id: widget.id,
+      class: "lvn-scroll-view lvn-scroll-view--#{props.direction}",
+      role: "group",
+      "aria-label": props.label,
+      tabindex: "0",
+      style: join_style(size_pairs(props, [:height]))
+    ]
+
+    ["<div", attrs(attrs), ">", Enum.map(widget.children, &render_node(&1, keymap)), "</div>"]
+  end
+
+  defp render_node(%Widget{type: "ListView", props: props} = widget, keymap) do
+    class =
+      if props[:height], do: "lvn-list-view lvn-list-view--scroll", else: "lvn-list-view"
+
+    attrs = [
+      id: widget.id,
+      class: class,
+      role: "list",
+      "aria-label": props.label,
+      style: join_style(size_pairs(props, [:spacing, :height])),
+      "phx-update": if(props[:stream], do: "stream")
+    ]
+
+    case props[:stream] do
+      nil ->
+        items = Enum.map(widget.children, &list_item(widget, &1, keymap))
+        ["<ul", attrs(attrs), ">", items, "</ul>"]
+
+      _stream ->
+        # Replaced by `segments/1`: the items come from the LiveView stream.
+        [{:stream_list, widget, attrs}]
+    end
+  end
+
+  # One `<li>` of a static `ListView`. The `<li>` carries the item's `id`,
+  # and the item's own element is rendered without it, so no `id` appears
+  # twice (docs/adr/R-022.md, Option 2A).
+  defp list_item(list, %Widget{id: id} = item, keymap) do
+    [
+      "<li",
+      attrs(id: id, class: "lvn-list-view__item"),
+      ">",
+      item_content(list, item, keymap),
+      "</li>"
+    ]
+  end
+
+  # The item without its `id`, inside the select button when the list binds
+  # `on_select`. The button reuses the `LiveViewNative.UI.Event` wire format
+  # and names the list, which is always in the server tree, with the item's
+  # `id` as the value.
+  defp item_content(list, %Widget{id: id} = item, keymap) do
+    content = item |> render_node(keymap) |> drop_root_id()
+
+    case event_attrs(list, :on_select, false) do
+      [] ->
+        content
+
+      event_attrs ->
+        attrs = [class: "lvn-list-view__select", type: "button", value: id] ++ event_attrs
+        ["<button", attrs(attrs), ">", content, "</button>"]
+    end
+  end
+
+  # Removes the `id` attribute of the root element of rendered iodata. The
+  # item is rendered with its `id`, so its own wiring (a `Button`'s
+  # `phx-value-lvn_widget`) keeps it; only the attribute moves to the
+  # `<li>`. Every element starts with `"<tag"` (or `"<", tag`) followed by
+  # `attrs/1`, whose first entry is the `id` when there is one. A
+  # stream-mode `ListView` keeps its `id`, because LiveView needs it on the
+  # stream container.
+  defp drop_root_id(["<", tag, [[" ", "id" | _] | attrs] | rest]), do: ["<", tag, attrs | rest]
+
+  defp drop_root_id([open, [[" ", "id" | _] | attrs] | rest]) when is_binary(open),
+    do: [open, attrs | rest]
+
+  defp drop_root_id(iodata), do: iodata
+
   defp container(tag, %Widget{id: id, children: children}, class, style, keymap) do
     [
       "<",
@@ -1020,19 +1484,22 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # `style`. `extra` is `[]` or `["aria-hidden": "true"]`, which goes
   # before `style`, as in the exact `Spacer` output of docs/adr/R-020.md.
   defp box(%Widget{id: id, children: children}, class, pairs, extra, keymap) do
-    style =
-      case for({property, value} <- pairs, value != nil, do: "#{property}:#{value}") do
-        [] -> nil
-        declarations -> Enum.join(declarations, ";")
-      end
-
     [
       "<div",
-      attrs([id: id, class: class] ++ extra ++ [style: style]),
+      attrs([id: id, class: class] ++ extra ++ [style: join_style(pairs)]),
       ">",
       Enum.map(children, &render_node(&1, keymap)),
       "</div>"
     ]
+  end
+
+  # The `style` value of `{custom_property, value}` pairs: `nil` values
+  # dropped, joined with `;`, and `nil` when no pair is left.
+  defp join_style(pairs) do
+    case for({property, value} <- pairs, value != nil, do: "#{property}:#{value}") do
+      [] -> nil
+      declarations -> Enum.join(declarations, ";")
+    end
   end
 
   # `{"--lvn-<prop>", "<n/16>rem"}` for each of `names`, `nil` when unset.

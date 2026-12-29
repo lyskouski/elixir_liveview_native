@@ -967,4 +967,150 @@ defmodule LiveViewNative.UI.AppTest do
       assert Floki.find(node, "[role=status]") == []
     end
   end
+
+  describe "scrolling lists (R-022)" do
+    alias LiveViewNativeTest.UI.{StreamListLive, StreamMissingLive, StreamNoListItemLive}
+
+    defp to_html(rendered), do: rendered |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
+
+    defp stream_assigns(items) do
+      # `stream/4` attaches an after-render hook, so the socket needs a
+      # lifecycle, as a mounted LiveView's socket has.
+      private = %{lifecycle: %Phoenix.LiveView.Lifecycle{}, live_temp: %{}}
+
+      %Phoenix.LiveView.Socket{private: private}
+      |> Phoenix.LiveView.stream(:notes, items)
+      |> Map.fetch!(:assigns)
+      |> Map.put(:__changed__, nil)
+    end
+
+    test "an app without stream lists renders exactly as before (the plain template)" do
+      assigns = %{__changed__: nil, count: 2, disabled: MapSet.new()}
+      rendered = CounterAppLive.render(assigns)
+
+      assert to_html(rendered) == ~s(<div class="lvn-app">) <> expected_html(2) <> "</div>"
+      # The one literal template of the plain path: one dynamic, the HTML.
+      assert rendered.static == [~s(<div class="lvn-app">), "</div>"]
+    end
+
+    test "an app with a static ListView takes the plain path too" do
+      tree =
+        LiveViewNative.UI.Widget.new("ListView", [id: "notes", label: "Notes"], [
+          LiveViewNative.UI.Widget.new("Text", [id: "a"], ["A"])
+        ])
+
+      {:ok, state} = HTMLRenderer.render(tree, [])
+      assert HTMLRenderer.__segments__(state) == [HTMLRenderer.html(state)]
+    end
+
+    test "a stream-mode ListView renders its stream items into the stream container" do
+      html =
+        [StreamListLive.note(1, "Milk"), StreamListLive.note(2, "Bread")]
+        |> stream_assigns()
+        |> StreamListLive.render()
+        |> to_html()
+
+      {:ok, doc} = Floki.parse_document(html)
+      assert [list] = Floki.find(doc, ~s(div.lvn-app ul#notes[phx-update="stream"]))
+
+      assert list |> Floki.find("li") |> Enum.flat_map(&Floki.attribute(&1, "id")) ==
+               ["notes-1", "notes-2"]
+
+      assert Floki.find(doc, ~s(div#scroll[role="group"] > ul#notes)) != []
+    end
+
+    test "a missing stream raises RenderError naming the list id and what to add" do
+      error =
+        assert_raise RenderError, fn ->
+          StreamMissingLive.render(%{__changed__: nil, streams: %{}})
+        end
+
+      assert [%{reason: :unknown_stream, id: "notes"}] = error.errors
+      assert error.message =~ ~s(ListView "notes" reads stream "notes")
+      assert error.message =~ "call stream(socket, :notes, items) in mount/3"
+    end
+
+    test "assigns without any streams also raise :unknown_stream" do
+      error = assert_raise RenderError, fn -> StreamMissingLive.render(%{__changed__: nil}) end
+      assert [%{reason: :unknown_stream}] = error.errors
+    end
+
+    test "an app without list_item/3 raises RenderError naming the list id" do
+      error =
+        assert_raise RenderError, fn ->
+          StreamNoListItemLive.render(stream_assigns([%{id: 1, title: "Milk"}]))
+        end
+
+      assert [%{reason: :missing_list_item, id: "notes"}] = error.errors
+      assert error.message =~ ~s(ListView "notes")
+      assert error.message =~ "define list_item/3 in"
+    end
+
+    test "a list_item/3 result that is not a widget raises :invalid_list_item" do
+      error =
+        assert_raise RenderError, fn ->
+          LiveViewNativeTest.UI.StreamBadItemLive.render(stream_assigns([%{id: 1, title: "M"}]))
+          |> to_html()
+        end
+
+      assert [%{reason: :invalid_list_item, id: "notes"}, %{reason: :not_a_widget}] =
+               error.errors
+
+      assert error.message =~ ~s(ListView "notes")
+    end
+
+    test "a stream list in a ScreenHost raises :stream_in_screen", %{conn: conn} do
+      error =
+        try do
+          live(conn, "/ui/list-stream/screen")
+          flunk("expected the mount to raise")
+        rescue
+          e -> unwrap(e)
+        end
+
+      assert %RenderError{errors: [%{reason: :stream_in_screen, id: "notes"}]} = error
+      assert error.message =~ ~s(ListView "notes")
+    end
+
+    test "a hand-built on_select message for a non-ListView widget is rejected",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+      send(view.pid, {:observe, self()})
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :warning], fn ->
+          render_click(view, "inc", %{
+            "lvn_widget" => "inc",
+            "lvn_event" => "on_select",
+            "value" => "x"
+          })
+
+          render_click(view, "inc", %{
+            "lvn_widget" => "nope",
+            "lvn_event" => "on_select",
+            "value" => "x"
+          })
+        end)
+
+      assert Process.alive?(view.pid)
+      refute_received {:lvn_event, _, _}
+      assert log =~ ":unbound_event"
+      assert log =~ ":unknown_widget"
+    end
+
+    test "an on_select message for the ListView is decoded with the item id as value",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/list-stream")
+      send(view.pid, {:observe, self()})
+
+      render_click(view, "open", %{
+        "lvn_widget" => "notes",
+        "lvn_event" => "on_select",
+        "value" => "notes-2"
+      })
+
+      assert_receive {:lvn_event, "open",
+                      %LiveViewNative.UI.Event{event: :on_select, value: "notes-2"}}
+    end
+  end
 end

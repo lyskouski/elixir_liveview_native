@@ -68,6 +68,8 @@ defmodule LiveViewNative.UI.Test do
       native `<button>` that `HTMLRenderer` renders, a pointer click, Enter
       and Space fire the same event, so one helper stands for all three
       (WCAG 2.1.1).
+    * `select_item/3` clicks the native `<button>` of one `ListView` item
+      the same way, and sends the item's `id` as the value.
     * `tap/2` and `enter_text/3` refuse a widget whose declared `disabled`
       state is `true` and fail with a message that says "disabled". A
       screen reader announces such a control as unavailable, and the server
@@ -103,8 +105,8 @@ defmodule LiveViewNative.UI.Test do
 
   | reason | WCAG | reported when |
   |---|---|---|
-  | `:missing_role` | 1.3.1, 4.1.2 | no definition covers the node's type, or the node binds an event and its role is not interactive (for example `:text` or `:generic`) |
-  | `:missing_name` | 4.1.2 | the node is not hidden, its role is in `LiveViewNative.UI.WidgetDef.name_required_roles/0`, and its name is `nil` or blank after `String.trim/1` |
+  | `:missing_role` | 1.3.1, 4.1.2 | no definition covers the node's type, or the node binds an event that the keyboard-operable table does not list for its role, and its role is not interactive (for example `:text` or `:generic`) |
+  | `:missing_name` | 4.1.2 | the node is not hidden, its role is in `LiveViewNative.UI.WidgetDef.name_required_roles/0`, or is `:list` or `:group` and its definition declares a name source, and its name is `nil` or blank after `String.trim/1` |
   | `:adjacent_text` | 1.3.1, 2.5.3 | the node is not hidden, takes its name from `:children`, and has two text children next to each other |
   | `:unreachable` | 2.1.1, 2.4.3 | the node is a control, is hidden (so `LiveViewNative.UI.TestRenderer.focus/2` returns `{:error, :not_focusable}`) and is not disabled |
   | `:pointer_only` | 2.1.1, 2.5.1 | one problem per bound event that no keyboard can trigger for the node's role (table below) |
@@ -130,8 +132,13 @@ defmodule LiveViewNative.UI.Test do
   | `:on_press` | `:button`, `:link`, `:menuitem`, `:tab`, `:checkbox`, `:radio`, `:switch` |
   | `:on_change` | `:checkbox`, `:radio`, `:switch`, `:slider`, `:textbox`, `:combobox` |
   | `:on_submit` | `:textbox`, `:combobox` |
+  | `:on_select` | `:list` |
 
   Any other pair is reported, for example `:on_long_press` on a `:button`.
+  `:on_select` on a `:list` passes because each item of a `ListView` is a
+  native button on the Web and an activatable row on mobile, so the items
+  are the controls and the list needs no interactive role of its own
+  (`docs/adr/R-022.md`). `select_item/3` presses such an item.
 
   ### Hotkeys
 
@@ -215,11 +222,20 @@ defmodule LiveViewNative.UI.Test do
   # The (event, role) pairs a keyboard can trigger on every platform: Enter
   # or Space for a press, arrow keys or typing for a change, Enter in a
   # field for a submit. Any other bound pair is `:pointer_only`.
+  # `on_select` on a `:list` (docs/adr/R-022.md, D9): each item is a native
+  # button on the Web and an activatable row on mobile, so the list's items
+  # are the controls.
   @keyboard_operable %{
     on_press: [:button, :link, :menuitem, :tab, :checkbox, :radio, :switch],
     on_change: [:checkbox, :radio, :switch, :slider, :textbox, :combobox],
-    on_submit: [:textbox, :combobox]
+    on_submit: [:textbox, :combobox],
+    on_select: [:list]
   }
+
+  # Roles whose accessible name is checked when the definition declares a
+  # name source, in addition to `WidgetDef.name_required_roles/0`
+  # (docs/adr/R-022.md, D9).
+  @declared_name_roles [:list, :group]
 
   @text_input_roles [:textbox, :combobox]
 
@@ -298,12 +314,15 @@ defmodule LiveViewNative.UI.Test do
   the tree does not bind it, or when the widget's declared `disabled` state
   is `true`.
 
-  Otherwise it clicks the rendered element `[id="<id>"]` with
-  `Phoenix.LiveViewTest.render_click/1`, so the rendered wiring is
+  Otherwise it clicks the rendered element that carries the widget's
+  `on_press` wiring (`[phx-value-lvn_widget="<id>"][phx-value-lvn_event="on_press"]`)
+  with `Phoenix.LiveViewTest.render_click/1`, so the rendered wiring is
   exercised and `handle_event/3` receives the same
-  `%LiveViewNative.UI.Event{}` as a real click. Returns `view`, or the
-  `{:error, {kind, opts}}` tuple of `render_click/1` when the handler
-  redirects.
+  `%LiveViewNative.UI.Event{}` as a real click. This is the element with
+  the widget's `id`, except for a `Button` that is itself an item of a
+  `ListView`, whose `id` is on the list item (`docs/adr/R-022.md`).
+  Returns `view`, or the `{:error, {kind, opts}}` tuple of
+  `render_click/1` when the handler redirects.
 
   Raises `ArgumentError` for a `LiveViewNative.UI.TestRenderer` state or
   any other value that is not a UI App view.
@@ -324,7 +343,66 @@ defmodule LiveViewNative.UI.Test do
     end
 
     view
-    |> Phoenix.LiveViewTest.element(~s([id="#{escape(id)}"]))
+    |> Phoenix.LiveViewTest.element(
+      ~s([phx-value-lvn_widget="#{escape(id)}"][phx-value-lvn_event="on_press"])
+    )
+    |> Phoenix.LiveViewTest.render_click()
+    |> result(view)
+  end
+
+  @doc """
+  Selects the item `item_id` of the `ListView` `list_id`, the way a
+  pointer, Enter or Space on the item would.
+
+  Raises `ExUnit.AssertionError`, without sending anything, when no widget
+  has `list_id`, when it is not a `ListView`, when it does not bind
+  `:on_select`, or when the rendered list has no item `item_id`. A stream
+  item exists only in the rendered page, so the item is looked up there.
+
+  Otherwise it clicks the item's select button with
+  `Phoenix.LiveViewTest.render_click/1`, which sends the button's `value`,
+  so `handle_event/3` receives `%LiveViewNative.UI.Event{event:
+  :on_select, widget_id: list_id, value: item_id}`, as for a real click.
+  Returns `view`, or the redirect tuple as `tap/2` does.
+
+  Raises `ArgumentError` for a `LiveViewNative.UI.TestRenderer` state or
+  any other value that is not a UI App view, and when `item_id` is not a
+  string.
+
+      view
+      |> select_item("notes", "notes-1")
+      |> assert_widget(id: "title", text: "Milk")
+  """
+  @spec select_item(%Phoenix.LiveViewTest.View{}, String.t(), String.t()) ::
+          %Phoenix.LiveViewTest.View{} | redirect()
+  def select_item(view, list_id, item_id) do
+    {view, module, tree} = view_target!(view, "select_item/3")
+
+    unless is_binary(item_id) do
+      raise ArgumentError,
+            "select_item/3 expects item_id to be a string, got: #{inspect(item_id)}"
+    end
+
+    widget = fetch_widget!(tree, list_id, "select_item/3")
+
+    unless widget.type == "ListView" do
+      fail!("select_item/3: widget #{inspect(list_id)} is a #{widget.type}, not a ListView")
+    end
+
+    unless bound?(widget, definition(module, widget.type), :on_select) do
+      fail!("select_item/3: ListView #{inspect(list_id)} has no bound on_select")
+    end
+
+    selector =
+      ~s([id="#{escape(list_id)}"] button[phx-value-lvn_widget="#{escape(list_id)}"]) <>
+        ~s([value="#{escape(item_id)}"])
+
+    unless Phoenix.LiveViewTest.has_element?(view, selector) do
+      fail!("select_item/3: ListView #{inspect(list_id)} has no item #{inspect(item_id)}")
+    end
+
+    view
+    |> Phoenix.LiveViewTest.element(selector)
     |> Phoenix.LiveViewTest.render_click()
     |> result(view)
   end
@@ -811,13 +889,17 @@ defmodule LiveViewNative.UI.Test do
     role = info.role
     control? = events != [] or role in @interactive_roles
 
+    # An event a keyboard can trigger for the node's role (only `on_select`
+    # on a `:list` today) needs no interactive role: the list's items are
+    # the controls.
     missing_role =
-      if events != [] and role not in @interactive_roles,
-        do: [problem(:missing_role, node, path, role_text(events, role))],
-        else: []
+      if role not in @interactive_roles and
+           Enum.any?(events, &(role not in Map.get(@keyboard_operable, &1, []))),
+         do: [problem(:missing_role, node, path, role_text(events, role))],
+         else: []
 
     missing_name =
-      if not hidden? and role in WidgetDef.name_required_roles() and blank?(info.name),
+      if not hidden? and name_checked?(definition, role) and blank?(info.name),
         do: [problem(:missing_name, node, path, name_text(definition, role))],
         else: []
 
@@ -859,6 +941,11 @@ defmodule LiveViewNative.UI.Test do
       TestRenderer.accessibility(%TestRenderer{tree: %{node | children: texts}, defs: defs})
 
     info
+  end
+
+  defp name_checked?(definition, role) do
+    role in WidgetDef.name_required_roles() or
+      (role in @declared_name_roles and definition.accessibility[:name] != nil)
   end
 
   defp bound_events(%Widget{events: events}) when is_map(events),

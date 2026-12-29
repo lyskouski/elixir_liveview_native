@@ -502,4 +502,102 @@ defmodule LiveViewNative.UI.AssertAccessibleTest do
       assert accessibility_problems(state(tree)) == []
     end
   end
+
+  describe "scrolling lists (R-022)" do
+    defp notes_list(props) do
+      Widget.new(
+        "ListView",
+        [id: "notes"] ++ props,
+        for({id, text} <- [a: "Milk", b: "Bread", c: "Eggs"]) do
+          Widget.new("Text", [id: Atom.to_string(id)], [text])
+        end
+      )
+    end
+
+    defp in_scroll(list, label \\ "Notes"),
+      do: Widget.new("ScrollView", [id: "scroll", label: label], [list])
+
+    test "passes for a ScrollView holding a static ListView of three items with on_select" do
+      tree = in_scroll(notes_list(label: "Notes", events: [on_select: "open"]))
+      s = state(tree)
+
+      assert assert_accessible(s) === s
+      assert accessibility_problems(s) == []
+    end
+
+    test "the list and the scroll area expose role and name (1.3.1, 4.1.2)" do
+      s = state(in_scroll(notes_list(label: "Groceries")))
+
+      assert_widget(s, id: "notes", role: :list, name: "Groceries")
+      assert_widget(s, id: "scroll", role: :group, name: "Notes")
+    end
+
+    test "reports :missing_name for a ListView with an empty label" do
+      s = state(in_scroll(notes_list(label: "", events: [on_select: "open"])))
+
+      assert [%{reason: :missing_name, id: "notes", type: "ListView", wcag: ["4.1.2"]} = problem] =
+               accessibility_problems(s)
+
+      assert problem.message =~ ":label"
+
+      error = assert_raise ExUnit.AssertionError, fn -> assert_accessible(s) end
+      assert error.message =~ "assert_accessible/1 found 1 problem(s)"
+    end
+
+    test "reports :missing_name for a ScrollView with a blank label" do
+      s = state(in_scroll(notes_list(label: "Notes"), "  "))
+
+      assert [%{reason: :missing_name, id: "scroll", type: "ScrollView"}] =
+               accessibility_problems(s)
+    end
+
+    test "on_select on a :list is keyboard-operable and needs no interactive role (2.1.1)" do
+      s = state(notes_list(label: "Notes", events: [on_select: "open"]))
+      refute Enum.any?(accessibility_problems(s), &(&1.reason in [:missing_role, :pointer_only]))
+    end
+
+    test "on_select on another role is still :missing_role and :pointer_only" do
+      defmodule SelectableText do
+        @moduledoc false
+        use LiveViewNative.UI.WidgetDef, type: "SelectableText"
+        event(:on_select, value: :string)
+        accessibility(role: :text)
+      end
+
+      tree = Widget.new("SelectableText", id: "t", events: [on_select: "pick"])
+      s = state(tree, [SelectableText])
+
+      assert reasons(accessibility_problems(s)) == [:missing_role, :pointer_only]
+    end
+
+    test "a :group without a declared name source is not asked for a name" do
+      defmodule PlainGroup do
+        @moduledoc false
+        use LiveViewNative.UI.WidgetDef, type: "PlainGroup"
+        accessibility(role: :group)
+      end
+
+      assert accessibility_problems(state(Widget.new("PlainGroup", []), [PlainGroup])) == []
+    end
+
+    test "a Button with action in a static ListView without on_select passes with a keymap" do
+      {:ok, keymap} =
+        Keymap.new([Action.new!(id: :save, label: "Save", hotkeys: %{web: "Ctrl+S"})])
+
+      button =
+        Widget.new("Button",
+          id: "save",
+          label: "Save",
+          action: "save",
+          events: [on_press: "save"]
+        )
+
+      tree =
+        Widget.new("ListView", [id: "l", label: "Files"], [Widget.new("Row", [id: "r"], [button])])
+
+      s = state(tree)
+
+      assert assert_accessible(s, keymap: keymap) === s
+    end
+  end
 end

@@ -33,11 +33,15 @@ defmodule LiveViewNative.UI.Widgets do
       placed by offsets from the edges of its `Stack`.
     * `LiveViewNative.UI.Widgets.Wrap` (`"Wrap"`): children in runs that
       break onto a new run when space runs out.
+    * `LiveViewNative.UI.Widgets.ScrollView` (`"ScrollView"`): a bounded,
+      keyboard-reachable area whose children scroll.
+    * `LiveViewNative.UI.Widgets.ListView` (`"ListView"`): a list of keyed
+      items, given as children or built from a LiveView stream.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
-  renderer that accepts definitions. Later widget items (R-022 to R-034)
+  renderer that accepts definitions. Later widget items (R-023 to R-034)
   extend `core/0` and the renderers' mappings. See `docs/adr/R-007.md`,
-  `docs/adr/R-020.md` and `docs/adr/R-021.md`.
+  `docs/adr/R-020.md`, `docs/adr/R-021.md` and `docs/adr/R-022.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
@@ -48,9 +52,11 @@ defmodule LiveViewNative.UI.Widgets do
     Container,
     Expanded,
     Flexible,
+    ListView,
     Padding,
     Positioned,
     Row,
+    ScrollView,
     SizedBox,
     Spacer,
     Stack,
@@ -79,7 +85,9 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.Flexible,
         LiveViewNative.UI.Widgets.Stack,
         LiveViewNative.UI.Widgets.Positioned,
-        LiveViewNative.UI.Widgets.Wrap
+        LiveViewNative.UI.Widgets.Wrap,
+        LiveViewNative.UI.Widgets.ScrollView,
+        LiveViewNative.UI.Widgets.ListView
       ]
 
   """
@@ -100,6 +108,8 @@ defmodule LiveViewNative.UI.Widgets do
       Flexible,
       Stack,
       Positioned,
-      Wrap
+      Wrap,
+      ScrollView,
+      ListView
     ]
 end
