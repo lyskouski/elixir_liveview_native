@@ -155,8 +155,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   Not applicable here, or left to later items:
 
     * Hotkeys on platforms other than `:web`, and avoiding OS and screen
-      reader shortcuts: R-064 and R-065. Conflict checks in
-      `assert_accessible/1`: R-062.
+      reader shortcuts: R-064 and R-065. Conflict checks:
+      `LiveViewNative.UI.Test.assert_accessible/1`.
     * **Status messages (4.1.3)** are not applicable: there are no live
       regions. Announcements come in R-063.
     * Keeping focus on a moved element in the live DOM, and moving focus
@@ -165,8 +165,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       elements by `id`.
     * Decorative widgets (`aria-hidden`): R-020 to R-034. None of the four
       core widgets is decorative.
-    * A reusable `assert_accessible/1`: R-062. Dark mode and themes: R-016
-      and Phase 3.
+    * A reusable check: `LiveViewNative.UI.Test.assert_accessible/1`. Dark
+      mode and themes: R-016 and Phase 3.
   """
 
   @behaviour LiveViewNative.UI.Renderer

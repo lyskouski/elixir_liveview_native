@@ -357,6 +357,37 @@ defmodule LiveViewNativeTest.UI.TextInputAppLive do
   end
 end
 
+defmodule LiveViewNativeTest.UI.ConflictKeymapAppLive do
+  @moduledoc false
+  # Mounted with `live_isolated/3` by the R-062 tests (not routed).
+  # `Keymap.new/1` rejects two actions on one hotkey, so the keymap is a
+  # hand-built struct where :save and :store both use Ctrl+S on :web. No
+  # widget names an action, so HTMLRenderer still renders the tree.
+  use Phoenix.LiveView
+  use LiveViewNative.UI.App, title: "Conflict"
+
+  alias LiveViewNative.UI.{Action, Widget}
+  alias LiveViewNative.UI.Action.Keymap
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket), do: {:ok, socket}
+
+  @doc false
+  def conflicting_keymap do
+    save = Action.new!(id: :save, label: "Save", hotkeys: %{web: "Ctrl+S"})
+    store = Action.new!(id: :store, label: "Store", hotkeys: %{web: "Ctrl+S"})
+    %Keymap{actions: %{save: save, store: store}, order: [:save, :store], overrides: %{}}
+  end
+
+  @impl LiveViewNative.UI.App
+  def keymap(_assigns), do: conflicting_keymap()
+
+  @impl LiveViewNative.UI.App
+  def widget_tree(_assigns) do
+    Widget.new("Column", [], [Widget.new("Text", [id: "title"], ["Document"])])
+  end
+end
+
 defmodule LiveViewNativeTest.UI.Layouts do
   @moduledoc false
   # A root layout with a <title>, because the shared test router sets none.

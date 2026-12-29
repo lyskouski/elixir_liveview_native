@@ -46,10 +46,17 @@ defmodule LiveViewNative.UI.Test do
     * a `%Phoenix.LiveViewTest.View{}` of a LiveView that uses
       `LiveViewNative.UI.App`. The helpers see the same tree the app renders
       and decodes events against: validated, with prop defaults filled in
-      and with disabled actions applied. All four helpers work on it.
-    * a `%LiveViewNative.UI.TestRenderer{}` state. Only `find/2` and
-      `assert_widget/2` work on it, and they see the tree exactly as given
-      to `LiveViewNative.UI.TestRenderer.render/2`, without defaults. A
+      and with disabled actions applied. Every helper works on it.
+      `assert_accessible/2` and `accessibility_problems/2` also use the
+      app's `:widgets` and the keymap from its
+      `c:LiveViewNative.UI.App.keymap/1`, and take no options.
+    * a `%LiveViewNative.UI.TestRenderer{}` state. `find/2`,
+      `assert_widget/2`, `assert_accessible/2` and `accessibility_problems/2`
+      work on it, and they see the tree exactly as given to
+      `LiveViewNative.UI.TestRenderer.render/2`, without defaults. The
+      accessibility checks need the state's `:defs`. A renderer state has
+      no app, so the hotkey checks run only with the `keymap:` option (a
+      `%LiveViewNative.UI.Action.Keymap{}` or `nil`, the default). A
       renderer state has no app to receive events, so `tap/2` and
       `enter_text/3` raise `ArgumentError`.
 
@@ -69,9 +76,97 @@ defmodule LiveViewNative.UI.Test do
       that assistive technology is given, from the widget's
       `LiveViewNative.UI.WidgetDef` accessibility declaration through
       `LiveViewNative.UI.TestRenderer.accessibility/1` (WCAG 1.3.1, 4.1.2).
+    * `assert_accessible/2` checks a whole tree in one call and raises one
+      `ExUnit.AssertionError` that lists every problem.
+      `accessibility_problems/2` returns the same problems as maps, so a
+      test can match on `:reason`. See "Accessibility checks" below.
+
+  ## Accessibility checks
+
+  `assert_accessible/1` checks only what the tree and keymap encode. It
+  does not check contrast, text size, reflow, focus visibility or
+  announcements.
+
+  Words used below:
+
+    * a **control** is a widget node that binds at least one event, or
+      whose role is interactive: `:button`, `:link`, `:checkbox`, `:radio`,
+      `:switch`, `:slider`, `:textbox`, `:combobox`, `:tab` or `:menuitem`;
+    * a node is **hidden** when its definition is decorative or an
+      ancestor's definition is;
+    * role, name and state come from
+      `LiveViewNative.UI.TestRenderer.accessibility/1`, with prop defaults
+      applied, so they match `assert_widget/2`.
+
+  The tree is walked in pre-order. For each node the checks run in this
+  order, and one node can get several problems:
+
+  | reason | WCAG | reported when |
+  |---|---|---|
+  | `:missing_role` | 1.3.1, 4.1.2 | no definition covers the node's type, or the node binds an event and its role is not interactive (for example `:text` or `:generic`) |
+  | `:missing_name` | 4.1.2 | the node is not hidden, its role is in `LiveViewNative.UI.WidgetDef.name_required_roles/0`, and its name is `nil` or blank after `String.trim/1` |
+  | `:adjacent_text` | 1.3.1, 2.5.3 | the node is not hidden, takes its name from `:children`, and has two text children next to each other |
+  | `:unreachable` | 2.1.1, 2.4.3 | the node is a control, is hidden (so `LiveViewNative.UI.TestRenderer.focus/2` returns `{:error, :not_focusable}`) and is not disabled |
+  | `:pointer_only` | 2.1.1, 2.5.1 | one problem per bound event that no keyboard can trigger for the node's role (table below) |
+  | `:hotkey_conflict` | 2.1.4, 2.1.1 | see "Hotkeys" below; checked only when there is a keymap |
+
+  A node without a definition gets only `:missing_role` and, for each
+  bound event, `:pointer_only`. Disabled controls are never reported as
+  `:unreachable`.
+
+  **Adjacent text is rejected.** `LiveViewNative.UI.HTMLRenderer` reads
+  `["Hello", "world"]` as `Helloworld`, while
+  `LiveViewNative.UI.TestRenderer.accessibility/1` reports `"Hello world"`.
+  Join such texts into one string.
+
+  ### Keyboard-operable events
+
+  A bound event passes `:pointer_only` only for these roles, because each
+  platform's native control fires it from a keyboard (Enter or Space for a
+  press, arrow keys or typing for a change, Enter in a field for a submit):
+
+  | event | roles |
+  |---|---|
+  | `:on_press` | `:button`, `:link`, `:menuitem`, `:tab`, `:checkbox`, `:radio`, `:switch` |
+  | `:on_change` | `:checkbox`, `:radio`, `:switch`, `:slider`, `:textbox`, `:combobox` |
+  | `:on_submit` | `:textbox`, `:combobox` |
+
+  Any other pair is reported, for example `:on_long_press` on a `:button`.
+
+  ### Hotkeys
+
+  With a keymap, the effective hotkey of every action
+  (`LiveViewNative.UI.Action.Keymap.hotkey/3`) is checked on every platform
+  of `LiveViewNative.UI.Action.platforms/0`. Disabled actions count, because
+  their hotkey stays assigned. `:hotkey_conflict` is reported for:
+
+    * every group of `LiveViewNative.UI.Action.Keymap.conflicts/1`: two
+      actions share a hotkey on one platform;
+    * an action string that two or more widgets name in their `action`
+      prop, so one hotkey would trigger two controls;
+    * a hotkey that takes over a key a focused control needs, on any
+      platform (the **control keys**): `ArrowUp`, `ArrowDown`, `ArrowLeft`,
+      `ArrowRight`, `Home`, `End`, `PageUp`, `PageDown`, `Escape`,
+      `Backspace` and `Delete` with no modifier, and `Shift+Space`;
+    * only when the tree has a node with role `:textbox` or `:combobox`, a
+      hotkey equal to a **text-editing key**:
+      * on `:web`, `:windows`, `:linux` and `:android`: `Ctrl+A`, `Ctrl+C`,
+        `Ctrl+V`, `Ctrl+X`, `Ctrl+Y`, `Ctrl+Z` and `Ctrl+Shift+Z`;
+      * on `:macos` and `:ios`: `Cmd+A`, `Cmd+C`, `Cmd+V`, `Cmd+X`,
+        `Cmd+Y`, `Cmd+Z` and `Cmd+Shift+Z`;
+      * on every platform: `Shift+ArrowUp`, `Shift+ArrowDown`,
+        `Shift+ArrowLeft`, `Shift+ArrowRight`, `Shift+Home` and `Shift+End`.
+
+  Hotkey problems come after all node problems and have `path`, `id` and
+  `type` set to `nil`. Shared action strings come first, sorted by the
+  string. The others are sorted by platform order, then by
+  `LiveViewNative.UI.Action.Hotkey.to_aria/1`.
+
+  See `docs/adr/R-062.md`.
   """
 
-  alias LiveViewNative.UI.{App, TestRenderer, Widget}
+  alias LiveViewNative.UI.{Action, App, HTMLRenderer, TestRenderer, Widget, WidgetDef}
+  alias LiveViewNative.UI.Action.{Hotkey, Keymap}
 
   @typedoc "What a helper acts on. See \"Targets\" in the module documentation."
   @type target :: %Phoenix.LiveViewTest.View{} | TestRenderer.t()
@@ -79,8 +174,84 @@ defmodule LiveViewNative.UI.Test do
   @typedoc "Returned unchanged from `tap/2` and `enter_text/3` when the handler redirects."
   @type redirect :: {:error, {:redirect | :live_redirect, map()}}
 
+  @typedoc """
+  One problem found by `accessibility_problems/2`. `message` is the line
+  `assert_accessible/2` prints; code should match on the other keys.
+  Hotkey problems have `path`, `id` and `type` set to `nil`.
+  """
+  @type problem :: %{
+          reason:
+            :missing_role
+            | :missing_name
+            | :adjacent_text
+            | :unreachable
+            | :pointer_only
+            | :hotkey_conflict,
+          path: Widget.path() | nil,
+          id: String.t() | nil,
+          type: String.t() | nil,
+          wcag: [String.t(), ...],
+          message: String.t()
+        }
+
   @expectation_keys [:id, :type, :text, :props, :role, :name, :value, :state]
   @accessibility_keys [:role, :name, :value, :state]
+
+  # The checks of `assert_accessible/2` (docs/adr/R-062.md). This is policy
+  # kept by hand: a new role or event (R-034 gestures) must be added here.
+  @interactive_roles [
+    :button,
+    :link,
+    :checkbox,
+    :radio,
+    :switch,
+    :slider,
+    :textbox,
+    :combobox,
+    :tab,
+    :menuitem
+  ]
+
+  # The (event, role) pairs a keyboard can trigger on every platform: Enter
+  # or Space for a press, arrow keys or typing for a change, Enter in a
+  # field for a submit. Any other bound pair is `:pointer_only`.
+  @keyboard_operable %{
+    on_press: [:button, :link, :menuitem, :tab, :checkbox, :radio, :switch],
+    on_change: [:checkbox, :radio, :switch, :slider, :textbox, :combobox],
+    on_submit: [:textbox, :combobox]
+  }
+
+  @text_input_roles [:textbox, :combobox]
+
+  # Keys a focused control needs on every platform.
+  @control_keys Enum.map(
+                  ~w(ArrowUp ArrowDown ArrowLeft ArrowRight Home End PageUp PageDown
+                     Escape Backspace Delete Shift+Space),
+                  &Hotkey.parse!/1
+                )
+
+  # Keys a focused text field needs, per platform: editing shortcuts with
+  # Ctrl (Cmd on Apple platforms) and Shift selection keys.
+  @text_editing_keys (
+                       selection =
+                         ~w(Shift+ArrowUp Shift+ArrowDown Shift+ArrowLeft Shift+ArrowRight
+                            Shift+Home Shift+End)
+
+                       Map.new(Action.platforms(), fn platform ->
+                         modifier = if platform in [:macos, :ios], do: "Cmd", else: "Ctrl"
+                         editing = Enum.map(~w(A C V X Y Z Shift+Z), &"#{modifier}+#{&1}")
+                         {platform, Enum.map(editing ++ selection, &Hotkey.parse!/1)}
+                       end)
+                     )
+
+  @reason_wcag %{
+    missing_role: ["1.3.1", "4.1.2"],
+    missing_name: ["4.1.2"],
+    adjacent_text: ["1.3.1", "2.5.3"],
+    unreachable: ["2.1.1", "2.4.3"],
+    pointer_only: ["2.1.1", "2.5.1"],
+    hotkey_conflict: ["2.1.4", "2.1.1"]
+  }
 
   @doc """
   Imports this module without `Kernel.tap/2`.
@@ -274,17 +445,69 @@ defmodule LiveViewNative.UI.Test do
     widget
   end
 
+  @doc """
+  Asserts that `target` has no accessibility problem the tree and keymap
+  can show: a missing role or name, adjacent text, an unreachable control,
+  a pointer-only event or a hotkey conflict.
+
+  Returns `target` unchanged, so it fits in a pipe after `tap/2`. When it
+  finds problems it raises one `ExUnit.AssertionError` whose message starts
+  with `assert_accessible/1 found <n> problem(s):` and has one line per
+  problem, in the order of `accessibility_problems/2`. Each line gives the
+  reason, the widget id (or its path when the id is `nil`), the widget
+  type, what to change and the WCAG criterion numbers.
+
+  See "Targets" and "Accessibility checks" in the module documentation for
+  what is checked and for the only option, `keymap:`, which is allowed for
+  a `LiveViewNative.UI.TestRenderer` state only. Raises `ArgumentError` for
+  any other target, for a renderer state rendered without `:defs`, for an
+  unknown option, for a `keymap:` that is not a keymap or `nil`, and for
+  `keymap:` given with a view.
+
+      view
+      |> tap("inc")
+      |> assert_accessible()
+
+      {:ok, state} = TestRenderer.render(tree, defs: Widgets.core())
+      assert_accessible(state, keymap: keymap)
+  """
+  @spec assert_accessible(target(), keyword()) :: target()
+  def assert_accessible(target, opts \\ []) do
+    case problems(target, opts, "assert_accessible/1") do
+      [] ->
+        target
+
+      problems ->
+        fail!(
+          "assert_accessible/1 found #{length(problems)} problem(s):\n" <>
+            Enum.map_join(problems, "\n", &("  " <> &1.message))
+        )
+    end
+  end
+
+  @doc """
+  Returns the problems `assert_accessible/2` would report, as a list of
+  `t:problem/0` maps, or `[]`.
+
+  Node problems come in pre-order of the tree, and within one node in the
+  order `:missing_role`, `:missing_name`, `:adjacent_text`, `:unreachable`,
+  `:pointer_only`. Hotkey problems come last (see "Hotkeys" in the module
+  documentation). Takes the same targets and options, and raises
+  `ArgumentError` in the same cases, as `assert_accessible/2`.
+
+      assert [%{reason: :missing_name, id: "b", wcag: ["4.1.2"]}] =
+               accessibility_problems(state)
+  """
+  @spec accessibility_problems(target(), keyword()) :: [problem()]
+  def accessibility_problems(target, opts \\ []) do
+    problems(target, opts, "accessibility_problems/1")
+  end
+
   # Targets
 
   defp resolve!(%Phoenix.LiveViewTest.View{module: module, pid: pid} = view, fun) do
-    if is_atom(module) and Code.ensure_loaded?(module) and
-         function_exported?(module, :__lvn_ui_app__, 0) do
-      {:view, view, module, App.__tree__(module, live_assigns!(pid))}
-    else
-      raise ArgumentError,
-            "#{fun} expects a view of a LiveView that uses LiveViewNative.UI.App, " <>
-              "got a view of #{inspect(module)}"
-    end
+    ui_app_view!(view, fun)
+    {:view, view, module, App.__tree__(module, live_assigns!(pid))}
   end
 
   defp resolve!(%TestRenderer{} = state, _fun), do: {:renderer, state}
@@ -293,6 +516,17 @@ defmodule LiveViewNative.UI.Test do
     raise ArgumentError,
           "#{fun} expects a %Phoenix.LiveViewTest.View{} of a LiveViewNative.UI.App " <>
             "or a %LiveViewNative.UI.TestRenderer{} state, got: #{inspect(other)}"
+  end
+
+  defp ui_app_view!(%Phoenix.LiveViewTest.View{module: module}, fun) do
+    unless is_atom(module) and Code.ensure_loaded?(module) and
+             function_exported?(module, :__lvn_ui_app__, 0) do
+      raise ArgumentError,
+            "#{fun} expects a view of a LiveView that uses LiveViewNative.UI.App, " <>
+              "got a view of #{inspect(module)}"
+    end
+
+    :ok
   end
 
   defp view_target!(target, fun) do
@@ -463,6 +697,369 @@ defmodule LiveViewNative.UI.Test do
 
   defp collect_text(%Widget{children: children}, acc) do
     Enum.reduce(children, acc, &collect_text/2)
+  end
+
+  # assert_accessible/2 and accessibility_problems/2 (docs/adr/R-062.md)
+
+  defp problems(target, opts, fun) do
+    {tree, defs, keymap} = checked_target!(target, opts, fun)
+    index = index_defs(defs)
+
+    node_problems =
+      tree
+      |> walk([], false, index, defs, [])
+      |> Enum.reverse()
+
+    node_problems ++ hotkey_problems(tree, index, keymap)
+  end
+
+  defp checked_target!(%Phoenix.LiveViewTest.View{module: module, pid: pid} = view, opts, fun) do
+    ui_app_view!(view, fun)
+    check_opts!(opts, fun, :view)
+    {tree, keymap} = App.__tree_and_keymap__(module, live_assigns!(pid))
+    {tree, module.__lvn_ui_app__().widgets, keymap}
+  end
+
+  defp checked_target!(%TestRenderer{tree: tree, defs: defs}, opts, fun) do
+    keymap = check_opts!(opts, fun, :renderer)
+
+    if defs == [] do
+      raise ArgumentError,
+            "#{fun}: accessibility/1 needs widget definitions: " <>
+              "pass defs: [MyWidget, ...] to render/2"
+    end
+
+    {tree, defs, keymap}
+  end
+
+  defp checked_target!(other, _opts, fun), do: resolve!(other, fun)
+
+  # Returns the keymap for a renderer state; a view takes no options.
+  defp check_opts!(opts, fun, kind) do
+    unless is_list(opts) and Keyword.keyword?(opts) do
+      raise ArgumentError, "#{fun} expects opts to be a keyword list, got: #{inspect(opts)}"
+    end
+
+    case {kind, Keyword.keys(opts) -- [:keymap]} do
+      {_kind, [key | _]} ->
+        raise ArgumentError,
+              "unknown option #{inspect(key)} for #{fun}, the only allowed option is :keymap " <>
+                "and only for a TestRenderer state"
+
+      {:view, []} when opts != [] ->
+        raise ArgumentError,
+              "#{fun}: the keymap: option is not allowed with a view; " <>
+                "the app's own keymap from keymap/1 is used"
+
+      {:view, []} ->
+        nil
+
+      {:renderer, []} ->
+        case Keyword.get(opts, :keymap) do
+          keymap when is_nil(keymap) or is_struct(keymap, Keymap) ->
+            keymap
+
+          other ->
+            raise ArgumentError,
+                  "#{fun} expects keymap: to be a %LiveViewNative.UI.Action.Keymap{} or nil, " <>
+                    "got: #{inspect(other)}"
+        end
+    end
+  end
+
+  defp index_defs(defs) do
+    Map.new(defs, fn module ->
+      definition = module.__widget_def__()
+      {definition.type, definition}
+    end)
+  end
+
+  defp decorative?(%{accessibility: %{decorative: true}}), do: true
+  defp decorative?(_definition), do: false
+
+  # Pre-order walk; problems are accumulated in reverse.
+  defp walk(%Widget{} = node, path, hidden?, index, defs, acc) do
+    definition = Map.get(index, node.type)
+    hidden? = hidden? or decorative?(definition)
+    acc = Enum.reverse(node_problems(node, path, definition, hidden?, defs), acc)
+
+    node.children
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn {child, i}, acc ->
+      walk(child, path ++ [i], hidden?, index, defs, acc)
+    end)
+  end
+
+  defp walk(_text, _path, _hidden?, _index, _defs, acc), do: acc
+
+  defp node_problems(node, path, nil = _definition, _hidden?, _defs) do
+    missing_role =
+      problem(
+        :missing_role,
+        node,
+        path,
+        "no widget definition covers type #{inspect(node.type)}; " <>
+          "add one to defs (or to the app's :widgets)"
+      )
+
+    [missing_role | pointer_only(node, path, nil, bound_events(node))]
+  end
+
+  defp node_problems(node, path, definition, hidden?, defs) do
+    events = bound_events(node)
+    info = node_info(node, defs)
+    role = info.role
+    control? = events != [] or role in @interactive_roles
+
+    missing_role =
+      if events != [] and role not in @interactive_roles,
+        do: [problem(:missing_role, node, path, role_text(events, role))],
+        else: []
+
+    missing_name =
+      if not hidden? and role in WidgetDef.name_required_roles() and blank?(info.name),
+        do: [problem(:missing_name, node, path, name_text(definition, role))],
+        else: []
+
+    adjacent_text =
+      with false <- hidden?,
+           :children <- definition.accessibility.name,
+           [first, second] <- adjacent_texts(node.children) do
+        [
+          problem(
+            :adjacent_text,
+            node,
+            path,
+            "has adjacent text children #{inspect(first)} and #{inspect(second)}; " <>
+              "join them into one string, because HTML reads them as " <>
+              inspect(first <> second)
+          )
+        ]
+      else
+        _other -> []
+      end
+
+    unreachable =
+      if control? and hidden? and Map.get(info.state, :disabled) != true,
+        do: [problem(:unreachable, node, path, unreachable_text(definition))],
+        else: []
+
+    missing_role ++
+      missing_name ++ adjacent_text ++ unreachable ++ pointer_only(node, path, role, events)
+  end
+
+  # Role, name and state of one node from `TestRenderer.accessibility/1`,
+  # on a state that holds only this node and its text children. Unlike the
+  # full snapshot it gives the declared role and state of a node inside a
+  # decorative widget.
+  defp node_info(node, defs) do
+    texts = Enum.filter(node.children, &is_binary/1)
+
+    [info] =
+      TestRenderer.accessibility(%TestRenderer{tree: %{node | children: texts}, defs: defs})
+
+    info
+  end
+
+  defp bound_events(%Widget{events: events}) when is_map(events),
+    do: events |> Map.keys() |> Enum.sort()
+
+  defp bound_events(_node), do: []
+
+  defp blank?(nil), do: true
+  defp blank?(name) when is_binary(name), do: String.trim(name) == ""
+  defp blank?(_name), do: false
+
+  defp adjacent_texts(children) do
+    children
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.find(fn [a, b] -> is_binary(a) and is_binary(b) end)
+  end
+
+  defp pointer_only(node, path, role, events) do
+    for event <- events, role not in Map.get(@keyboard_operable, event, []) do
+      problem(
+        :pointer_only,
+        node,
+        path,
+        "#{event} cannot be triggered from a keyboard for #{role_label(role)}; " <>
+          "use an event and role from the keyboard-operable table or add a keyboard alternative"
+      )
+    end
+  end
+
+  defp role_text(events, nil) do
+    "binds #{Enum.join(events, ", ")} but it is decorative and has no role; " <>
+      "give the widget an interactive role"
+  end
+
+  defp role_text(events, role) do
+    "binds #{Enum.join(events, ", ")} but its role #{inspect(role)} is not interactive; " <>
+      "give the widget an interactive role"
+  end
+
+  defp role_label(nil), do: "a widget without a role"
+  defp role_label(role), do: "role #{inspect(role)}"
+
+  defp name_text(%{accessibility: %{name: {:prop, prop}}}, _role),
+    do: "set #{inspect(prop)} to non-blank text; it is the accessible name"
+
+  defp name_text(%{accessibility: %{name: :children}}, _role),
+    do: "add text children; they are the accessible name"
+
+  defp name_text(_definition, role),
+    do: "declare an accessible name; role #{inspect(role)} requires one"
+
+  defp unreachable_text(definition) do
+    if decorative?(definition) do
+      "is an enabled control but its definition is decorative, so it cannot be focused; " <>
+        "give it an interactive role"
+    else
+      "is an enabled control inside a decorative widget, so it cannot be focused; " <>
+        "move it out or make the parent :generic"
+    end
+  end
+
+  defp problem(reason, %Widget{id: id, type: type}, path, text) do
+    wcag = Map.fetch!(@reason_wcag, reason)
+
+    %{
+      reason: reason,
+      path: path,
+      id: id,
+      type: type,
+      wcag: wcag,
+      message:
+        "#{inspect(reason)} #{location(id, path)} (#{type}): #{text} (WCAG #{Enum.join(wcag, ", ")})"
+    }
+  end
+
+  defp hotkey_problem(text) do
+    wcag = Map.fetch!(@reason_wcag, :hotkey_conflict)
+
+    %{
+      reason: :hotkey_conflict,
+      path: nil,
+      id: nil,
+      type: nil,
+      wcag: wcag,
+      message: ":hotkey_conflict keymap: #{text} (WCAG #{Enum.join(wcag, ", ")})"
+    }
+  end
+
+  defp location(nil, path), do: "path " <> inspect(path)
+  defp location(id, _path), do: inspect(id)
+
+  # Hotkeys
+
+  defp hotkey_problems(_tree, _index, nil), do: []
+
+  defp hotkey_problems(tree, index, %Keymap{} = keymap) do
+    shared_action_problems(tree, keymap) ++ platform_problems(tree, index, keymap)
+  end
+
+  # Two or more widgets that name the same keymap action.
+  defp shared_action_problems(tree, keymap) do
+    tree
+    |> action_users([], [])
+    |> Enum.reverse()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.filter(fn {action, users} ->
+      length(users) > 1 and match?({:ok, _id}, HTMLRenderer.__resolve_action__(keymap, action))
+    end)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(fn {action, users} ->
+      hotkey_problem(
+        "action #{inspect(action)} is named by #{length(users)} widgets " <>
+          "(#{join_words(users)}), so one hotkey would trigger all of them; " <>
+          "keep the action prop on one widget only"
+      )
+    end)
+  end
+
+  defp action_users(%Widget{id: id, props: props, children: children}, path, acc) do
+    acc =
+      case is_map(props) && Map.get(props, :action) do
+        action when is_binary(action) -> [{action, location(id, path)} | acc]
+        _other -> acc
+      end
+
+    children
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn {child, i}, acc -> action_users(child, path ++ [i], acc) end)
+  end
+
+  defp action_users(_text, _path, acc), do: acc
+
+  defp platform_problems(tree, index, keymap) do
+    text_input? = has_role?(tree, index, @text_input_roles)
+    ids = keymap |> Keymap.actions() |> Enum.map(& &1.id)
+
+    shared =
+      for %{platform: platform, hotkey: hotkey, actions: actions} <- Keymap.conflicts(keymap) do
+        {sort_key(platform, hotkey, 1, hd(actions)),
+         hotkey_problem(
+           "#{inspect(platform)} hotkey #{Hotkey.to_aria(hotkey)} is used by " <>
+             "#{join_words(Enum.map(actions, &inspect/1))}; remap or turn off all but one of them"
+         )}
+      end
+
+    clashes =
+      for id <- ids,
+          platform <- Action.platforms(),
+          hotkey <- List.wrap(Keymap.hotkey(keymap, id, platform)),
+          {kind, text} <- key_clashes(hotkey, platform, text_input?) do
+        {sort_key(platform, hotkey, kind, id),
+         hotkey_problem(
+           "#{inspect(platform)} hotkey #{Hotkey.to_aria(hotkey)} of #{inspect(id)} #{text}"
+         )}
+      end
+
+    (shared ++ clashes)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  defp key_clashes(hotkey, platform, text_input?) do
+    control =
+      if hotkey in @control_keys,
+        do: [
+          {3,
+           "takes over a key that focused controls need; " <>
+             "add a modifier such as Control or remap it"}
+        ],
+        else: []
+
+    editing =
+      if text_input? and hotkey in Map.fetch!(@text_editing_keys, platform),
+        do: [{4, "takes over a text-editing key while a text field is on screen; remap it"}],
+        else: []
+
+    control ++ editing
+  end
+
+  defp sort_key(platform, hotkey, kind, id) do
+    {Enum.find_index(Action.platforms(), &(&1 == platform)), Hotkey.to_aria(hotkey), kind,
+     Atom.to_string(id)}
+  end
+
+  defp has_role?(%Widget{type: type, children: children}, index, roles) do
+    case Map.get(index, type) do
+      %{accessibility: %{role: role}} when role != nil ->
+        role in roles or Enum.any?(children, &has_role?(&1, index, roles))
+
+      _other ->
+        Enum.any?(children, &has_role?(&1, index, roles))
+    end
+  end
+
+  defp has_role?(_text, _index, _roles), do: false
+
+  defp join_words([one]), do: one
+
+  defp join_words(words) do
+    {init, [last]} = Enum.split(words, -1)
+    Enum.join(init, ", ") <> " and " <> last
   end
 
   defp fail!(message), do: raise(ExUnit.AssertionError, message: message)

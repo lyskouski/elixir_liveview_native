@@ -303,7 +303,9 @@ defmodule LiveViewNative.UI.App do
     * **Status messages (4.1.3)** are not applicable: there are no live
       regions. Announcements come in R-063.
     * Keeping focus when the focused element moves,
-      is disabled or is removed: R-063. `assert_accessible/1`: R-062.
+      is disabled or is removed: R-063. `assert_accessible/1`
+      (`LiveViewNative.UI.Test`) checks role, name, reach and hotkeys in
+      tests.
       Landmarks and the page `lang` in `Scaffold` and app layouts: R-030.
     * Real screen reader output in browsers and desktop WebViews is not
       verified by `mix test`: R-043 and R-044.
@@ -540,6 +542,12 @@ defmodule LiveViewNative.UI.App do
     {tree, _keymap} = current_tree!(module, assigns)
     tree
   end
+
+  @doc false
+  # The `{tree, keymap}` render/1 uses. Read by `LiveViewNative.UI.Test`
+  # (docs/adr/R-062.md).
+  @spec __tree_and_keymap__(module(), map()) :: {Widget.t(), Keymap.t() | nil}
+  def __tree_and_keymap__(module, assigns), do: current_tree!(module, assigns)
 
   # The validated, default-filled tree for `assigns` and the app's keymap.
   # Shared by rendering and event decoding, so both see the same tree. A

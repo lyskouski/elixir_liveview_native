@@ -64,8 +64,8 @@ defmodule LiveViewNative.UI.Action.Keymap do
   - **Enabled state.** `lookup/3` returns `{:disabled, id}` for a disabled
     action, so a renderer can announce it instead of ignoring the key
     (WCAG 4.1.2).
-  - **Conflicts.** `conflicts/1` is the check R-062's `assert_accessible/1`
-    will use.
+  - **Conflicts.** `conflicts/1` is used by
+    `LiveViewNative.UI.Test.assert_accessible/1`.
   - **Not applicable here.** Contrast, text resize, reflow and focus
     visibility (WCAG 1.4.3, 1.4.4, 1.4.10, 1.4.11, 2.4.7) do not apply because
     this module renders nothing; every renderer must meet them.

@@ -441,6 +441,66 @@ defmodule LiveViewNative.UI.WidgetDefTest do
     end
   end
 
+  describe "name_required_roles/0" do
+    test "returns the \":name is required\" roles of the Rules per role table" do
+      assert WidgetDef.name_required_roles() == @name_required_roles
+    end
+
+    test "lists exactly the roles whose declaration is rejected without :name" do
+      all_roles = [
+        :button,
+        :link,
+        :checkbox,
+        :radio,
+        :switch,
+        :slider,
+        :textbox,
+        :combobox,
+        :tab,
+        :tablist,
+        :tabpanel,
+        :menu,
+        :menuitem,
+        :list,
+        :listitem,
+        :image,
+        :heading,
+        :text,
+        :progressbar,
+        :status,
+        :alert,
+        :dialog,
+        :toolbar,
+        :navigation,
+        :group,
+        :generic
+      ]
+
+      rejected =
+        Enum.filter(all_roles, fn role ->
+          module = Module.concat(__MODULE__, "NameRule" <> Macro.camelize(Atom.to_string(role)))
+
+          source = """
+          defmodule #{inspect(module)} do
+            use LiveViewNative.UI.WidgetDef, type: "X"
+            prop :v, :string
+            prop :c, :boolean
+            accessibility role: #{inspect(role)}#{role_extras(role)}
+          end
+          """
+
+          try do
+            Code.compile_string(source)
+            false
+          rescue
+            error in ArgumentError -> error.message =~ ":name"
+          end
+        end)
+
+      assert Enum.sort(rejected) == Enum.sort(WidgetDef.name_required_roles())
+    end
+  end
+
   describe "accessibility compile-time errors" do
     test "no accessibility call" do
       {module, message} = compile_error("NoA11y", "prop :label, :string")
