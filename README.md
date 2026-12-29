@@ -60,7 +60,6 @@ The architecture is written down and the platform-neutral widget tree exists. De
 
 A counter app with a text label and two buttons runs in the browser through Phoenix LiveView. Its widgets react to clicks and it has automated tests.
 
-- [ ] **R-008** App LiveView: `use LiveViewNative.UI.App` lets a LiveView return a widget tree that is rendered through the HTML renderer, tested with `Phoenix.LiveViewTest`
 - [ ] **R-009** Event binding: widget events such as `on_press` and `on_change` map to `handle_event/3` with typed payloads, tested by clicking a button in `Phoenix.LiveViewTest`
 - [ ] **R-061** Hotkeys on the Web: a LiveView JS hook triggers actions from their hotkeys, ignores single-character hotkeys while the user is typing, and emits `aria-keyshortcuts`, with tests for the emitted markup and the server-side events
 - [ ] **R-010** UI test helpers: `LiveViewNative.UI.Test` provides `find/2` by widget id, `tap/2`, `enter_text/3` and `assert_widget/2`, with their own tests
