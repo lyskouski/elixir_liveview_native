@@ -471,6 +471,40 @@ defmodule LiveViewNativeTest.UI.RetainHostLive do
   def keymap(assigns), do: assigns.keymap
 end
 
+defmodule LiveViewNativeTest.UI.TransitionHostLive do
+  @moduledoc false
+  # Routed at /ui/screens/transition (R-016). The screens and the :back
+  # keymap of `LiveViewNativeTest.UI.ScreenHostLive`, with a slide to the
+  # left of 300 ms as the default transition. The handle_info clauses call
+  # the navigation helpers with options. See docs/adr/R-016.md.
+  use Phoenix.LiveView
+
+  use LiveViewNative.UI.ScreenHost,
+    screens: [LiveViewNativeTest.UI.Screens.Home, LiveViewNativeTest.UI.Screens.Details],
+    transition: LiveViewNative.UI.Transition.SlideTransition.new(direction: :left, duration: 300)
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket) do
+    {:ok, assign(socket, keymap: LiveViewNativeTest.UI.ScreenHostLive.default_keymap())}
+  end
+
+  @impl LiveViewNative.UI.App
+  def keymap(assigns), do: assigns.keymap
+
+  @impl Phoenix.LiveView
+  def handle_info({:push_screen, name, opts}, socket),
+    do: {:noreply, push_screen(socket, name, opts)}
+
+  def handle_info({:switch_screen, name, opts}, socket),
+    do: {:noreply, switch_screen(socket, name, opts)}
+
+  def handle_info({:pop_screen, pid, opts}, socket) do
+    popped = pop_screen(socket, opts)
+    send(pid, {:popped, popped === socket})
+    {:noreply, popped}
+  end
+end
+
 defmodule LiveViewNativeTest.UI.Layouts do
   @moduledoc false
   # A root layout with a <title>, because the shared test router sets none.

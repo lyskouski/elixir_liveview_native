@@ -1239,4 +1239,73 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
       assert_in_delta Contrast.ratio("#767676", "#ffffff"), 4.54, 0.01
     end
   end
+
+  describe "screen transitions (R-016)" do
+    alias LiveViewNative.UI.Transition.{
+      FadeTransition,
+      NoTransition,
+      SlideTransition,
+      SwapTransition
+    }
+
+    test "transition_classes/1 returns the class contract for all seven cases" do
+      cases = [
+        {NoTransition.new(), []},
+        {FadeTransition.new(), ["lvn-transition", "lvn-transition--fade"]},
+        {SlideTransition.new(direction: :left), ["lvn-transition", "lvn-transition--slide-left"]},
+        {SlideTransition.new(direction: :right),
+         ["lvn-transition", "lvn-transition--slide-right"]},
+        {SlideTransition.new(direction: :up), ["lvn-transition", "lvn-transition--slide-up"]},
+        {SlideTransition.new(direction: :down), ["lvn-transition", "lvn-transition--slide-down"]},
+        {SwapTransition.new(), ["lvn-transition", "lvn-transition--swap"]}
+      ]
+
+      for {transition, classes} <- cases do
+        assert HTMLRenderer.transition_classes(transition) == classes, inspect(transition)
+      end
+    end
+
+    test "transition_classes/1 returns [] for a duration of 0, which must not animate" do
+      for module <- [FadeTransition, SlideTransition, SwapTransition] do
+        assert HTMLRenderer.transition_classes(module.new(duration: 0)) == []
+      end
+    end
+
+    test "transition_style/1 sets the duration custom property, or nil" do
+      assert HTMLRenderer.transition_style(FadeTransition.new(duration: 250)) ==
+               "--lvn-transition-duration:250ms"
+
+      assert HTMLRenderer.transition_style(SlideTransition.new()) ==
+               "--lvn-transition-duration:400ms"
+
+      assert HTMLRenderer.transition_style(SwapTransition.new(duration: 5000)) ==
+               "--lvn-transition-duration:5000ms"
+
+      assert HTMLRenderer.transition_style(NoTransition.new()) == nil
+      assert HTMLRenderer.transition_style(FadeTransition.new(duration: 0)) == nil
+    end
+
+    test "both raise for a value that is not a valid transition" do
+      for bad <- [:fade, nil, %SlideTransition{direction: :diagonal}] do
+        assert_raise ArgumentError, ~r/transition_classes\/1 expects/, fn ->
+          HTMLRenderer.transition_classes(bad)
+        end
+
+        assert_raise ArgumentError, ~r/transition_style\/1 expects/, fn ->
+          HTMLRenderer.transition_style(bad)
+        end
+      end
+    end
+
+    test "the moduledoc documents the transition class contract" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, _} = Code.fetch_docs(HTMLRenderer)
+
+      for name <-
+            ~w(lvn-transition lvn-transition--fade lvn-transition--slide-left lvn-transition--swap --lvn-transition-duration) do
+        assert moduledoc =~ name
+      end
+
+      refute moduledoc =~ "R-016 and Phase 3"
+    end
+  end
 end

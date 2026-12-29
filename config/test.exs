@@ -40,6 +40,7 @@ config :live_view_native_test_endpoint,
     %{path: "/ui/redirect", module: LiveViewNativeTest.UI.RedirectAppLive},
     %{path: "/ui/screens", module: LiveViewNativeTest.UI.ScreenHostLive},
     %{path: "/ui/screens/retain", module: LiveViewNativeTest.UI.RetainHostLive},
+    %{path: "/ui/screens/transition", module: LiveViewNativeTest.UI.TransitionHostLive},
     %{path: "/examples/counter", module: CounterWeb.CounterLive}
   ]
 

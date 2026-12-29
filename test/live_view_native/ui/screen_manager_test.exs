@@ -621,7 +621,8 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
         end
 
       assert error.message =~ ":bogus"
-      assert error.message =~ "[:return_focus]"
+      # R-016 added :transition to the allowed push/3 options.
+      assert error.message =~ "allowed options are: [:return_focus, :transition]"
     end
 
     test "switch_to/3 rejects :return_focus, because it clears the history" do
@@ -970,6 +971,277 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
       assert_raise ArgumentError, ~r/^switch_to\/3 got the unknown screen :x/, fn ->
         ScreenManager.switch_to(manager, :x)
       end
+    end
+  end
+
+  # R-016: transitions.
+
+  alias LiveViewNative.UI.Transition.{
+    FadeTransition,
+    NoTransition,
+    SlideTransition,
+    SwapTransition
+  }
+
+  @transitions [
+    %NoTransition{},
+    %FadeTransition{duration: 250},
+    %SlideTransition{direction: :up, duration: 300},
+    %SwapTransition{duration: 5000}
+  ]
+
+  defp abc_with(opts) do
+    manager =
+      opts
+      |> ScreenManager.new()
+      |> ScreenManager.add(new!(Screens.A))
+      |> ScreenManager.add(new!(Screens.B))
+      |> ScreenManager.add(new!(Screens.C))
+
+    callbacks()
+    manager
+  end
+
+  describe "transition/1 and default_transition/1 (R-016)" do
+    test "transition/1 is nil after new/0, new/1 and add/2" do
+      assert ScreenManager.transition(ScreenManager.new()) == nil
+      assert ScreenManager.transition(ScreenManager.new([])) == nil
+      assert ScreenManager.transition(ScreenManager.new(transition: FadeTransition.new())) == nil
+      assert ScreenManager.transition(abc_with(transition: FadeTransition.new())) == nil
+    end
+
+    test "add/2 after a navigation clears transition/1, like return_focus/1" do
+      manager =
+        [transition: FadeTransition.new()]
+        |> ScreenManager.new()
+        |> ScreenManager.add(new!(Screens.A))
+        |> ScreenManager.add(new!(Screens.B))
+        |> ScreenManager.push(:b)
+
+      assert ScreenManager.transition(manager) == FadeTransition.new()
+      manager = ScreenManager.add(manager, new!(Screens.C))
+      assert ScreenManager.transition(manager) == nil
+    end
+
+    test "default_transition/1 is NoTransition after new/0 and the given one after new/1" do
+      assert ScreenManager.default_transition(ScreenManager.new()) == %NoTransition{}
+
+      for transition <- @transitions do
+        assert ScreenManager.default_transition(ScreenManager.new(transition: transition)) ==
+                 transition
+      end
+    end
+
+    test "both readers raise for a value that is not a manager" do
+      assert_raise ArgumentError, ~r/^transition\/1 expects a %LiveViewNative/, fn ->
+        ScreenManager.transition(:nope)
+      end
+
+      assert_raise ArgumentError, ~r/^default_transition\/1 expects a %LiveViewNative/, fn ->
+        ScreenManager.default_transition(:nope)
+      end
+    end
+  end
+
+  describe "push/3, switch_to/3 and pop/2 with transitions (R-016)" do
+    test "without :transition, push/3 and switch_to/3 record the manager's default" do
+      for default <- @transitions do
+        manager = abc_with(transition: default)
+        assert manager |> ScreenManager.push(:b) |> ScreenManager.transition() == default
+        assert manager |> ScreenManager.switch_to(:c) |> ScreenManager.transition() == default
+      end
+    end
+
+    test "new/0 gives NoTransition to every navigation, so nothing changes for existing apps" do
+      manager = abc_with([]) |> ScreenManager.push(:b)
+      assert ScreenManager.transition(manager) == %NoTransition{}
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert ScreenManager.transition(manager) == %NoTransition{}
+    end
+
+    test "with :transition, push/3 and switch_to/3 record that transition" do
+      manager = abc_with(transition: FadeTransition.new())
+
+      for transition <- @transitions do
+        assert manager
+               |> ScreenManager.push(:b, transition: transition)
+               |> ScreenManager.transition() == transition
+
+        assert manager
+               |> ScreenManager.switch_to(:b, transition: transition)
+               |> ScreenManager.transition() == transition
+      end
+    end
+
+    test "pop/1 plays the reverse of the push's transition, with the same duration" do
+      manager =
+        abc_with([])
+        |> ScreenManager.push(:b, transition: %SlideTransition{direction: :up, duration: 250})
+
+      {:ok, manager} = ScreenManager.pop(manager)
+
+      assert ScreenManager.transition(manager) == %SlideTransition{
+               direction: :down,
+               duration: 250
+             }
+    end
+
+    test "pop/2 with :transition plays that transition" do
+      manager = abc_with([]) |> ScreenManager.push(:b, transition: SlideTransition.new())
+
+      for transition <- @transitions do
+        {:ok, popped} = ScreenManager.pop(manager, transition: transition)
+        assert ScreenManager.transition(popped) == transition
+        assert name(popped) == :a
+      end
+    end
+
+    test "a -> b -> c with two transitions pops them in reverse order" do
+      manager =
+        abc_with([])
+        |> ScreenManager.push(:b, transition: SlideTransition.new(direction: :left))
+        |> ScreenManager.push(:c, transition: FadeTransition.new(duration: 100))
+
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert ScreenManager.transition(manager) == FadeTransition.new(duration: 100)
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert ScreenManager.transition(manager) == SlideTransition.new(direction: :right)
+    end
+
+    test "switch_to/3 clears the recorded transitions with the history" do
+      manager =
+        abc_with([])
+        |> ScreenManager.push(:b, transition: SlideTransition.new())
+        |> ScreenManager.switch_to(:c, transition: SwapTransition.new())
+
+      assert ScreenManager.history(manager) == []
+      assert ScreenManager.pop(manager) == {:error, :empty_history}
+      assert ScreenManager.transition(manager) == SwapTransition.new()
+    end
+
+    test "a pop on an empty history leaves transition/1 unchanged" do
+      manager = abc_with([]) |> ScreenManager.switch_to(:b, transition: FadeTransition.new())
+      assert ScreenManager.pop(manager) == {:error, :empty_history}
+
+      assert ScreenManager.pop(manager, transition: SwapTransition.new()) ==
+               {:error, :empty_history}
+
+      assert ScreenManager.transition(manager) == FadeTransition.new()
+
+      fresh = abc_with([])
+      assert ScreenManager.pop(fresh) == {:error, :empty_history}
+      assert ScreenManager.transition(fresh) == nil
+    end
+
+    test "pop/2 checks options before the history" do
+      assert_raise ArgumentError, ~r/^pop\/2 got the unknown option :bogus/, fn ->
+        ScreenManager.pop(abc_with([]), bogus: 1)
+      end
+
+      assert_raise ArgumentError, ~r/^pop\/2 expects :transition/, fn ->
+        ScreenManager.pop(abc_with([]), transition: :fade)
+      end
+    end
+
+    test "pop/2 raises for a value that is not a manager" do
+      assert_raise ArgumentError, ~r/^pop\/2 expects a %LiveViewNative/, fn ->
+        ScreenManager.pop(:nope, transition: FadeTransition.new())
+      end
+    end
+  end
+
+  describe "invalid :transition (R-016)" do
+    @bad [:fade, nil, %SlideTransition{direction: :diagonal}, %FadeTransition{duration: 9000}]
+
+    test "new/1 raises naming :transition and the value" do
+      for bad <- @bad do
+        error = assert_raise ArgumentError, fn -> ScreenManager.new(transition: bad) end
+        assert error.message =~ "new/1 expects :transition"
+        assert error.message =~ inspect(bad)
+      end
+
+      assert_raise ArgumentError, ~r/^new\/1 got the unknown option :foo/, fn ->
+        ScreenManager.new(foo: 1)
+      end
+    end
+
+    test "push/3, switch_to/3 and pop/2 raise, run no callback, and leave the manager unchanged" do
+      manager = abc_with([]) |> ScreenManager.push(:b, return_focus: "x")
+      callbacks()
+
+      calls = [
+        {"push/3", &ScreenManager.push(manager, :c, transition: &1)},
+        {"switch_to/3", &ScreenManager.switch_to(manager, :c, transition: &1)},
+        {"pop/2", &ScreenManager.pop(manager, transition: &1)}
+      ]
+
+      for {fun, call} <- calls, bad <- @bad do
+        error = assert_raise ArgumentError, fn -> call.(bad) end
+        assert error.message =~ "#{fun} expects :transition", fun
+        assert error.message =~ inspect(bad)
+        assert callbacks() == []
+        assert name(manager) == :b
+        assert ScreenManager.history(manager) == [:a]
+        assert ScreenManager.navigations(manager) == 1
+        assert ScreenManager.transition(manager) == %NoTransition{}
+      end
+    end
+  end
+
+  describe "callbacks with transitions (R-016)" do
+    test "the callback order is the same for every transition type" do
+      for transition <- @transitions do
+        manager = abc_with(transition: transition)
+
+        manager = ScreenManager.push(manager, :b)
+        assert callbacks() == switch_calls(:a, :b), inspect(transition)
+
+        manager = ScreenManager.switch_to(manager, :c, transition: transition)
+        assert callbacks() == switch_calls(:b, :c)
+
+        manager = ScreenManager.push(manager, :a, transition: transition)
+        assert callbacks() == switch_calls(:c, :a)
+
+        {:ok, _manager} = ScreenManager.pop(manager)
+        assert callbacks() == switch_calls(:a, :c)
+      end
+    end
+
+    test "a retain: false screen is still dropped after on_leave/1 for every transition" do
+      for transition <- @transitions do
+        manager =
+          [transition: transition]
+          |> ScreenManager.new()
+          |> ScreenManager.add(new!(Screens.Forget))
+          |> ScreenManager.add(new!(Screens.B))
+
+        callbacks()
+        manager = ScreenManager.push(manager, :b)
+        assert callbacks() == switch_calls(:forget, :b)
+        assert stored(manager, :forget).assigns == %{}
+        refute ScreenManager.mounted?(manager, :forget)
+        assert ScreenManager.transition(manager) == transition
+      end
+    end
+  end
+
+  describe "dispatch_event/3 with transitions (R-016)" do
+    test "{:push, ...} uses the default and the following {:pop, ...} uses its reverse" do
+      slide = SlideTransition.new(direction: :left, duration: 300)
+
+      manager =
+        [transition: slide]
+        |> ScreenManager.new()
+        |> ScreenManager.add(new!(Screens.Home))
+        |> ScreenManager.add(new!(Screens.Details))
+
+      manager = dispatch!(manager, "open")
+      assert ScreenManager.current(manager).name == :details
+      assert ScreenManager.transition(manager) == slide
+
+      manager = dispatch!(manager, "back")
+      assert ScreenManager.current(manager).name == :home
+      assert ScreenManager.transition(manager) == %{slide | direction: :right}
     end
   end
 end

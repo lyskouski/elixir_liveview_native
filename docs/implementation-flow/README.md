@@ -13,6 +13,7 @@
 - [R-013: `LiveViewNative.UI.ScreenManager`, a pure module for named screens and back history](R-013.md)
 - [R-014: `LiveViewNative.UI.ScreenHost`, one LiveView that hosts a `ScreenManager` and routes events to the current screen](R-014.md)
 - [R-015: `retain:` and `lazy:`, screens that drop their assigns when left and mount on first entry](R-015.md)
+- [R-016: screen transitions (`NoTransition`, `FadeTransition`, `SlideTransition`, `SwapTransition`) as data with a duration, rendered as CSS classes on the Web](R-016.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
 - [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)

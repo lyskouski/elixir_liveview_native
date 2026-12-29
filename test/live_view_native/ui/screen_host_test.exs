@@ -344,7 +344,8 @@ defmodule LiveViewNative.UI.ScreenHostTest do
 
     test "an unknown option such as :title raises ArgumentError" do
       assert_raise ArgumentError,
-                   ~r/got the unknown option :title, allowed options are: \[:screens, :widgets\]/,
+                   # R-016 added :transition to the allowed options.
+                   ~r/got the unknown option :title, allowed options are: \[:screens, :widgets, :transition\]/,
                    compile(
                      host_source(~s(, screens: [LiveViewNativeTest.UI.Screens.Home], title: "x"))
                    )
@@ -968,6 +969,321 @@ defmodule LiveViewNative.UI.ScreenHostTest do
       assert_widget(view, id: "form-edit", role: :button, name: "Edit", state: [disabled: false])
       assert_accessible(view)
       assert only_container_tabindex?(render(view))
+    end
+  end
+
+  # R-016: `LiveViewNativeTest.UI.TransitionHostLive` hosts :home and
+  # :details like `ScreenHostLive`, with
+  # `SlideTransition.new(direction: :left, duration: 300)` as its default.
+
+  alias LiveViewNative.UI.Transition.{
+    FadeTransition,
+    NoTransition,
+    SlideTransition,
+    SwapTransition
+  }
+
+  @transition_path "/ui/screens/transition"
+
+  @all_transitions [
+    NoTransition.new(),
+    FadeTransition.new(),
+    SlideTransition.new(direction: :down),
+    SwapTransition.new(duration: 250)
+  ]
+
+  defp mount_transition(conn) do
+    {:ok, view, _html} = live(conn, @transition_path)
+    view
+  end
+
+  defp screen_class(view), do: view |> render() |> screen_node() |> attr("class")
+  defp screen_style(view), do: view |> render() |> screen_node() |> attr("style")
+
+  # The attributes of #lvn-screen and of every ancestor inside .lvn-app
+  # (that is, .lvn-app itself) that would hide or busy the screen.
+  defp hiding_attrs(view) do
+    html = render(view)
+    {_, app_attrs, _} = app_node(html)
+    {_, screen_attrs, _} = screen_node(html)
+
+    for {name, _} <- app_attrs ++ screen_attrs,
+        name in ["aria-hidden", "inert", "hidden", "aria-busy"],
+        do: name
+  end
+
+  describe "transitions (R-016)" do
+    test "no transition class and no style on mount", %{conn: conn} do
+      view = mount_transition(conn)
+      assert screen_class(view) == "lvn-screen"
+      assert screen_style(view) == nil
+      refute render(view) =~ "lvn-transition"
+      assert nav(view) == "0"
+    end
+
+    test "a push plays the default slide, and back plays it reversed", %{conn: conn} do
+      view = conn |> mount_transition() |> tap("open")
+
+      assert screen_class(view) == "lvn-screen lvn-transition lvn-transition--slide-left"
+      assert screen_style(view) == "--lvn-transition-duration:300ms"
+
+      assert [_] =
+               view
+               |> render()
+               |> app_node()
+               |> Floki.find(
+                 ~s(#lvn-screen.lvn-screen.lvn-transition.lvn-transition--slide-left) <>
+                   ~s([style="--lvn-transition-duration:300ms"])
+               )
+
+      tap(view, "back")
+      assert screen_class(view) == "lvn-screen lvn-transition lvn-transition--slide-right"
+      assert screen_style(view) == "--lvn-transition-duration:300ms"
+    end
+
+    test "back by hotkey plays the same reversed slide (2.1.4)", %{conn: conn} do
+      view = conn |> mount_transition() |> tap("open")
+      render_hook(view, "back", hotkey_params("Alt+Shift+ArrowLeft"))
+
+      assert current(view).name == :home
+      assert screen_class(view) == "lvn-screen lvn-transition lvn-transition--slide-right"
+    end
+
+    test "the manager reads the host's default transition" do
+      assert LiveViewNativeTest.UI.TransitionHostLive.__lvn_ui_screen_transition__() ==
+               SlideTransition.new(direction: :left, duration: 300)
+
+      assert ScreenHostLive.__lvn_ui_screen_transition__() == NoTransition.new()
+    end
+
+    test "a host without :transition renders no transition class and no style", %{conn: conn} do
+      view = mount_view(conn)
+
+      steps = [
+        &tap(&1, "open"),
+        &tap(&1, "back"),
+        fn view -> send(view.pid, {:push_screen, :details}) && view end,
+        fn view -> send(view.pid, {:switch_screen, :home}) && view end
+      ]
+
+      for step <- steps do
+        step.(view)
+        assert screen_class(view) == "lvn-screen"
+        assert screen_style(view) == nil
+        refute render(view) =~ "lvn-transition"
+      end
+
+      assert nav(view) == "4"
+    end
+
+    test "push_screen/3, switch_screen/3 and pop_screen/2 render the given transition",
+         %{conn: conn} do
+      view = mount_transition(conn)
+
+      send(view.pid, {:push_screen, :details, [transition: FadeTransition.new(duration: 250)]})
+      assert screen_class(view) == "lvn-screen lvn-transition lvn-transition--fade"
+      assert screen_style(view) == "--lvn-transition-duration:250ms"
+
+      send(view.pid, {:switch_screen, :home, [transition: SwapTransition.new()]})
+      assert screen_class(view) == "lvn-screen lvn-transition lvn-transition--swap"
+      assert screen_style(view) == "--lvn-transition-duration:400ms"
+
+      send(view.pid, {:push_screen, :details, []})
+      assert screen_class(view) == "lvn-screen lvn-transition lvn-transition--slide-left"
+
+      send(view.pid, {:pop_screen, self(), [transition: SlideTransition.new(direction: :up)]})
+      assert_receive {:popped, false}
+      assert screen_class(view) == "lvn-screen lvn-transition lvn-transition--slide-up"
+
+      send(view.pid, {:push_screen, :details, [transition: NoTransition.new()]})
+      assert screen_class(view) == "lvn-screen"
+      assert screen_style(view) == nil
+    end
+
+    test "a pop on the first screen changes neither the class nor the counter", %{conn: conn} do
+      view = conn |> mount_transition() |> tap("open") |> tap("back")
+      before = {screen_class(view), nav(view)}
+
+      send(view.pid, {:pop_screen, self(), [transition: FadeTransition.new()]})
+      assert_receive {:popped, true}
+      assert {screen_class(view), nav(view)} == before
+    end
+
+    test "the helpers reject an unknown option or an invalid transition, naming themselves" do
+      {:ok, home} = LiveViewNative.UI.Screen.new(LiveViewNativeTest.UI.Screens.Home)
+      {:ok, details} = LiveViewNative.UI.Screen.new(LiveViewNativeTest.UI.Screens.Details)
+      manager = ScreenManager.new() |> ScreenManager.add(home) |> ScreenManager.add(details)
+      socket = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}, lvn_screen_manager: manager}}
+
+      assert_raise ArgumentError,
+                   ~r/^push_screen\/3 got the unknown option :return_focus, allowed options are: \[:transition\]/,
+                   fn -> ScreenHost.push_screen(socket, :details, return_focus: "x") end
+
+      assert_raise ArgumentError, ~r/^switch_screen\/3 got the unknown option :foo/, fn ->
+        ScreenHost.switch_screen(socket, :details, foo: 1)
+      end
+
+      assert_raise ArgumentError, ~r/^pop_screen\/2 expects :transition .* got: :fade/, fn ->
+        ScreenHost.pop_screen(socket, transition: :fade)
+      end
+
+      assert_raise ArgumentError, ~r/^push_screen\/3 expects :transition/, fn ->
+        ScreenHost.push_screen(socket, :details, transition: %SlideTransition{direction: :x})
+      end
+    end
+  end
+
+  describe "use LiveViewNative.UI.ScreenHost, transition: (R-016)" do
+    test ":fade fails to compile, naming the four allowed transition modules" do
+      error =
+        assert_raise ArgumentError,
+                     compile(
+                       host_source(
+                         ", screens: [LiveViewNativeTest.UI.Screens.Home], transition: :fade"
+                       )
+                     )
+
+      assert error.message =~ "expects :transition"
+      assert error.message =~ "got: :fade"
+
+      for module <- ~w(NoTransition FadeTransition SlideTransition SwapTransition) do
+        assert error.message =~ "LiveViewNative.UI.Transition.#{module}"
+      end
+    end
+
+    test "a variable, a module attribute and an unknown struct fail to compile" do
+      for value <- [
+            "@t",
+            "transition",
+            "%URI{}",
+            "%LiveViewNative.UI.Transition.FadeTransition{speed: 1}",
+            "%LiveViewNative.UI.Transition.SlideTransition{direction: :diagonal}",
+            "LiveViewNative.UI.Transition.FadeTransition.new(duration: some_var)",
+            "String.new()"
+          ] do
+        assert_raise ArgumentError,
+                     ~r/expects :transition to be a literal %Module\{\} or Module\.new/,
+                     compile(
+                       host_source(
+                         ", screens: [LiveViewNativeTest.UI.Screens.Home], transition: #{value}"
+                       )
+                     )
+      end
+    end
+
+    test "new/1 errors propagate at compile time" do
+      assert_raise ArgumentError,
+                   ~r/FadeTransition\.new\/1 expects :duration to be an integer from 0 to 5000 \(milliseconds\), got: 9000/,
+                   compile(
+                     host_source(
+                       ", screens: [LiveViewNativeTest.UI.Screens.Home], " <>
+                         "transition: LiveViewNative.UI.Transition.FadeTransition.new(duration: 9000)"
+                     )
+                   )
+    end
+
+    test "a struct literal, a new/1 call and an aliased new/0 call compile" do
+      for {prelude, value, expected} <- [
+            {"", "%LiveViewNative.UI.Transition.FadeTransition{duration: 250}",
+             FadeTransition.new(duration: 250)},
+            {"", "LiveViewNative.UI.Transition.SlideTransition.new(direction: :up)",
+             SlideTransition.new(direction: :up)},
+            {"alias LiveViewNative.UI.Transition, as: T", "T.SwapTransition.new()",
+             SwapTransition.new()}
+          ] do
+        source = """
+        defmodule MODULE do
+          use Phoenix.LiveView
+          #{prelude}
+
+          use LiveViewNative.UI.ScreenHost,
+            screens: [LiveViewNativeTest.UI.Screens.Home],
+            transition: #{value}
+        end
+        """
+
+        assert [{module, _binary}] = compile(source).()
+        assert module.__lvn_ui_screen_transition__() == expected
+      end
+    end
+  end
+
+  describe "transitions and accessibility (R-016)" do
+    test "nothing is hidden or busy on #lvn-screen or .lvn-app after any transition (1.3.1, 4.1.2)",
+         %{conn: conn} do
+      for transition <- @all_transitions do
+        view = mount_transition(conn)
+        send(view.pid, {:push_screen, :details, [transition: transition]})
+        assert current(view).name == :details
+        assert hiding_attrs(view) == [], inspect(transition)
+
+        # Only the hotkey hint is aria-hidden, as without a transition.
+        assert [{"kbd", _, _}] = hidden_nodes(view)
+      end
+    end
+
+    test "the announcer holds the new title and stays a sibling of #lvn-screen (4.1.3)",
+         %{conn: conn} do
+      for transition <- @all_transitions do
+        view = mount_transition(conn)
+        send(view.pid, {:push_screen, :details, [transition: transition]})
+        html = render(view)
+
+        assert announced(view) == "Details"
+        assert Floki.find(screen_node(html), "#lvn-announcer") == []
+
+        assert {"div", _, [{"div", _, _} = first, {"div", _, _} = second]} = app_node(html)
+        assert attr(first, "id") == "lvn-screen"
+        assert attr(second, "id") == "lvn-announcer"
+        assert attr(second, "style") == nil
+      end
+    end
+
+    test "the screen renders the same widgets as without a transition (1.3.1, 4.1.2)",
+         %{conn: conn} do
+      plain = mount_view(conn)
+      send(plain.pid, {:push_screen, :details})
+      expected = screen_body(plain)
+
+      for transition <- @all_transitions do
+        view = mount_transition(conn)
+        send(view.pid, {:push_screen, :details, [transition: transition]})
+        assert screen_body(view) == expected, inspect(transition)
+
+        assert_widget(view, id: "back", role: :button, name: "Back", state: [disabled: false])
+        assert_widget(view, id: "details-count", role: :text, name: "Count: 0")
+        assert_accessible(view)
+        assert only_container_tabindex?(render(view))
+      end
+    end
+
+    test "the back hotkey keeps its aria-keyshortcuts with a transition (2.1.4)", %{conn: conn} do
+      view = conn |> mount_transition() |> tap("open")
+      {attrs, _node} = view |> render() |> button("back")
+      assert {"aria-keyshortcuts", "Alt+Shift+ArrowLeft"} in attrs
+    end
+
+    test "two widget events in a row are both applied: input is not blocked (2.1.1)",
+         %{conn: conn} do
+      view = mount_transition(conn)
+
+      # The second event follows the navigation at once, as a key pressed
+      # during the animation would.
+      view |> tap("open") |> tap("details-inc")
+
+      assert current(view).name == :details
+      assert_widget(view, id: "details-count", text: "Count: 1")
+      # The non-navigating event keeps the transition of the navigation.
+      assert screen_class(view) == "lvn-screen lvn-transition lvn-transition--slide-left"
+      assert nav(view) == "1"
+    end
+
+    test "focus data is unchanged by a transition: back still names the opener (2.4.3)",
+         %{conn: conn} do
+      view = conn |> mount_transition() |> tap("open") |> tap("back")
+      assert focus_attr(view) == "open"
+      assert nav(view) == "2"
+      assert announced(view) == "Home"
     end
   end
 end
