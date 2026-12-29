@@ -76,7 +76,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-023** Grids: `GridView` with fixed column count and max item extent options, with HTML renderer tests
 - [ ] **R-093** Adaptive layout: `Adaptive` chooses between layouts by the available width and the input type (touch or pointer), and `SafeArea` keeps content clear of notches and system bars, so that one screen fits a phone, a tablet, a browser and a desktop window, with tests at phone, tablet and desktop sizes
 - [ ] **R-024** Text and media: `Text` styles, `RichText` spans, `Image` (asset and network, fit modes) and an `Icon` widget with a bundled icon set, with tests
 - [ ] **R-025** Buttons: `ElevatedButton`, `TextButton`, `OutlinedButton`, `IconButton` and `FloatingActionButton` with a disabled state, with event and rendering tests
@@ -281,7 +280,7 @@ $ mix phx.server
 
 Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one".
 
-The available components are `Column`, `Row`, `Text` and `Button`, and the box layout widgets `Container`, `Padding`, `Center`, `Align`, `SizedBox`, `Spacer`, `Expanded` and `Flexible`, and the stack layout widgets `Stack`, `Positioned` and `Wrap`, and the scrolling widgets `ScrollView` and `ListView` (whose items can come from a LiveView stream). See the [implementation notes](docs/implementation-flow/README.md) for events, hotkeys, accessibility and test helpers.
+The available components are `Column`, `Row`, `Text` and `Button`, and the box layout widgets `Container`, `Padding`, `Center`, `Align`, `SizedBox`, `Spacer`, `Expanded` and `Flexible`, and the stack layout widgets `Stack`, `Positioned` and `Wrap`, and the scrolling widgets `ScrollView` and `ListView` (whose items can come from a LiveView stream), and the grid widget `GridView` (a fixed number of columns, or as many columns as fit). See the [implementation notes](docs/implementation-flow/README.md) for events, hotkeys, accessibility and test helpers.
 
 **Examples:** a complete counter app you can run and copy is in [examples/counter](examples/counter/README.md). A multi-screen app (log in, open a note from a list, go back, with transitions, URLs, hotkeys and screen reader support) is in [examples/screens](examples/screens/README.md).
 
