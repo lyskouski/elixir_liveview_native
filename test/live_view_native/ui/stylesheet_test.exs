@@ -212,4 +212,190 @@ defmodule LiveViewNative.UI.StylesheetTest do
       assert declarations =~ ~r/transition:\s*none\s*!important;/
     end
   end
+
+  describe "box layout (R-020)" do
+    alias LiveViewNative.UI.Contrast
+
+    @alignments ~w(top-start top-center top-end center-start center center-end bottom-start
+                   bottom-center bottom-end)
+
+    @box_classes ~w(lvn-container lvn-container--background lvn-container--surface
+                    lvn-container--primary lvn-padding lvn-sized-box lvn-align lvn-spacer
+                    lvn-expanded lvn-flexible--loose lvn-flexible--tight) ++
+                   Enum.map(@alignments, &"lvn-align--#{&1}")
+
+    # `[{selector, body}]` of every top-level rule whose selector names a box
+    # layout class.
+    defp box_rules(css) do
+      ~r/(?:^|\n)([^{}\n@][^{}]*?)\s*\{([^{}]*)\}/
+      |> Regex.scan(strip_comments(css), capture: :all_but_first)
+      |> Enum.filter(fn [selector, _body] ->
+        Enum.any?(@box_classes ++ ["lvn-flexible"], fn class ->
+          selector =~ ~r/\.#{class}(?![\w-])/
+        end)
+      end)
+      |> Enum.map(fn [selector, body] -> {String.trim(selector), body} end)
+    end
+
+    test "every box layout class has a rule", %{css: css} do
+      for class <- @box_classes do
+        assert css =~ ~r/(^|\n)\.#{class}\s*\{/, class
+      end
+
+      assert length(box_rules(css)) >= length(@box_classes) + 2
+    end
+
+    test "--lvn-color-surface is a 6-digit hex on its own line", %{css: css} do
+      assert css =~ ~r/\n\s*--lvn-color-surface:\s*#[0-9a-fA-F]{6};\s*\n/
+      assert Contrast.colors(css)["--lvn-color-surface"] == "#f3f3f3"
+    end
+
+    test "every color token's text has at least 4.5:1 against its background (1.4.3)",
+         %{css: css} do
+      c = Contrast.colors(css)
+      assert Contrast.ratio(c["--lvn-color-text"], c["--lvn-color-background"]) >= 4.5
+      assert Contrast.ratio(c["--lvn-color-text"], c["--lvn-color-surface"]) >= 4.5
+      assert Contrast.ratio(c["--lvn-color-on-primary"], c["--lvn-color-primary"]) >= 4.5
+    end
+
+    test "borders and focus rings have at least 3:1 on every box color (1.4.11, 2.4.7)",
+         %{css: css} do
+      c = Contrast.colors(css)
+      assert Contrast.ratio(c["--lvn-color-border"], c["--lvn-color-background"]) >= 3.0
+      assert Contrast.ratio(c["--lvn-color-border"], c["--lvn-color-surface"]) >= 3.0
+      assert Contrast.ratio(c["--lvn-color-focus"], c["--lvn-color-surface"]) >= 3.0
+      # Inside a :primary box the focus ring is on-primary.
+      assert Contrast.ratio(c["--lvn-color-on-primary"], c["--lvn-color-primary"]) >= 3.0
+    end
+
+    test "each color class sets the background and the text and focus colors inside",
+         %{css: css} do
+      root = rule(css, ":root")
+      assert root =~ ~r/--lvn-base-text:\s*var\(--lvn-color-text\);/
+      assert root =~ ~r/--lvn-base-focus:\s*var\(--lvn-color-focus\);/
+
+      for {class, background} <- [background: "background", surface: "surface"] do
+        body = rule(css, ".lvn-container--#{class}")
+        assert body =~ ~r/background-color:\s*var\(--lvn-color-#{background}\);/
+        assert body =~ ~r/(^|[\s;])color:\s*var\(--lvn-base-text\);/
+        assert body =~ ~r/--lvn-color-text:\s*var\(--lvn-base-text\);/
+        assert body =~ ~r/--lvn-color-focus:\s*var\(--lvn-base-focus\);/
+      end
+
+      body = rule(css, ".lvn-container--primary")
+      assert body =~ ~r/background-color:\s*var\(--lvn-color-primary\);/
+      assert body =~ ~r/(^|[\s;])color:\s*var\(--lvn-color-on-primary\);/
+      assert body =~ ~r/--lvn-color-text:\s*var\(--lvn-color-on-primary\);/
+      assert body =~ ~r/--lvn-color-focus:\s*var\(--lvn-color-on-primary\);/
+    end
+
+    test "a focused Button in a :primary box gets a root-focus band outside the ring (2.4.7)",
+         %{css: css} do
+      body = rule(css, ".lvn-container--primary .lvn-button:focus-visible")
+      assert body =~ ~r/box-shadow:\s*0\s+0\s+0\s+0\.375rem\s+var\(--lvn-base-focus\);/
+      refute body =~ ~r/(^|[\s;])outline/
+
+      # The band (root focus color) is visible against the page background,
+      # the white ring against the :primary fill.
+      c = Contrast.colors(css)
+      assert Contrast.ratio(c["--lvn-color-focus"], c["--lvn-color-background"]) >= 3.0
+      assert Contrast.ratio(c["--lvn-color-on-primary"], c["--lvn-color-primary"]) >= 3.0
+
+      # The pinned outline rule is unchanged.
+      assert rule(css, ".lvn-button:focus-visible") =~
+               ~r/outline:\s*2px solid var\(--lvn-color-focus\);/
+    end
+
+    test "the Container border uses the border token and a 0 default", %{css: css} do
+      body = rule(css, ".lvn-container")
+      assert body =~ ~r/border:\s*var\(--lvn-border,\s*0\)\s+solid\s+var\(--lvn-color-border\);/
+      assert body =~ ~r/border-radius:\s*var\(--lvn-radius,\s*0\);/
+    end
+
+    test "padding and margin use logical properties with 0 fallbacks", %{css: css} do
+      for selector <- [".lvn-container", ".lvn-padding"] do
+        body = rule(css, selector)
+
+        assert body =~
+                 ~r/padding-inline:\s*var\(--lvn-padding-x,\s*var\(--lvn-padding,\s*0\)\);/
+
+        assert body =~ ~r/padding-block:\s*var\(--lvn-padding-y,\s*var\(--lvn-padding,\s*0\)\);/
+      end
+
+      body = rule(css, ".lvn-container")
+      assert body =~ ~r/margin-inline:\s*var\(--lvn-margin-x,\s*var\(--lvn-margin,\s*0\)\);/
+      assert body =~ ~r/margin-block:\s*var\(--lvn-margin-y,\s*var\(--lvn-margin,\s*0\)\);/
+    end
+
+    test "boxes reflow at 320px: max-width 100% and border-box (1.4.10)", %{css: css} do
+      for selector <- [".lvn-container", ".lvn-padding", ".lvn-sized-box"] do
+        body = rule(css, selector)
+        assert body =~ ~r/max-width:\s*100%;/, selector
+        assert body =~ ~r/box-sizing:\s*border-box;/, selector
+      end
+    end
+
+    test "height is a min-height, never a fixed or max height (1.4.4)", %{css: css} do
+      for selector <- [".lvn-container", ".lvn-sized-box"] do
+        body = rule(css, selector)
+        assert body =~ ~r/min-height:\s*var\(--lvn-height,\s*auto\);/, selector
+        assert body =~ ~r/(^|[\s;])width:\s*var\(--lvn-width,\s*auto\);/, selector
+      end
+
+      for {selector, body} <- box_rules(css) do
+        refute body =~ ~r/(^|[\s;])height\s*:/, selector
+        refute body =~ ~r/max-height\s*:/, selector
+      end
+    end
+
+    test "no box rule reorders, clips, hides or uses px (1.3.2, 2.4.3, 2.4.7, 1.4.4)",
+         %{css: css} do
+      for {selector, body} <- box_rules(css) do
+        refute body =~ ~r/(^|[\s;])order\s*:/, selector
+        refute body =~ ~r/row-reverse|column-reverse/, selector
+        refute body =~ ~r/(^|[\s;])outline(-[a-z]+)?\s*:/, selector
+        refute body =~ ~r/overflow/, selector
+        refute body =~ ~r/\d\s*px\b/, selector
+        refute body =~ ~r/visibility\s*:/, selector
+        refute body =~ ~r/display:\s*none/, selector
+      end
+    end
+
+    test "each alignment class sets justify-content and align-items", %{css: css} do
+      axis = %{"start" => "flex-start", "center" => "center", "end" => "flex-end"}
+      cross = %{"top" => "flex-start", "center" => "center", "bottom" => "flex-end"}
+
+      assert rule(css, ".lvn-align") =~ ~r/display:\s*flex;/
+
+      for alignment <- @alignments do
+        {vertical, horizontal} =
+          case String.split(alignment, "-") do
+            ["center"] -> {"center", "center"}
+            [v, h] -> {v, h}
+          end
+
+        body = rule(css, ".lvn-align--#{alignment}")
+        assert body =~ ~r/justify-content:\s*#{axis[horizontal]};/, alignment
+        assert body =~ ~r/align-items:\s*#{cross[vertical]};/, alignment
+      end
+    end
+
+    test "Spacer, Expanded and Flexible take their flex share", %{css: css} do
+      spacer = rule(css, ".lvn-spacer")
+      assert spacer =~ ~r/flex:\s*var\(--lvn-flex,\s*1\)\s+1\s+0;/
+      assert spacer =~ ~r/min-width:\s*0;/
+      assert spacer =~ ~r/min-height:\s*0;/
+
+      for selector <- [".lvn-expanded", ".lvn-flexible--tight"] do
+        body = rule(css, selector)
+        assert body =~ ~r/flex:\s*var\(--lvn-flex,\s*1\)\s+1\s+0;/, selector
+        assert body =~ ~r/display:\s*flex;/, selector
+        assert rule(css, "#{selector} > *") =~ ~r/flex:\s*1\s+1\s+auto;/, selector
+      end
+
+      loose = rule(css, ".lvn-flexible--loose")
+      assert loose =~ ~r/flex:\s*var\(--lvn-flex,\s*1\)\s+1\s+auto;/
+      refute loose =~ ~r/display/
+    end
+  end
 end
