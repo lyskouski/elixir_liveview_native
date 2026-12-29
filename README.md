@@ -76,7 +76,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-020** Box layout widgets: `Container` (padding, margin, width, height, color, border, radius), `Padding`, `Center`, `Align`, `SizedBox`, `Spacer`, `Expanded` and `Flexible`, with HTML renderer tests
 - [ ] **R-021** Stack layouts: `Stack`, `Positioned` and `Wrap`, with HTML renderer tests
 - [ ] **R-022** Scrolling lists: `ScrollView` and `ListView` backed by LiveView streams, with tests for insert, delete and reset of items
 - [ ] **R-023** Grids: `GridView` with fixed column count and max item extent options, with HTML renderer tests
@@ -284,7 +283,7 @@ $ mix phx.server
 
 Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one".
 
-The available components are `Column`, `Row`, `Text` and `Button`. See the [implementation notes](docs/implementation-flow/README.md) for events, hotkeys, accessibility and test helpers.
+The available components are `Column`, `Row`, `Text` and `Button`, and the box layout widgets `Container`, `Padding`, `Center`, `Align`, `SizedBox`, `Spacer`, `Expanded` and `Flexible`. See the [implementation notes](docs/implementation-flow/README.md) for events, hotkeys, accessibility and test helpers.
 
 **Examples:** a complete counter app you can run and copy is in [examples/counter](examples/counter/README.md). A multi-screen app (log in, open a note from a list, go back, with transitions, URLs, hotkeys and screen reader support) is in [examples/screens](examples/screens/README.md).
 
