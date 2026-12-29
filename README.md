@@ -280,6 +280,8 @@ Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one"
 
 The available components are `Column`, `Row`, `Text` and `Button`. See the [implementation notes](docs/implementation-flow/README.md) for events, hotkeys, accessibility and test helpers.
 
+**Examples:** a complete counter app you can run and copy is in [examples/counter](examples/counter/README.md).
+
 
 ## Support (Sponsorship)
 
