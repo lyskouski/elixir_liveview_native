@@ -132,6 +132,23 @@ defmodule LiveViewNative.UI.AppTest do
       assert app_html(html) == expected_html(5)
     end
 
+    test "text from assigns reaches the browser escaped, not as markup", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/ui/counter")
+
+      send(view.pid, {:set, ~s[<script>alert("x")</script>]})
+      html = render(view)
+
+      assert html |> app_node() |> Floki.find("script") == []
+
+      assert html |> app_node() |> Floki.find("#count") |> Floki.text() ==
+               ~s[<script>alert("x")</script>]
+
+      body = CounterAppLive.render(%{__changed__: nil, count: "<b>", disabled: MapSet.new()})
+      body = body |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
+      assert body =~ "&lt;b&gt;"
+      refute body =~ "<b>"
+    end
+
     test "the rendered value is a %Phoenix.LiveView.Rendered{} with one wrapper" do
       assigns = %{__changed__: nil, count: 2, disabled: MapSet.new()}
       rendered = CounterAppLive.render(assigns)
@@ -240,6 +257,49 @@ defmodule LiveViewNative.UI.AppTest do
       error = assert_raise ArgumentError, run
       assert error.message =~ ":title to be non-blank text"
       assert error.message =~ "2.4.2"
+    end
+
+    test "a :widgets value that is not a literal list raises ArgumentError" do
+      run =
+        compile("""
+        defmodule MODULE do
+          use Phoenix.LiveView
+          use LiveViewNative.UI.App, widgets: LiveViewNative.UI.Widgets.Button
+          def widget_tree(_), do: nil
+        end
+        """)
+
+      error = assert_raise ArgumentError, run
+      assert error.message =~ ":widgets to be a literal list"
+    end
+
+    test "a :title that is not text raises ArgumentError" do
+      run =
+        compile("""
+        defmodule MODULE do
+          use Phoenix.LiveView
+          use LiveViewNative.UI.App, title: :counter
+          def widget_tree(_), do: nil
+        end
+        """)
+
+      error = assert_raise ArgumentError, run
+      assert error.message =~ ":title to be non-blank text"
+      assert error.message =~ ":counter"
+    end
+
+    test "options that are not a keyword list raise ArgumentError" do
+      run =
+        compile("""
+        defmodule MODULE do
+          use Phoenix.LiveView
+          use LiveViewNative.UI.App, [:title]
+          def widget_tree(_), do: nil
+        end
+        """)
+
+      error = assert_raise ArgumentError, run
+      assert error.message =~ "expects a keyword list of options"
     end
 
     test "use without use Phoenix.LiveView first raises ArgumentError" do
