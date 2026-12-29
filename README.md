@@ -65,7 +65,6 @@ A counter app with a text label and two buttons runs in the browser through Phoe
 
 An app can hold several named screens, switch between them with transitions, keep a back history and run lifecycle callbacks. This works on the Web.
 
-- [ ] **R-015** Screen state retention: each screen's assigns are kept or discarded according to a `retain: true | false` option, and screens can be mounted lazily on first entry, tested both ways
 - [ ] **R-016** Transitions: `NoTransition`, `FadeTransition`, `SlideTransition` (left/right/up/down) and `SwapTransition` are described in the tree with a duration, and the HTML renderer emits matching CSS classes, verified by tests
 - [ ] **R-017** Web routing: screen names map to URL paths via `push_patch`, so deep links open the right screen and the browser back button pops history, tested with `Phoenix.LiveViewTest`
 - [ ] **R-018** Nested screen managers: a screen can contain its own ScreenManager (for example for tabs) with independent history, tested with two levels of nesting

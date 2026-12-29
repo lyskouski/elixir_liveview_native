@@ -42,8 +42,15 @@ defmodule LiveViewNative.UI.ScreenManager do
       `{:error, :empty_history}` and changes nothing.
 
   A name may appear more than once in the history (a → b → a). Each pop
-  goes back exactly one step. There is one state per screen name: a screen
-  visited twice shares its assigns between the visits.
+  goes back exactly one step. There is one state per screen name. A
+  screen with `retain: true` (the default) keeps its assigns between
+  visits, including two visits in the same history. A screen with
+  `retain: false` loses them after it is left and is mounted again with
+  its original params on its next entry; its history entries and
+  return-focus ids are kept. A screen with `lazy: true` is mounted on its
+  first entry. `mounted?/2` tells whether a screen is mounted now. The
+  current screen is always mounted, and a screen is never removed from
+  the manager. See `docs/adr/R-015.md`.
 
   ## Return focus and the navigation counter
 
@@ -90,12 +97,22 @@ defmodule LiveViewNative.UI.ScreenManager do
   Every switch goes through `LiveViewNative.UI.Screen.switch/2`, so the
   callbacks run in this order:
 
-      add/2 (first screen only):  to.on_pre_enter, to.on_enter
-      switch_to/3, push/3, pop/1: from.on_pre_leave, to.on_pre_enter, from.on_leave, to.on_enter
+      add/2 (first screen only):  [to.mount], to.on_pre_enter, to.on_enter
+      switch_to/3, push/3, pop/1: [to.mount], from.on_pre_leave, to.on_pre_enter,
+                                  from.on_leave, to.on_enter, [drop from]
 
-  `add/2` of any later screen runs no callback. The structs returned by
-  the callbacks are stored, so assigns they change are kept for both the
-  old and the new screen.
+  `to.mount` runs only when the target is not mounted: a `lazy: true`
+  screen on its first entry, or a `retain: false` screen that was left
+  before (`LiveViewNative.UI.Screen.ensure_mounted/1`). It gets the params
+  the screen was built with. "Drop from" happens only when the screen
+  just left has `retain: false`: its assigns become `%{}`
+  (`LiveViewNative.UI.Screen.unmount/1`). No callback runs for the drop,
+  so `from.on_pre_leave/1` and `from.on_leave/1` still see the assigns.
+
+  `add/2` of any later screen runs no callback, so a lazy screen stays
+  unmounted. The structs returned by the callbacks are stored, so assigns
+  they change are kept for both the old and the new screen, unless the
+  old one is dropped.
 
   ## Errors
 
@@ -104,7 +121,7 @@ defmodule LiveViewNative.UI.ScreenManager do
   screen name, an unknown screen name (the message lists the added
   names), a switch to the current screen, an unknown option, a
   `:return_focus` that is neither a string nor `nil`, and a non-atom name
-  given to `has_screen?/2`. An exception raised by a screen
+  given to `has_screen?/2` or `mounted?/2`. An exception raised by a screen
   callback propagates unchanged. Because the module is pure, the manager
   the caller holds is unchanged in every error case.
 
@@ -171,9 +188,10 @@ defmodule LiveViewNative.UI.ScreenManager do
   @doc """
   Adds a screen built with `LiveViewNative.UI.Screen.new/2`.
 
-  The first screen added becomes current, and its `on_pre_enter/1` and
-  then `on_enter/1` run. Later screens are only stored; the current screen
-  does not change and no callback runs.
+  The first screen added becomes current: it is mounted if it is not
+  (a `lazy: true` screen), then its `on_pre_enter/1` and `on_enter/1`
+  run. Later screens are only stored; the current screen does not change,
+  no callback runs, and a lazy screen stays unmounted.
 
       {:ok, login} = LiveViewNative.UI.Screen.new(MyApp.Screens.Login)
       manager = LiveViewNative.UI.ScreenManager.add(LiveViewNative.UI.ScreenManager.new(), login)
@@ -205,7 +223,7 @@ defmodule LiveViewNative.UI.ScreenManager do
     manager = %{manager | order: manager.order ++ [name], return_focus: nil}
 
     if manager.current == nil do
-      {nil, screen} = Screen.switch(nil, screen)
+      {nil, screen} = Screen.switch(nil, Screen.ensure_mounted(screen))
       %{manager | screens: Map.put(manager.screens, name, screen), current: name}
     else
       %{manager | screens: Map.put(manager.screens, name, screen)}
@@ -238,7 +256,7 @@ defmodule LiveViewNative.UI.ScreenManager do
 
   def switch_to(%__MODULE__{} = manager, name, opts) do
     check_opts!(:switch_to, opts, @switch_to_opts)
-    target = fetch_screen!(manager, :switch_to, name)
+    target = fetch_screen!(manager, "switch_to/3", name)
     %{navigate(manager, target) | history: []}
   end
 
@@ -275,7 +293,7 @@ defmodule LiveViewNative.UI.ScreenManager do
             "push/3 expects :return_focus to be a string or nil, got: #{inspect(return_focus)}"
     end
 
-    target = fetch_screen!(manager, :push, name)
+    target = fetch_screen!(manager, "push/3", name)
     previous = manager.current
     manager = navigate(manager, target)
     %{manager | history: [{previous, return_focus} | manager.history]}
@@ -388,6 +406,32 @@ defmodule LiveViewNative.UI.ScreenManager do
   def has_screen?(manager, _name), do: raise_manager!(:has_screen?, 2, manager)
 
   @doc """
+  Returns `true` when the screen named `name` is mounted now, `false`
+  when it is not.
+
+  A `lazy: true` screen is not mounted until its first entry, and a
+  `retain: false` screen is not mounted after it was left. The current
+  screen is always mounted.
+
+      manager = LiveViewNative.UI.ScreenManager.push(manager, :details)
+      LiveViewNative.UI.ScreenManager.mounted?(manager, :details)
+      #=> true
+
+  Raises `ArgumentError` when `name` is not an atom, or when no screen
+  named `name` was added (the message lists the added screens).
+  """
+  @spec mounted?(t(), atom()) :: boolean()
+  def mounted?(%__MODULE__{} = manager, name) when is_atom(name) do
+    manager |> fetch_screen!("mounted?/2", name) |> Screen.mounted?()
+  end
+
+  def mounted?(%__MODULE__{}, name) do
+    raise ArgumentError, "mounted?/2 expects a screen name as an atom, got: #{inspect(name)}"
+  end
+
+  def mounted?(manager, _name), do: raise_manager!(:mounted?, 2, manager)
+
+  @doc """
   Returns the back history as a list of screen names, oldest first.
 
       iex> LiveViewNative.UI.ScreenManager.history(LiveViewNative.UI.ScreenManager.new())
@@ -448,14 +492,15 @@ defmodule LiveViewNative.UI.ScreenManager do
     end
   end
 
-  defp fetch_screen!(manager, fun, name) do
+  # `fun_arity` is a string such as "push/3", used in the message.
+  defp fetch_screen!(manager, fun_arity, name) do
     case manager.screens do
       %{^name => screen} ->
         screen
 
       _ ->
         raise ArgumentError,
-              "#{fun}/3 got the unknown screen #{inspect(name)}, added screens: " <>
+              "#{fun_arity} got the unknown screen #{inspect(name)}, added screens: " <>
                 inspect(manager.order)
     end
   end
@@ -466,12 +511,18 @@ defmodule LiveViewNative.UI.ScreenManager do
     %{manager | screens: Map.put(manager.screens, name, screen)}
   end
 
-  # Switches from the current screen to `target` and stores both structs.
-  # Counts the navigation and clears the return focus. The caller sets the
-  # history, and `pop/1` sets the return focus again.
+  # Mounts `target` if needed, switches from the current screen to it,
+  # drops the screen just left if it has `retain: false`, and stores both
+  # structs (docs/adr/R-015.md, Decision 3). Counts the navigation and
+  # clears the return focus. The caller sets the history, and `pop/1` sets
+  # the return focus again. A switch to the current screen still raises in
+  # `Screen.switch/2` before any callback: the current screen is always
+  # mounted, so `ensure_mounted/1` runs nothing for it.
   defp navigate(manager, target) do
     from = Map.fetch!(manager.screens, manager.current)
+    target = Screen.ensure_mounted(target)
     {from, to} = Screen.switch(from, target)
+    from = if from.retain, do: from, else: Screen.unmount(from)
 
     screens =
       manager.screens

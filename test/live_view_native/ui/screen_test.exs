@@ -55,7 +55,8 @@ defmodule LiveViewNative.UI.ScreenTest do
 
   describe "use LiveViewNative.UI.Screen" do
     test "defines __screen__/0 with the name and the title" do
-      assert Screens.Login.__screen__() == %{name: :login, title: "Log in"}
+      assert Screens.Login.__screen__() ==
+               %{name: :login, title: "Log in", retain: true, lazy: false}
     end
 
     test "sets the behaviour" do
@@ -65,7 +66,7 @@ defmodule LiveViewNative.UI.ScreenTest do
 
     test "a valid definition compiles" do
       assert [{module, _binary}] = compile(screen_source(~s(, name: :ok, title: "OK"))).()
-      assert module.__screen__() == %{name: :ok, title: "OK"}
+      assert module.__screen__() == %{name: :ok, title: "OK", retain: true, lazy: false}
     end
 
     test "a missing :name raises ArgumentError" do
@@ -109,7 +110,7 @@ defmodule LiveViewNative.UI.ScreenTest do
 
     test "an unknown option raises ArgumentError" do
       assert_raise ArgumentError,
-                   ~r/got the unknown option :foo, allowed options are: \[:name, :title\]/,
+                   ~r/got the unknown option :foo, allowed options are: \[:name, :title, :retain, :lazy\]/,
                    compile(screen_source(~s(, name: :t, title: "T", foo: 1)))
     end
 
@@ -141,7 +142,8 @@ defmodule LiveViewNative.UI.ScreenTest do
                module: Screens.Login,
                name: :login,
                title: "Log in",
-               assigns: %{id: "1", count: 0}
+               assigns: %{id: "1", count: 0},
+               params: %{"id" => "1"}
              }
     end
 
@@ -498,6 +500,149 @@ defmodule LiveViewNative.UI.ScreenTest do
     test "every screen has a non-blank title" do
       for module <- [Screens.Sample, Screens.Login, Screens.Plain] do
         assert String.trim(module.__screen__().title) != ""
+      end
+    end
+  end
+
+  describe "retain: and lazy: options (R-015)" do
+    test "the defaults are retain: true and lazy: false" do
+      assert [{module, _binary}] = compile(screen_source(~s(, name: :a, title: "A"))).()
+      assert module.__screen__() == %{name: :a, title: "A", retain: true, lazy: false}
+    end
+
+    test "__screen__/0 reflects both options" do
+      source = screen_source(~s(, name: :a, title: "A", retain: false, lazy: true))
+      assert [{module, _binary}] = compile(source).()
+      assert module.__screen__() == %{name: :a, title: "A", retain: false, lazy: true}
+
+      assert Screens.LazyForget.__screen__() ==
+               %{name: :lazy_forget, title: "Lazy forget", retain: false, lazy: true}
+    end
+
+    test "a value that is not a literal true or false raises ArgumentError" do
+      for {key, value} <- [
+            retain: ~s("no"),
+            retain: "nil",
+            lazy: "1",
+            lazy: "@x",
+            retain: "some_call()",
+            lazy: ":yes"
+          ] do
+        assert_raise ArgumentError,
+                     ~r/expects #{inspect(key)} to be a literal true or false, got: #{Regex.escape(value)}$/,
+                     compile(screen_source(~s(, name: :t, title: "T", #{key}: #{value})))
+      end
+    end
+  end
+
+  describe "lazy mounting and dropping (R-015)" do
+    test "new/2 of a lazy screen calls no mount/2 and stores the params" do
+      assert {:ok, screen} = Screen.new(Screens.LazyA, %{"x" => 1})
+
+      assert callbacks() == []
+      assert screen.assigns == %{}
+      refute Screen.mounted?(screen)
+      assert screen.params == %{"x" => 1}
+      assert screen.lazy
+      assert screen.retain
+    end
+
+    test "new/2 of a lazy screen still checks the params" do
+      assert_raise ArgumentError, ~r/new\/2 expects params to be a map, got: :bad/, fn ->
+        Screen.new(Screens.LazyA, :bad)
+      end
+    end
+
+    test "new/2 of an eager screen calls mount/2 exactly once" do
+      screen = new!(Screens.A, %{"y" => 2})
+
+      assert callbacks() == [{:a, :mount}]
+      assert Screen.mounted?(screen)
+      assert screen.assigns.params == %{"y" => 2}
+      assert screen.params == %{"y" => 2}
+      refute screen.lazy
+    end
+
+    test "new/2 copies retain: false from the module" do
+      screen = new!(Screens.Forget)
+      callbacks()
+
+      refute screen.retain
+      assert Screen.mounted?(screen)
+    end
+
+    test "ensure_mounted/1 mounts an unmounted screen once with the stored params" do
+      lazy = new!(Screens.LazyA, %{"x" => 1})
+      mounted = Screen.ensure_mounted(lazy)
+
+      assert callbacks() == [{:lazy_a, :mount}]
+      assert Screen.mounted?(mounted)
+      assert mounted.assigns == %{params: %{"x" => 1}, trail: []}
+      assert mounted.params == %{"x" => 1}
+
+      assert Screen.ensure_mounted(mounted) == mounted
+      assert callbacks() == []
+    end
+
+    test "unmount/1 drops the assigns and calls no callback" do
+      a = new!(Screens.A)
+      callbacks()
+
+      dropped = Screen.unmount(a)
+      assert callbacks() == []
+      assert dropped.assigns == %{}
+      refute Screen.mounted?(dropped)
+      assert %{dropped | assigns: a.assigns, mounted: true} == a
+
+      remounted = Screen.ensure_mounted(dropped)
+      assert callbacks() == [{:a, :mount}]
+      assert remounted == a
+    end
+
+    test "ensure_mounted/1 starts from empty assigns" do
+      a = new!(Screens.A)
+      callbacks()
+      stale = %{Screen.assign(a, :stale, true) | mounted: false}
+
+      refute Map.has_key?(Screen.ensure_mounted(stale).assigns, :stale)
+    end
+
+    test "mounted?/1, ensure_mounted/1 and unmount/1 reject a non-screen" do
+      for {fun, label} <- [
+            {&Screen.mounted?/1, "mounted?/1"},
+            {&Screen.ensure_mounted/1, "ensure_mounted/1"},
+            {&Screen.unmount/1, "unmount/1"}
+          ] do
+        assert_raise ArgumentError,
+                     ~r/#{Regex.escape(label)} expects a %LiveViewNative.UI.Screen\{\}, got: :nope/,
+                     fn -> fun.(:nope) end
+      end
+    end
+
+    test "a callback that changes retain, lazy, mounted or params raises ArgumentError" do
+      message = fn callback ->
+        ~r/Screens\.Tamper\.#{Regex.escape(callback)} must return .* same module, name and title, and unchanged retain, lazy, mounted and params/
+      end
+
+      for field <- ["retain", "lazy", "mounted", "params"] do
+        # mount/2, through new/2 (the screen is eager).
+        assert_raise ArgumentError, message.("mount/2"), fn ->
+          Screen.new(Screens.Tamper, %{"mount" => field})
+        end
+
+        # on_pre_enter/1, through a switch.
+        tamper = new!(Screens.Tamper, %{"enter" => field})
+
+        assert_raise ArgumentError, message.("on_pre_enter/1"), fn ->
+          Screen.switch(nil, tamper)
+        end
+
+        # handle_event/3.
+        tamper = new!(Screens.Tamper)
+
+        assert_raise ArgumentError, message.("handle_event/3"), fn ->
+          Screen.dispatch_event(tamper, field, event(field))
+        end
       end
     end
   end

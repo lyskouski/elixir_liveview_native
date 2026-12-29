@@ -67,6 +67,23 @@ defmodule LiveViewNative.UI.Screen do
     * `:title` (required) - literal, non-blank text that describes the
       screen, such as `"Log in"`. Every screen needs one, so it can be
       announced and used as the page title (WCAG 2.4.2).
+    * `:retain` - a literal `true` or `false`, default `true`. With
+      `true` the screen keeps its assigns while it is not shown. With
+      `false` a manager drops its assigns once a switch away from it has
+      finished (after its `c:on_leave/1`), and mounts it again with the
+      params it was first built with on its next entry.
+    * `:lazy` - a literal `true` or `false`, default `false`. With `true`
+      `new/2` does not call `c:mount/2`; the screen is mounted on its
+      first entry, just before `c:on_pre_enter/1`.
+
+  The two options are independent: `retain: false, lazy: true` mounts the
+  screen on every entry and keeps no state while it is hidden. See
+  `docs/adr/R-015.md`.
+
+      defmodule MyApp.Screens.Checkout do
+        use LiveViewNative.UI.Screen, name: :checkout, title: "Checkout", retain: false
+        # ...
+      end
 
   A module that does not define a public `render/1` fails to compile with
   `CompileError`.
@@ -75,7 +92,11 @@ defmodule LiveViewNative.UI.Screen do
 
     * `c:render/1` (required) - returns a `%LiveViewNative.UI.Widget{}` or a
       `~LVN` template, like `c:LiveViewNative.UI.App.widget_tree/1`.
-    * `c:mount/2` - runs once, in `new/2`. Default: `{:ok, screen}`.
+    * `c:mount/2` - runs in `new/2`, or on first entry for `lazy: true`,
+      and again on every entry after a drop for `retain: false`.
+      Default: `{:ok, screen}`. Side effects in `c:mount/2` (a database
+      read, a subscription) therefore run once per entry for a
+      `retain: false` screen.
     * `c:handle_event/3` - runs in `dispatch_event/3`. No default. Returns
       `{:noreply, screen}`, or asks for navigation with
       `{:push, name, screen}`, `{:switch_to, name, screen}` or
@@ -84,7 +105,17 @@ defmodule LiveViewNative.UI.Screen do
       `c:on_leave/1` - run during a switch. Default: `{:ok, screen}`.
 
   The defaults can be overridden. Callbacks may change only `assigns`: a
-  returned struct with another `module`, `name` or `title` is rejected.
+  returned struct with another `module`, `name`, `title`, `retain`,
+  `lazy`, `mounted` or `params` is rejected.
+
+  ## State fields
+
+  Besides `assigns`, the struct records `retain` and `lazy` (copied from
+  the options), `mounted` (whether `c:mount/2` has run since the screen
+  was built or last dropped) and `params` (the params given to `new/2`,
+  used for every later mount). `mounted?/1`, `ensure_mounted/1` and
+  `unmount/1` read and change `mounted`; managers call them, screens do
+  not.
 
   ## Navigation requests
 
@@ -103,7 +134,8 @@ defmodule LiveViewNative.UI.Screen do
 
   ## Callback order
 
-      new/2:            mount
+      new/2:            mount (not for lazy: true)
+      ensure_mounted/1: mount (only when not mounted)
       switch(nil, b):   b.on_pre_enter, b.on_enter
       switch(a, b):     a.on_pre_leave, b.on_pre_enter, [transition, R-016], a.on_leave, b.on_enter
       begin_switch/2:   a.on_pre_leave, b.on_pre_enter
@@ -149,17 +181,47 @@ defmodule LiveViewNative.UI.Screen do
       belong to the host (`LiveViewNative.UI.ScreenHost`, "Focus and
       announcements"). Hotkeys and keymaps belong to the host (R-014). A
       `Button`'s `action` prop passes through `tree/2` unchanged.
+    * `retain: false` throws away what the user typed when they leave the
+      screen. For long forms, save a draft in `c:on_leave/1` or keep
+      `retain: true`: losing input on "back" is a usability problem for
+      everyone, and worse for users who type slowly or with assistive
+      technology. A remounted screen renders through the same
+      `c:render/1`, so its widgets have the same roles, names, values and
+      states as on first mount (WCAG 4.1.2).
   """
 
   alias LiveViewNative.UI.{Event, Template, Widget, WidgetDef, Widgets}
 
-  @allowed_opts [:name, :title]
+  @allowed_opts [:name, :title, :retain, :lazy]
 
+  # The defaults make a hand-built struct retained, eager and mounted, as
+  # before R-015 (docs/adr/R-015.md, Decision 2).
   @enforce_keys [:module, :name, :title]
-  defstruct [:module, :name, :title, assigns: %{}]
+  defstruct [
+    :module,
+    :name,
+    :title,
+    assigns: %{},
+    retain: true,
+    lazy: false,
+    mounted: true,
+    params: %{}
+  ]
 
-  @typedoc "A screen: its module, name, title and plain-map assigns."
-  @type t :: %__MODULE__{module: module(), name: atom(), title: String.t(), assigns: map()}
+  @typedoc """
+  A screen: its module, name, title, plain-map assigns, its `retain` and
+  `lazy` options, whether it is mounted, and the params it was built with.
+  """
+  @type t :: %__MODULE__{
+          module: module(),
+          name: atom(),
+          title: String.t(),
+          assigns: map(),
+          retain: boolean(),
+          lazy: boolean(),
+          mounted: boolean(),
+          params: map()
+        }
 
   @typedoc """
   A navigation request returned by `c:handle_event/3`: push the screen
@@ -172,7 +234,9 @@ defmodule LiveViewNative.UI.Screen do
   @type tree_error :: Template.error() | Widget.error() | WidgetDef.error()
 
   @doc """
-  Runs once, in `new/2`, with the params given to `new/2`.
+  Runs with the params given to `new/2`: in `new/2`, or on first entry
+  for a `lazy: true` screen, and again on each entry after a drop for a
+  `retain: false` screen.
 
   Must return `{:ok, screen}`. The default returns the screen unchanged.
   """
@@ -216,16 +280,17 @@ defmodule LiveViewNative.UI.Screen do
   @doc """
   Turns a module into a screen. See the module documentation for `opts`.
 
-  Raises `ArgumentError` at compile time for an unknown option, or for a
-  missing or invalid `:name` or `:title`.
+  Raises `ArgumentError` at compile time for an unknown option, for a
+  missing or invalid `:name` or `:title`, or for a `:retain` or `:lazy`
+  that is not a literal `true` or `false`.
   """
   @spec __using__(keyword()) :: Macro.t()
   defmacro __using__(opts) do
-    {name, title} = validate_opts!(opts)
+    screen = validate_opts!(opts)
 
     quote do
       @behaviour LiveViewNative.UI.Screen
-      @lvn_ui_screen %{name: unquote(name), title: unquote(title)}
+      @lvn_ui_screen unquote(Macro.escape(screen))
       @before_compile LiveViewNative.UI.Screen
 
       import LiveViewNative.UI.Screen, only: [assign: 2, assign: 3, update: 3]
@@ -348,26 +413,97 @@ defmodule LiveViewNative.UI.Screen do
   # Running the callbacks
 
   @doc """
-  Builds the screen of `module` with empty assigns and runs its
-  `c:mount/2` once with `params`.
+  Builds the screen of `module` with empty assigns and keeps `params`.
 
-  Returns `{:ok, screen}` with the assigns `c:mount/2` set. No lifecycle
-  callback runs. Raises `ArgumentError` when `module` does not
-  `use LiveViewNative.UI.Screen`, when `params` is not a map, or when
-  `c:mount/2` does not return `{:ok, screen}` with the same module, name
-  and title.
+  For a screen with `lazy: false` (the default) it runs `c:mount/2` once
+  with `params` and returns `{:ok, screen}` with the assigns `c:mount/2`
+  set and `mounted?/1` true. For a screen with `lazy: true` it runs no
+  callback and returns `assigns: %{}` with `mounted?/1` false;
+  `ensure_mounted/1` mounts it later with the same params. No lifecycle
+  callback runs.
+
+  Raises `ArgumentError` when `module` does not
+  `use LiveViewNative.UI.Screen`, when `params` is not a map (also for a
+  lazy screen), or when `c:mount/2` does not return `{:ok, screen}` with
+  the same module, name, title, retain, lazy, mounted and params.
   """
   @spec new(module(), map()) :: {:ok, t()}
   def new(module, params \\ %{}) do
-    %{name: name, title: title} = screen_module!(module)
+    %{name: name, title: title, retain: retain, lazy: lazy} = screen_module!(module)
 
     unless is_map(params) do
       raise ArgumentError, "new/2 expects params to be a map, got: #{inspect(params)}"
     end
 
-    screen = %__MODULE__{module: module, name: name, title: title, assigns: %{}}
-    {:ok, run(screen, :mount, [params, screen])}
+    screen = %__MODULE__{
+      module: module,
+      name: name,
+      title: title,
+      assigns: %{},
+      retain: retain,
+      lazy: lazy,
+      mounted: false,
+      params: params
+    }
+
+    if lazy, do: {:ok, screen}, else: {:ok, ensure_mounted(screen)}
   end
+
+  @doc """
+  Returns `true` when the screen's `c:mount/2` has run since it was built
+  or last dropped with `unmount/1`.
+
+      iex> screen = %LiveViewNative.UI.Screen{module: M, name: :s, title: "S"}
+      iex> LiveViewNative.UI.Screen.mounted?(screen)
+      true
+
+  Raises `ArgumentError` when `screen` is not a screen.
+  """
+  @spec mounted?(t()) :: boolean()
+  def mounted?(%__MODULE__{mounted: mounted}), do: mounted
+  def mounted?(screen), do: raise_screen!("mounted?/1", screen)
+
+  @doc """
+  Mounts the screen if it is not mounted.
+
+  When `mounted?/1` is false, runs `c:mount/2` with the params the screen
+  was built with, on the screen with `assigns: %{}`, and returns it with
+  `mounted?/1` true. When the screen is already mounted, returns it
+  unchanged and runs no callback.
+
+  Raises `ArgumentError` when `screen` is not a screen, or when
+  `c:mount/2` does not return `{:ok, screen}` with the same module, name,
+  title, retain, lazy, mounted and params.
+  """
+  @spec ensure_mounted(t()) :: t()
+  def ensure_mounted(%__MODULE__{mounted: true} = screen), do: screen
+
+  def ensure_mounted(%__MODULE__{} = screen) do
+    screen = %{screen | assigns: %{}}
+    # `mount/2` sees `mounted: false` and must return it unchanged; the
+    # flag is set only after the check (docs/adr/R-015.md, Decision 2).
+    %{run(screen, :mount, [screen.params, screen]) | mounted: true}
+  end
+
+  def ensure_mounted(screen), do: raise_screen!("ensure_mounted/1", screen)
+
+  @doc """
+  Drops the screen's assigns: returns it with `assigns: %{}` and
+  `mounted?/1` false. Runs no callback.
+
+  A manager calls it on a `retain: false` screen that has just been left.
+  `ensure_mounted/1` mounts it again.
+
+      iex> screen = %LiveViewNative.UI.Screen{module: M, name: :s, title: "S", assigns: %{a: 1}}
+      iex> screen = LiveViewNative.UI.Screen.unmount(screen)
+      iex> {screen.assigns, LiveViewNative.UI.Screen.mounted?(screen)}
+      {%{}, false}
+
+  Raises `ArgumentError` when `screen` is not a screen.
+  """
+  @spec unmount(t()) :: t()
+  def unmount(%__MODULE__{} = screen), do: %{screen | assigns: %{}, mounted: false}
+  def unmount(screen), do: raise_screen!("unmount/1", screen)
 
   @doc """
   Runs the "pre" phase of a switch: `from.on_pre_leave/1`, then
@@ -489,6 +625,11 @@ defmodule LiveViewNative.UI.Screen do
 
   # Private helpers
 
+  defp raise_screen!(fun_arity, value) do
+    raise ArgumentError,
+          "#{fun_arity} expects a %LiveViewNative.UI.Screen{}, got: #{inspect(value)}"
+  end
+
   defp screen_module!(module) do
     if is_atom(module) and Code.ensure_loaded?(module) and
          function_exported?(module, :__screen__, 0) do
@@ -555,8 +696,11 @@ defmodule LiveViewNative.UI.Screen do
     end
   end
 
+  # Callbacks may change only `assigns` (docs/adr/R-015.md, Decision 2).
   defp same_screen!(screen, callback, arity, value, new) do
-    if new.module == screen.module and new.name == screen.name and new.title == screen.title do
+    if new.module == screen.module and new.name == screen.name and new.title == screen.title and
+         new.retain == screen.retain and new.lazy == screen.lazy and
+         new.mounted == screen.mounted and new.params == screen.params do
       new
     else
       raise_return!(screen, callback, arity, value)
@@ -576,7 +720,8 @@ defmodule LiveViewNative.UI.Screen do
 
     raise ArgumentError,
           "#{inspect(module)}.#{callback}/#{arity} must return #{shape} the same module, " <>
-            "name and title, got: #{inspect(value, limit: 10)}"
+            "name and title, and unchanged retain, lazy, mounted and params, got: " <>
+            inspect(value, limit: 10)
   end
 
   defp tree_opts!(opts) do
@@ -635,7 +780,22 @@ defmodule LiveViewNative.UI.Screen do
               "screen (WCAG 2.4.2)"
     end
 
-    {name, check_title!(Keyword.fetch!(opts, :title))}
+    %{
+      name: name,
+      title: check_title!(Keyword.fetch!(opts, :title)),
+      retain: check_flag!(:retain, Keyword.get(opts, :retain, true)),
+      lazy: check_flag!(:lazy, Keyword.get(opts, :lazy, false))
+    }
+  end
+
+  # Only the literal atoms `true` and `false`: `nil`, `"no"`, `1` and a
+  # non-literal AST such as `@x` are rejected (docs/adr/R-015.md).
+  defp check_flag!(_key, value) when is_boolean(value), do: value
+
+  defp check_flag!(key, value) do
+    raise ArgumentError,
+          "use LiveViewNative.UI.Screen expects #{inspect(key)} to be a literal true or " <>
+            "false, got: #{Macro.to_string(value)}"
   end
 
   defp check_name!(nil) do

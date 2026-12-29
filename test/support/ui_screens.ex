@@ -61,6 +61,97 @@ defmodule LiveViewNativeTest.UI.Screens do
     use LiveViewNativeTest.UI.Screens.Logging
   end
 
+  # R-015: `lazy:` and `retain:` variants of the logging screens.
+  defmodule LazyA do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :lazy_a, title: "Lazy A", lazy: true
+    use LiveViewNativeTest.UI.Screens.Logging
+  end
+
+  defmodule Forget do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :forget, title: "Forget", retain: false
+    use LiveViewNativeTest.UI.Screens.Logging
+  end
+
+  defmodule LazyForget do
+    @moduledoc false
+    use LiveViewNative.UI.Screen,
+      name: :lazy_forget,
+      title: "Lazy forget",
+      lazy: true,
+      retain: false
+
+    use LiveViewNativeTest.UI.Screens.Logging
+  end
+
+  defmodule ForgetMarker do
+    @moduledoc false
+    # A `retain: false` screen whose "go" handler sets `marker: 1` and
+    # pushes :b. Its leave callbacks send the marker they see to the test
+    # process, so a test can check that they run before the drop (R-015).
+    use LiveViewNative.UI.Screen, name: :forget_marker, title: "Forget marker", retain: false
+
+    @impl true
+    def mount(_params, screen), do: {:ok, assign(screen, marker: 0)}
+
+    @impl true
+    def render(_assigns), do: LiveViewNative.UI.Widget.new("Text", [id: "t"], ["marker"])
+
+    @impl true
+    def handle_event("go", _event, screen), do: {:push, :b, assign(screen, :marker, 1)}
+
+    @impl true
+    def on_pre_leave(screen) do
+      send(self(), {:marker, :on_pre_leave, screen.assigns[:marker]})
+      {:ok, screen}
+    end
+
+    @impl true
+    def on_leave(screen) do
+      send(self(), {:marker, :on_leave, screen.assigns[:marker]})
+      {:ok, screen}
+    end
+  end
+
+  defmodule Tamper do
+    @moduledoc false
+    # A `retain: false` screen whose callbacks try to change a field that
+    # only the manager may change (R-015). `mount/2` changes the field
+    # named by params["mount"]; `on_pre_enter/1` the one named by
+    # params["enter"]; `handle_event/3` the one named by the handler.
+    use LiveViewNative.UI.Screen, name: :tamper, title: "Tamper", retain: false
+
+    @impl true
+    def mount(params, screen) do
+      screen = assign(screen, enter: params["enter"])
+      {:ok, tamper(screen, params["mount"])}
+    end
+
+    @impl true
+    def render(_assigns), do: LiveViewNative.UI.Widget.new("Text", [id: "t"], ["tamper"])
+
+    @impl true
+    def on_pre_enter(screen), do: {:ok, tamper(screen, screen.assigns.enter)}
+
+    @impl true
+    def handle_event(field, _event, screen), do: {:noreply, tamper(screen, field)}
+
+    defp tamper(screen, nil), do: screen
+    defp tamper(screen, "retain"), do: %{screen | retain: not screen.retain}
+    defp tamper(screen, "lazy"), do: %{screen | lazy: not screen.lazy}
+    defp tamper(screen, "mounted"), do: %{screen | mounted: not screen.mounted}
+    defp tamper(screen, "params"), do: %{screen | params: %{"other" => true}}
+  end
+
+  defmodule LazyBadMount do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :lazy_bad_mount, title: "Lazy bad mount", lazy: true
+
+    def mount(_params, _screen), do: {:error, :nope}
+    def render(_assigns), do: LiveViewNative.UI.Widget.new("Text", [], ["x"])
+  end
+
   # Another module with the same name as `A`, for the duplicate-name
   # check in `LiveViewNative.UI.ScreenManager.add/2`.
   defmodule OtherA do
@@ -282,5 +373,127 @@ defmodule LiveViewNativeTest.UI.Screens do
     def handle_event("bad_nav", _event, screen), do: {:push, "home", screen}
     def handle_event("oops", _event, _screen), do: :oops
     def handle_event("rename_nav", _event, screen), do: {:pop, %{screen | name: :other}}
+  end
+
+  # The screens of `LiveViewNativeTest.UI.RetainHostLive` (R-015). They run
+  # inside a LiveView, so `mount/2` reports to the test process found in
+  # `:"$callers"` and never to the LiveView itself (docs/adr/R-014.md,
+  # assumption 6). During a disconnected mount in the test process
+  # `:"$callers"` is unset, and `self()` is the test process.
+  defmodule Report do
+    @moduledoc false
+    @spec mounted(atom()) :: :ok
+    def mounted(name) do
+      send(hd(Process.get(:"$callers", [self()])), {:screen_mounted, name})
+      :ok
+    end
+  end
+
+  defmodule FormBody do
+    @moduledoc false
+    # The shared body of `Form` and `KeptForm`: a value that starts as
+    # "default", a button that changes it, and buttons that push other
+    # screens. `prefix` keeps the ids of the two screens apart.
+    defmacro __using__(prefix: prefix) do
+      quote do
+        alias LiveViewNative.UI.Widget
+
+        @impl LiveViewNative.UI.Screen
+        def mount(params, screen) do
+          LiveViewNativeTest.UI.Screens.Report.mounted(__screen__().name)
+          {:ok, assign(screen, value: "default", params: params)}
+        end
+
+        @impl LiveViewNative.UI.Screen
+        def render(assigns) do
+          p = unquote(prefix)
+
+          Widget.new("Column", [], [
+            Widget.new("Text", [id: "#{p}-value"], ["Value: #{assigns.value}"]),
+            Widget.new("Button", id: "#{p}-edit", label: "Edit", events: [on_press: "edit"]),
+            Widget.new("Button",
+              id: "#{p}-open-other",
+              label: "Open other",
+              events: [on_press: "open_other"]
+            ),
+            Widget.new("Button",
+              id: "#{p}-open-kept",
+              label: "Open kept form",
+              events: [on_press: "open_kept"]
+            ),
+            Widget.new("Button",
+              id: "#{p}-open-lazy",
+              label: "Open lazy details",
+              events: [on_press: "open_lazy"]
+            )
+          ])
+        end
+
+        @impl LiveViewNative.UI.Screen
+        def handle_event("edit", _event, screen),
+          do: {:noreply, assign(screen, :value, "changed")}
+
+        def handle_event("open_other", _event, screen), do: {:push, :other, screen}
+        def handle_event("open_kept", _event, screen), do: {:push, :kept_form, screen}
+        def handle_event("open_lazy", _event, screen), do: {:push, :lazy_details, screen}
+      end
+    end
+  end
+
+  defmodule Form do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :form, title: "Form", retain: false
+    use LiveViewNativeTest.UI.Screens.FormBody, prefix: "form"
+  end
+
+  defmodule KeptForm do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :kept_form, title: "Kept form"
+    use LiveViewNativeTest.UI.Screens.FormBody, prefix: "kept"
+  end
+
+  defmodule BackBody do
+    @moduledoc false
+    # A title text and a `Button#back` with the :back action, for the
+    # screens that `RetainHostLive` pushes.
+    defmacro __using__(title_id: title_id) do
+      quote do
+        alias LiveViewNative.UI.Widget
+
+        @impl LiveViewNative.UI.Screen
+        def mount(_params, screen) do
+          LiveViewNativeTest.UI.Screens.Report.mounted(__screen__().name)
+          {:ok, screen}
+        end
+
+        @impl LiveViewNative.UI.Screen
+        def render(_assigns) do
+          Widget.new("Column", [], [
+            Widget.new("Text", [id: unquote(title_id)], [__screen__().title]),
+            Widget.new("Button",
+              id: "back",
+              label: "Back",
+              action: "back",
+              events: [on_press: "back"]
+            )
+          ])
+        end
+
+        @impl LiveViewNative.UI.Screen
+        def handle_event("back", _event, screen), do: {:pop, screen}
+      end
+    end
+  end
+
+  defmodule LazyDetails do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :lazy_details, title: "Lazy details", lazy: true
+    use LiveViewNativeTest.UI.Screens.BackBody, title_id: "lazy-title"
+  end
+
+  defmodule Other do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :other, title: "Other"
+    use LiveViewNativeTest.UI.Screens.BackBody, title_id: "other-title"
   end
 end
