@@ -12,6 +12,7 @@ STATE="$HOME_DIR/state"; WORK="$HOME_DIR/repo"; LOGS="$HOME_DIR/logs"; OUT="$WOR
 MAX_PER_HOUR="${FACTORY_MAX_PER_HOUR:-6}"
 MAX_ATTEMPTS="${FACTORY_MAX_ATTEMPTS:-3}"
 EFFORT="${FACTORY_EFFORT:-medium}"
+MAX_SESSION="${FACTORY_MAX_SESSION:-80}"       # % of the 5-hour Claude limit; 100 = no check
 MODEL="${FACTORY_MODEL:-}"                    # empty = your Claude Code default
 MAX_TURNS="${FACTORY_MAX_TURNS:-120}"
 STAGE_TIMEOUT="${FACTORY_STAGE_TIMEOUT:-45m}"
@@ -55,6 +56,41 @@ sync_repo() {
 on_base()   { g checkout -q -B "$BASE" "origin/$BASE"; }
 on_branch() { g checkout -q -B "$(get BRANCH)" "origin/$(get BRANCH)"; }
 
+# --- Claude plan limits -----------------------------------------------------
+# Prints "<percent> <reset text>" for the 5-hour session, or nothing if unknown.
+session_usage() {
+  local text pct at
+  # Current figure, your own Claude Code and claude.ai use included. Costs no tokens.
+  text="$(cd "$HOME_DIR" && timeout 60 claude -p "/usage" --output-format json --setting-sources user \
+    --strict-mcp-config --no-session-persistence 2>/dev/null </dev/null | jq -r '.result // empty' 2>/dev/null || true)"
+  pct="$(sed -nE 's/^ *Current session: *([0-9]+)(\.[0-9]+)?% used.*/\1/p' <<<"$text" | head -n1)"
+  if [[ -n "$pct" ]]; then
+    echo "$pct $(sed -nE 's/^ *Current session:.*resets (.*)$/\1/p' <<<"$text" | head -n1)"; return
+  fi
+  # Fallback: what the last factory request reported, until that session resets.
+  read -r pct at <<<"$(get SESSION)" || true
+  if [[ "$pct" =~ ^[0-9]+$ && "$at" =~ ^[0-9]+$ ]] && (( at > $(date +%s) )); then
+    echo "$pct $(date -d "@$at" '+%F %H:%M')"
+  fi
+}
+session_ok() {
+  local now until pct reset; now=$(date +%s); until="$(get WAIT_UNTIL 0)"
+  if (( until > now )); then say "Claude limit reached, waiting until $(date -d "@$until" '+%F %H:%M')"; return 1; fi
+  (( MAX_SESSION < 100 )) || return 0
+  read -r pct reset <<<"$(session_usage)" || true
+  if [[ -z "$pct" ]]; then say "session usage is unknown, continuing"; return 0; fi
+  if (( pct > MAX_SESSION )); then say "session limit is ${pct}% used (over ${MAX_SESSION}%), waiting for the reset: ${reset:-time unknown}"; return 1; fi
+}
+# Remember the limits that a request reported. Returns 1 if it was refused by a limit.
+note_limits() {
+  local info; info="$(jq -Rc 'fromjson? | select(.type=="rate_limit_event") | .rate_limit_info' "$1" 2>/dev/null | tail -n1)"
+  [[ -n "$info" ]] || return 0
+  local five; five="$(jq -r '.unifiedWindows.five_hour // empty | "\(.utilization*100|floor) \(.resetsAt|floor)"' <<<"$info" 2>/dev/null || true)"
+  if [[ -n "$five" ]]; then put SESSION "$five"; fi
+  local at; at="$(jq -r 'select(.status=="rejected" and .isUsingOverage!=true) | .resetsAt // empty | floor' <<<"$info" 2>/dev/null || true)"
+  if [[ -n "$at" ]] && (( at > $(date +%s) )); then put WAIT_UNTIL "$at"; return 1; fi
+}
+
 # --- the one place a Claude request is spent --------------------------------
 budget_ok() {
   local now; now=$(date +%s); touch "$STATE/ledger"
@@ -67,16 +103,19 @@ ask() {  # ask <prompt-file> <inputs-text> [extra allowed tools...]
   local prompt="$1" inputs="$2"; shift 2
   budget_ok || { say "hourly limit of $MAX_PER_HOUR reached, waiting"; exit "$LATER"; }
   date +%s >> "$STATE/ledger"
-  local log tools="Read,Edit,Write,Glob,Grep"; log="$LOGS/$(date +%Y%m%d-%H%M%S)-${prompt%.md}.json"
+  local rc=0 log tools="Read,Edit,Write,Glob,Grep"; log="$LOGS/$(date +%Y%m%d-%H%M%S)-${prompt%.md}.jsonl"
   (( $# )) && tools+=",Bash"
-  local args=(-p --output-format json --effort "$EFFORT" --max-turns "$MAX_TURNS"
+  local args=(-p --output-format stream-json --verbose --effort "$EFFORT" --max-turns "$MAX_TURNS"
     --permission-mode dontAsk --setting-sources user --strict-mcp-config
     --tools "$tools" --allowedTools "Read(./**)" "Edit(./**)" Glob Grep "$@")
   [[ -n "$MODEL" ]] && args+=(--model "$MODEL")
   say "Claude request: $prompt"
   { cat "$PROMPTS/common.md" "$PROMPTS/$prompt"; printf '\n## Inputs\n\n%s\n' "$inputs"; } |
-    ( cd "$WORK" && env -u GH_TOKEN -u GITHUB_TOKEN timeout "$STAGE_TIMEOUT" claude "${args[@]}" ) > "$log" 2>&1 ||
-    fail "Claude request failed, see $log"
+    ( cd "$WORK" && env -u GH_TOKEN -u GITHUB_TOKEN timeout "$STAGE_TIMEOUT" claude "${args[@]}" ) > "$log" 2>&1 || rc=$?
+  # Running into a plan limit is not a failure of the stage: repeat it after the reset.
+  if ! note_limits "$log"; then say "Claude limit reached during the request"; exit "$LATER"; fi
+  if [[ $rc != 0 ]] || [[ "$(jq -Rr 'fromjson? | select(.type=="result") | .is_error' "$log" | tail -n1)" == true ]]; then
+    fail "Claude request failed, see $log"; fi
 }
 
 commit_push() {  # commit_push <message> <allowed-path-regex>
@@ -251,6 +290,8 @@ tick() {
   exec 9>"$HOME_DIR/lock"; flock -n 9 || { say "previous stage still running"; exit 0; }
   if [[ -f "$STATE/HALT" ]]; then say "halted: $(cat "$STATE/HALT")"; exit 0; fi
   local before rc n; before="$(get STAGE 1)"
+  # Stage 7 only waits for CI and merges, so it does not need Claude.
+  if [[ "$before" != 7 ]] && ! session_ok; then exit 0; fi
   set +e; ( set -e; need_token; sync_repo; "stage_$before" ); rc=$?; set -e
   if [[ $rc == 0 ]]; then
     # Validation retries keep counting when CI sends a task back from the merge gate.
@@ -292,6 +333,8 @@ doctor() {
 status() {
   echo "stage:    $(get STAGE 1)   attempts: $(get ATTEMPTS 0)/$MAX_ATTEMPTS"
   echo "ticket:   $(get ID -)  issue #$(get ISSUE -)  PR #$(get PR -)"
+  local u; u="$(session_usage)"
+  if [[ -n "$u" ]]; then echo "session:  ${u%% *}% used (waits over ${MAX_SESSION}%), resets ${u#* }"; else echo "session:  unknown"; fi
   if [[ -f "$STATE/HALT" ]]; then echo "HALTED:   $(cat "$STATE/HALT")"; fi
   tail -n 8 "$LOGS/factory.log" 2>/dev/null || true
 }
@@ -301,6 +344,6 @@ case "${1:-}" in
   doctor) doctor ;;
   status) status ;;
   pause) halt "paused by hand" ;;
-  resume) rm -f "$STATE/HALT" "$STATE/KICKED"; put ATTEMPTS 0; say "resumed" ;;
+  resume) rm -f "$STATE/HALT" "$STATE/KICKED" "$STATE/WAIT_UNTIL"; put ATTEMPTS 0; say "resumed" ;;
   *) echo "usage: run.sh doctor|tick|status|pause|resume"; exit 2 ;;
-esac
+esac; exit
