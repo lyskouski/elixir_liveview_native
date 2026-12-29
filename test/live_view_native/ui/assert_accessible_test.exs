@@ -170,6 +170,7 @@ defmodule LiveViewNative.UI.AssertAccessibleTest do
         Widget.new("Column", [], ["Hi", button]),
         Widget.new("Row"),
         Widget.new("Row", [], [text, button]),
+        Widget.new("Row", [], ["Hi", button]),
         Widget.new("Column", [], [text, "loose text"]),
         text,
         Widget.new("Text"),
@@ -244,6 +245,18 @@ defmodule LiveViewNative.UI.AssertAccessibleTest do
         send(view.pid, message)
         assert accessibility_problems(view) == [], inspect(message)
       end
+    end
+
+    test "a view check sees the keymap after a change made by the app", %{conn: conn} do
+      # Proves the view path reads the current keymap, so the passing
+      # checks above are not reading a stale one.
+      {:ok, view, _html} = live(conn, "/ui/hotkeys")
+      assert accessibility_problems(view) == []
+
+      send(view.pid, {:remap, :save, "Escape"})
+
+      assert [%{reason: :hotkey_conflict, message: message}] = accessibility_problems(view)
+      assert message =~ ":web hotkey Escape of :save"
     end
   end
 
