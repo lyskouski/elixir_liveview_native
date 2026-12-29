@@ -9,3 +9,4 @@
 - [R-009: widget events such as `on_press` delivered to `handle_event/3` as `%LiveViewNative.UI.Event{}`](R-009.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
+- [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)
