@@ -398,4 +398,179 @@ defmodule LiveViewNative.UI.StylesheetTest do
       refute loose =~ ~r/display/
     end
   end
+
+  describe "stack layouts (R-021)" do
+    @stack_alignments ~w(top-start top-center top-end center-start center center-end
+                         bottom-start bottom-center bottom-end)
+
+    @wrap_alignments %{
+      "start" => "flex-start",
+      "center" => "center",
+      "end" => "flex-end",
+      "space-between" => "space-between",
+      "space-around" => "space-around",
+      "space-evenly" => "space-evenly"
+    }
+
+    @wrap_cross %{"start" => "flex-start", "center" => "center", "end" => "flex-end"}
+
+    @stack_classes ["lvn-stack", "lvn-positioned", "lvn-wrap", "lvn-wrap--horizontal"] ++
+                     ["lvn-wrap--vertical"] ++
+                     Enum.map(@stack_alignments, &"lvn-stack--#{&1}") ++
+                     Enum.map(Map.keys(@wrap_alignments), &"lvn-wrap--align-#{&1}") ++
+                     Enum.map(Map.keys(@wrap_cross), &"lvn-wrap--cross-#{&1}")
+
+    # `[{selector, body}]` of every top-level rule whose selector names
+    # `lvn-stack`, `lvn-positioned` or `lvn-wrap` (with or without a
+    # modifier).
+    defp stack_rules(css) do
+      ~r/(?:^|\n)([^{}\n@][^{}]*?)\s*\{([^{}]*)\}/
+      |> Regex.scan(strip_comments(css), capture: :all_but_first)
+      |> Enum.filter(fn [selector, _body] ->
+        selector =~ ~r/\.lvn-(stack|positioned|wrap)(?![\w])/
+      end)
+      |> Enum.map(fn [selector, body] -> {String.trim(selector), body} end)
+    end
+
+    test "every new class has a rule", %{css: css} do
+      for class <- @stack_classes do
+        assert css =~ ~r/(^|\n)\.#{class}\s*\{/, class
+      end
+
+      # Plus `.lvn-stack > *`, `.lvn-stack > :focus-within`, and the two
+      # reset rules.
+      assert length(stack_rules(css)) == length(@stack_classes) + 4
+    end
+
+    test "a Stack is a one-cell grid that never grows wider than its parent", %{css: css} do
+      body = rule(css, ".lvn-stack")
+      assert body =~ ~r/display:\s*grid;/
+      assert body =~ ~r/position:\s*relative;/
+      assert body =~ ~r/max-width:\s*100%;/
+
+      assert rule(css, ".lvn-stack > *") =~ ~r/grid-area:\s*1\s*\/\s*1;/
+    end
+
+    test "each Stack alignment sets justify-items and align-items with logical values",
+         %{css: css} do
+      vertical = %{"top" => "start", "center" => "center", "bottom" => "end"}
+      horizontal = %{"start" => "start", "center" => "center", "end" => "end"}
+
+      for alignment <- @stack_alignments do
+        {v, h} =
+          case String.split(alignment, "-") do
+            ["center"] -> {"center", "center"}
+            [v, h] -> {v, h}
+          end
+
+        body = rule(css, ".lvn-stack--#{alignment}")
+        assert body =~ ~r/justify-items:\s*#{horizontal[h]};/, alignment
+        assert body =~ ~r/align-items:\s*#{vertical[v]};/, alignment
+        refute body =~ ~r/left|right/, alignment
+      end
+    end
+
+    test "the child that holds focus is raised above later siblings (2.4.7)", %{css: css} do
+      assert rule(css, ".lvn-stack > :focus-within") =~ ~r/z-index:\s*1;/
+    end
+
+    test "Positioned is absolute with logical insets, min-height and reflow (1.4.4, 1.4.10)",
+         %{css: css} do
+      body = rule(css, ".lvn-positioned")
+      assert body =~ ~r/position:\s*absolute;/
+      assert body =~ ~r/inset-block-start:\s*var\(--lvn-top,\s*auto\);/
+      assert body =~ ~r/inset-block-end:\s*var\(--lvn-bottom,\s*auto\);/
+      assert body =~ ~r/inset-inline-start:\s*var\(--lvn-start,\s*auto\);/
+      assert body =~ ~r/inset-inline-end:\s*var\(--lvn-end,\s*auto\);/
+      assert body =~ ~r/(^|[\s;])width:\s*var\(--lvn-width,\s*auto\);/
+      assert body =~ ~r/min-height:\s*var\(--lvn-height,\s*auto\);/
+      assert body =~ ~r/max-width:\s*100%;/
+      assert body =~ ~r/box-sizing:\s*border-box;/
+
+      refute body =~ ~r/(^|[\s;])height\s*:/
+      refute body =~ ~r/max-height\s*:/
+      refute body =~ ~r/(^|[\s;])(top|bottom|left|right|inset)\s*:/
+    end
+
+    test "Positioned and Wrap reset their custom properties for the widgets inside",
+         %{css: css} do
+      body = rule(css, ".lvn-positioned > *")
+
+      for name <- ~w(top bottom start end width height) do
+        assert body =~ ~r/--lvn-#{name}:\s*initial;/, name
+      end
+
+      body = rule(css, ".lvn-wrap > *")
+      assert body =~ ~r/--lvn-spacing:\s*initial;/
+      assert body =~ ~r/--lvn-run-spacing:\s*initial;/
+    end
+
+    test "Positioned and Wrap ignore the custom properties of their ancestors", %{css: css} do
+      # A Wrap in `Column(spacing: 16)` or a Positioned in `SizedBox(width: 100)`
+      # would otherwise inherit the ancestor's value. The inline style on the
+      # element itself still wins over these class rules.
+      body = rule(css, ".lvn-positioned")
+
+      for name <- ~w(top bottom start end width height) do
+        assert body =~ ~r/--lvn-#{name}:\s*initial;/, name
+      end
+
+      body = rule(css, ".lvn-wrap")
+      assert body =~ ~r/--lvn-spacing:\s*initial;/
+      assert body =~ ~r/--lvn-run-spacing:\s*initial;/
+    end
+
+    test "Wrap wraps, packs runs at the start, and keeps spacing within a run (1.4.10)",
+         %{css: css} do
+      body = rule(css, ".lvn-wrap")
+      assert body =~ ~r/display:\s*flex;/
+      assert body =~ ~r/flex-wrap:\s*wrap;/
+      assert body =~ ~r/align-content:\s*flex-start;/
+      assert body =~ ~r/column-gap:\s*var\(--lvn-spacing,\s*0\);/
+      assert body =~ ~r/row-gap:\s*var\(--lvn-run-spacing,\s*0\);/
+
+      assert rule(css, ".lvn-wrap--horizontal") =~ ~r/flex-direction:\s*row;/
+
+      vertical = rule(css, ".lvn-wrap--vertical")
+      assert vertical =~ ~r/flex-direction:\s*column;/
+      assert vertical =~ ~r/row-gap:\s*var\(--lvn-spacing,\s*0\);/
+      assert vertical =~ ~r/column-gap:\s*var\(--lvn-run-spacing,\s*0\);/
+    end
+
+    test "Wrap alignment sets justify-content and cross alignment sets align-items",
+         %{css: css} do
+      for {name, value} <- @wrap_alignments do
+        assert rule(css, ".lvn-wrap--align-#{name}") =~ ~r/justify-content:\s*#{value};/, name
+      end
+
+      for {name, value} <- @wrap_cross do
+        assert rule(css, ".lvn-wrap--cross-#{name}") =~ ~r/align-items:\s*#{value};/, name
+      end
+    end
+
+    test "no rule reorders, clips, hides, colors or uses px (1.3.2, 2.4.3, 2.4.7, 1.4.1, 1.4.3)",
+         %{css: css} do
+      rules = stack_rules(css)
+      assert rules != []
+
+      for {selector, body} <- rules do
+        refute body =~ ~r/(^|[\s;])order\s*:/, selector
+        refute body =~ ~r/row-reverse|column-reverse|wrap-reverse/, selector
+        refute body =~ ~r/(^|[\s;])outline(-[a-z]+)?\s*:/, selector
+        refute body =~ ~r/overflow/, selector
+        refute body =~ ~r/visibility\s*:/, selector
+        refute body =~ ~r/display:\s*none/, selector
+        refute body =~ ~r/\d\s*px\b/, selector
+        refute body =~ ~r/(^|[\s;])color\s*:/, selector
+        refute body =~ ~r/background/, selector
+        refute body =~ ~r/border-color/, selector
+        refute body =~ ~r/max-height\s*:/, selector
+        refute body =~ ~r/(^|[\s;])height\s*:/, selector
+
+        if selector != ".lvn-stack > :focus-within" do
+          refute body =~ ~r/z-index/, selector
+        end
+      end
+    end
+  end
 end

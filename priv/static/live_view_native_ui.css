@@ -247,6 +247,176 @@
 }
 
 /*
+ * Stack layouts (docs/adr/R-021.md). A Stack is a one-cell grid: every
+ * direct child sits in the same cell, so the non-positioned children give
+ * it its size, and a later child paints above an earlier one. Paint order
+ * is tree order, which is also reading and focus order (1.3.2, 2.4.3).
+ * The only z-index raises the child that holds focus, so a later sibling
+ * can't cover its focus indicator (2.4.7). Positioned uses logical insets
+ * only, so it mirrors in right-to-left text, and a min-height, never a
+ * fixed height (1.4.4). Wrap always wraps (1.4.10). No rule here sets
+ * `overflow`, `order`, `visibility`, `outline`, a color or a reversed
+ * direction.
+ */
+.lvn-stack {
+  display: grid;
+  position: relative;
+  max-width: 100%;
+}
+
+.lvn-stack > * {
+  grid-area: 1 / 1;
+}
+
+.lvn-stack > :focus-within {
+  z-index: 1;
+}
+
+.lvn-stack--top-start {
+  justify-items: start;
+  align-items: start;
+}
+
+.lvn-stack--top-center {
+  justify-items: center;
+  align-items: start;
+}
+
+.lvn-stack--top-end {
+  justify-items: end;
+  align-items: start;
+}
+
+.lvn-stack--center-start {
+  justify-items: start;
+  align-items: center;
+}
+
+.lvn-stack--center {
+  justify-items: center;
+  align-items: center;
+}
+
+.lvn-stack--center-end {
+  justify-items: end;
+  align-items: center;
+}
+
+.lvn-stack--bottom-start {
+  justify-items: start;
+  align-items: end;
+}
+
+.lvn-stack--bottom-center {
+  justify-items: center;
+  align-items: end;
+}
+
+.lvn-stack--bottom-end {
+  justify-items: end;
+  align-items: end;
+}
+
+/*
+ * Custom properties inherit. A Positioned and a Wrap first reset the ones
+ * they read, so a value set by an ancestor (a SizedBox width, a Column
+ * spacing) never leaks into them. Their own inline style still wins.
+ */
+.lvn-positioned {
+  --lvn-top: initial;
+  --lvn-bottom: initial;
+  --lvn-start: initial;
+  --lvn-end: initial;
+  --lvn-width: initial;
+  --lvn-height: initial;
+  position: absolute;
+  inset-block-start: var(--lvn-top, auto);
+  inset-block-end: var(--lvn-bottom, auto);
+  inset-inline-start: var(--lvn-start, auto);
+  inset-inline-end: var(--lvn-end, auto);
+  width: var(--lvn-width, auto);
+  min-height: var(--lvn-height, auto);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+/*
+ * Custom properties inherit. Reset the ones a Positioned or a Wrap sets, so
+ * its offsets, sizes and gaps apply only to itself and not to the widgets
+ * inside it. A child's own inline style still wins.
+ */
+.lvn-positioned > * {
+  --lvn-top: initial;
+  --lvn-bottom: initial;
+  --lvn-start: initial;
+  --lvn-end: initial;
+  --lvn-width: initial;
+  --lvn-height: initial;
+}
+
+.lvn-wrap {
+  --lvn-spacing: initial;
+  --lvn-run-spacing: initial;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  column-gap: var(--lvn-spacing, 0);
+  row-gap: var(--lvn-run-spacing, 0);
+}
+
+.lvn-wrap > * {
+  --lvn-spacing: initial;
+  --lvn-run-spacing: initial;
+}
+
+.lvn-wrap--horizontal {
+  flex-direction: row;
+}
+
+/* In a column the gap inside a run is row-gap, so the gaps swap. */
+.lvn-wrap--vertical {
+  flex-direction: column;
+  row-gap: var(--lvn-spacing, 0);
+  column-gap: var(--lvn-run-spacing, 0);
+}
+
+.lvn-wrap--align-start {
+  justify-content: flex-start;
+}
+
+.lvn-wrap--align-center {
+  justify-content: center;
+}
+
+.lvn-wrap--align-end {
+  justify-content: flex-end;
+}
+
+.lvn-wrap--align-space-between {
+  justify-content: space-between;
+}
+
+.lvn-wrap--align-space-around {
+  justify-content: space-around;
+}
+
+.lvn-wrap--align-space-evenly {
+  justify-content: space-evenly;
+}
+
+.lvn-wrap--cross-start {
+  align-items: flex-start;
+}
+
+.lvn-wrap--cross-center {
+  align-items: center;
+}
+
+.lvn-wrap--cross-end {
+  align-items: flex-end;
+}
+
+/*
  * Screen switches (docs/adr/R-063.md). The live region of
  * LiveViewNative.UI.ScreenHost is hidden with the clip pattern, not with
  * `display: none` or `visibility: hidden`, so screen readers still read it.

@@ -35,6 +35,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `Spacer` | `<div class="lvn-spacer" aria-hidden="true" style="--lvn-flex:<flex>"></div>` | `flex: n` → `--lvn-flex:<n>` |
   | `Expanded` | `<div class="lvn-expanded" style="--lvn-flex:<flex>">…child…</div>` | `flex: n` → `--lvn-flex:<n>` |
   | `Flexible` | `<div class="lvn-flexible lvn-flexible--<fit>" style="--lvn-flex:<flex>">…child…</div>` | `flex: n` → `--lvn-flex:<n>` |
+  | `Stack` | `<div class="lvn-stack lvn-stack--<alignment>">…children…</div>` | `alignment` with `_` replaced by `-` (`bottom_end` → `lvn-stack--bottom-end`) |
+  | `Positioned` | `<div class="lvn-positioned">…child…</div>` | `top`, `bottom`, `start`, `end`, `width`, `height` → `--lvn-top`, `--lvn-bottom`, `--lvn-start`, `--lvn-end`, `--lvn-width`, `--lvn-height` in `style`, in this order, only when set |
+  | `Wrap` | `<div class="lvn-wrap lvn-wrap--<direction> lvn-wrap--align-<alignment> lvn-wrap--cross-<cross_alignment>">…children…</div>` | `spacing`, `run_spacing` → `--lvn-spacing`, `--lvn-run-spacing` in `style`; `alignment` with `_` replaced by `-` |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-hotkey`,
@@ -43,15 +46,24 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-align--top-center`, `lvn-align--top-end`, `lvn-align--center-start`,
   `lvn-align--center`, `lvn-align--center-end`, `lvn-align--bottom-start`,
   `lvn-align--bottom-center`, `lvn-align--bottom-end`, `lvn-sized-box`,
-  `lvn-spacer`, `lvn-expanded`, `lvn-flexible`, `lvn-flexible--loose` and
-  `lvn-flexible--tight`.
+  `lvn-spacer`, `lvn-expanded`, `lvn-flexible`, `lvn-flexible--loose`,
+  `lvn-flexible--tight`, `lvn-stack`, `lvn-stack--top-start`,
+  `lvn-stack--top-center`, `lvn-stack--top-end`, `lvn-stack--center-start`,
+  `lvn-stack--center`, `lvn-stack--center-end`, `lvn-stack--bottom-start`,
+  `lvn-stack--bottom-center`, `lvn-stack--bottom-end`, `lvn-positioned`,
+  `lvn-wrap`, `lvn-wrap--horizontal`, `lvn-wrap--vertical`,
+  `lvn-wrap--align-start`, `lvn-wrap--align-center`, `lvn-wrap--align-end`,
+  `lvn-wrap--align-space-between`, `lvn-wrap--align-space-around`,
+  `lvn-wrap--align-space-evenly`, `lvn-wrap--cross-start`,
+  `lvn-wrap--cross-center` and `lvn-wrap--cross-end`.
 
   Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
   `--lvn-padding-y`, `--lvn-margin`, `--lvn-margin-x`, `--lvn-margin-y`,
-  `--lvn-width`, `--lvn-height`, `--lvn-border`, `--lvn-radius` and
-  `--lvn-flex`, plus the color token `--lvn-color-surface`. The stylesheet's
-  `--lvn-base-text` and `--lvn-base-focus` are internal. See
-  `docs/adr/R-020.md`.
+  `--lvn-width`, `--lvn-height`, `--lvn-border`, `--lvn-radius`,
+  `--lvn-flex`, `--lvn-top`, `--lvn-bottom`, `--lvn-start`, `--lvn-end` and
+  `--lvn-run-spacing`, plus the color token `--lvn-color-surface`. The
+  stylesheet's `--lvn-base-text` and `--lvn-base-focus` are internal. See
+  `docs/adr/R-020.md` and `docs/adr/R-021.md`.
 
   ### Screen transitions
 
@@ -135,6 +147,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       be a direct child of a `Column` or a `Row` (`:not_in_flex_parent`).
       Sizes, padding, margins, borders and radii must be `0` or more and
       `flex` `1` or more (`:out_of_range`, with the `prop`).
+      `docs/adr/R-021.md` adds: a `Positioned` holds at most one child
+      (`:too_many_children`) and must be a direct child of a `Stack`
+      (`:not_in_stack`, with `field: :type`); `Positioned` offsets and
+      sizes and `Wrap` `spacing` and `run_spacing` must be `0` or more
+      (`:out_of_range`). `Spacer`, `Expanded` and `Flexible` inside a
+      `Stack` or a `Wrap` are `:not_in_flex_parent`. Per node the order is
+      `:out_of_range`, the child count, `:not_in_flex_parent`, then
+      `:not_in_stack`.
 
   The styles for these classes are in
   `priv/static/live_view_native_ui.css`; `stylesheet_path/0` returns its
@@ -175,8 +195,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `<button>`, named by its text content (the `label`), with the native
       `disabled` attribute. `Text` is a `<span>` whose text is read in
       place. `Column`, `Row` and the box layout widgets `Container`,
-      `Padding`, `Center`, `Align`, `SizedBox`, `Expanded` and `Flexible`
-      are `<div>` with no role of their own, so their children are read as
+      `Padding`, `Center`, `Align`, `SizedBox`, `Expanded` and `Flexible`,
+      and the stack layout widgets `Stack`, `Positioned` and `Wrap`, are
+      `<div>` with no role of their own, so their children are read as
       without them. No `role` and no `aria-label` attribute is emitted.
     * **Decorative widgets (1.1.1, 1.3.1).** `Spacer` is the only
       decorative widget and gets `aria-hidden="true"`. It can have no
@@ -201,7 +222,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * **Meaningful order (1.3.2, 2.4.3).** Document order, and so tab order,
       is the widget tree's pre-order. `Align` and `Center` move their one
       child visually only; the stylesheet uses no `order` and no reversed
-      flex direction.
+      flex direction. In a `Stack` the paint order is the tree order too:
+      a later child is drawn on top and is read and focused later. There
+      is no `z-index` prop. The only exception is
+      `.lvn-stack > :focus-within`, which raises the child that holds focus
+      above its later siblings so they never cover its focus indicator
+      (2.4.7). `Wrap` alignment only distributes space. See
+      `docs/adr/R-021.md`.
     * **Hotkeys (2.1.4, 4.1.2).** With a keymap, a `Button` bound to an
       action exposes its effective `:web` hotkey as `aria-keyshortcuts` and
       shows it in a `<kbd class="lvn-hotkey" aria-hidden="true">` hint. The
@@ -227,7 +254,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       sizes in `rem`, no fixed button height and wrapping rows. Box layout
       sizes are `rem`, a box `height` is a `min-height`, boxes have
       `max-width: 100%`, and no box rule sets `overflow` or `outline`, so
-      focus outlines inside a box are never clipped. The hotkey
+      focus outlines inside a box are never clipped. The stack layout rules
+      follow the same rules: `Positioned` offsets and sizes are `rem`, its
+      `height` is a `min-height`, `.lvn-stack` and `.lvn-positioned` have
+      `max-width: 100%`, `Positioned` uses only logical `inset-block-*`
+      and `inset-inline-*` properties so it mirrors in right-to-left text,
+      `.lvn-wrap` always wraps, and none of them sets a color, so contrast
+      is that of the content. The contrast of text drawn over an image or
+      another child in a `Stack` is the app's responsibility. The hotkey
       hint inherits the label's color and size, has no opacity and sizes
       only in `em`, so its contrast and reflow are the label's.
 
@@ -245,8 +279,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `LiveViewNative.UI.App`
       delivers the HTML through LiveView's DOM patching, which matches
       elements by `id`.
-    * **Hotkeys for layout (2.1.4)** are not applicable: the box layout
-      widgets have no events and no actions.
+    * **Hotkeys for layout (2.1.4)** are not applicable: the box and stack
+      layout widgets have no events and no actions. A `Button` inside them
+      keeps its `aria-keyshortcuts`.
     * A reusable check: `LiveViewNative.UI.Test.assert_accessible/1`. Dark
       mode and themes: R-029.
   """
@@ -299,7 +334,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @typedoc """
   Returned for a negative size, padding, margin, border or radius, or a
-  `flex` below `1`, of a box layout widget.
+  `flex` below `1`, of a box layout widget, and for a negative `Positioned`
+  offset or size or `Wrap` spacing.
   """
   @type range_error :: %{
           path: Widget.path(),
@@ -311,7 +347,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @typedoc """
   Returned for a `Container`, `Padding`, `Center`, `Align`, `SizedBox`,
-  `Expanded` or `Flexible` with more than one child.
+  `Expanded`, `Flexible` or `Positioned` with more than one child.
   """
   @type too_many_children_error :: %{
           path: Widget.path(),
@@ -328,6 +364,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           path: Widget.path(),
           field: :type,
           reason: :not_in_flex_parent,
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for a `Positioned` that is the root or whose parent is not a
+  `Stack`.
+  """
+  @type not_in_stack_error :: %{
+          path: Widget.path(),
+          field: :type,
+          reason: :not_in_stack,
           message: String.t()
         }
 
@@ -350,6 +397,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           | range_error()
           | too_many_children_error()
           | not_in_flex_parent_error()
+          | not_in_stack_error()
 
   @typedoc "Returned by `apply_ops/2` when the ops apply but leave an invalid tree."
   @type invalid_tree_error :: %{
@@ -391,10 +439,12 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     "SizedBox" => [width: 0, height: 0],
     "Spacer" => [flex: 1],
     "Expanded" => [flex: 1],
-    "Flexible" => [flex: 1]
+    "Flexible" => [flex: 1],
+    "Positioned" => [top: 0, bottom: 0, start: 0, end: 0, width: 0, height: 0],
+    "Wrap" => [spacing: 0, run_spacing: 0]
   }
 
-  @single_child_types ~w(Container Padding Center Align SizedBox Expanded Flexible)
+  @single_child_types ~w(Container Padding Center Align SizedBox Expanded Flexible Positioned)
   @flex_child_types ~w(Spacer Expanded Flexible)
   @flex_parent_types ~w(Column Row)
 
@@ -432,7 +482,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   single-child widget with two or more children, or `:children_not_allowed`
   for a `Spacer` with any child; and `%{path: path, field: :type, reason:
   :not_in_flex_parent, message: message}` for a `Spacer`, `Expanded` or
-  `Flexible` that is not a direct child of a `Column` or `Row`.
+  `Flexible` that is not a direct child of a `Column` or `Row`; and
+  `%{path: path, field: :type, reason: :not_in_stack, message: message}`
+  for a `Positioned` that is not a direct child of a `Stack`.
 
   Raises `ArgumentError` for any other `opts`: another key, a repeated key,
   a value that is not a keyword list, or a `keymap` that is neither `nil`
@@ -625,10 +677,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp node_errors(_text, _path, state, _keymap, _parent), do: state
 
-  # The box layout errors of one node (R-020), prepended to `acc`, in this
-  # order: `:out_of_range` per prop in declaration order, then
+  # The layout errors of one node (R-020, R-021), prepended to `acc`, in
+  # this order: `:out_of_range` per prop in declaration order, then
   # `:too_many_children` or `:children_not_allowed`, then
-  # `:not_in_flex_parent`.
+  # `:not_in_flex_parent`, then `:not_in_stack`.
   defp box_errors(%Widget{type: type, props: props, children: children}, path, parent, acc) do
     acc =
       @range_props
@@ -645,16 +697,30 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
     acc = child_count_errors(type, children, path, acc)
 
-    if type in @flex_child_types and parent not in @flex_parent_types do
-      where = if parent, do: "inside a #{parent}", else: "the root"
+    acc =
+      if type in @flex_child_types and parent not in @flex_parent_types do
+        error = %{
+          path: path,
+          field: :type,
+          reason: :not_in_flex_parent,
+          message:
+            "a #{type} takes a share of the free space of its Column or Row, but it is " <>
+              "#{where(parent)}; place it directly in a Column or a Row"
+        }
 
+        [error | acc]
+      else
+        acc
+      end
+
+    if type == "Positioned" and parent != "Stack" do
       error = %{
         path: path,
         field: :type,
-        reason: :not_in_flex_parent,
+        reason: :not_in_stack,
         message:
-          "a #{type} takes a share of the free space of its Column or Row, but it is " <>
-            "#{where}; place it directly in a Column or a Row"
+          "a Positioned is placed by offsets from the edges of its Stack, but it is " <>
+            "#{where(parent)}; place it directly in a Stack"
       }
 
       [error | acc]
@@ -662,6 +728,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       acc
     end
   end
+
+  defp where(nil), do: "the root"
+  defp where(parent), do: "inside a #{parent}"
 
   defp child_count_errors(type, [_, _ | _] = children, path, acc)
        when type in @single_child_types do
@@ -914,6 +983,23 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp render_node(%Widget{type: "Flexible", props: props} = widget, keymap) do
     box(widget, "lvn-flexible lvn-flexible--#{props.fit}", flex_pairs(props), [], keymap)
+  end
+
+  defp render_node(%Widget{type: "Stack", props: props} = widget, keymap) do
+    box(widget, "lvn-stack lvn-stack--#{css_name(props.alignment)}", [], [], keymap)
+  end
+
+  defp render_node(%Widget{type: "Positioned", props: props} = widget, keymap) do
+    pairs = size_pairs(props, [:top, :bottom, :start, :end, :width, :height])
+    box(widget, "lvn-positioned", pairs, [], keymap)
+  end
+
+  defp render_node(%Widget{type: "Wrap", props: props} = widget, keymap) do
+    class =
+      "lvn-wrap lvn-wrap--#{props.direction} lvn-wrap--align-#{css_name(props.alignment)} " <>
+        "lvn-wrap--cross-#{props.cross_alignment}"
+
+    box(widget, class, size_pairs(props, [:spacing, :run_spacing]), [], keymap)
   end
 
   defp container(tag, %Widget{id: id, children: children}, class, style, keymap) do

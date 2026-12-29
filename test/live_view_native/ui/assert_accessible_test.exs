@@ -188,6 +188,29 @@ defmodule LiveViewNative.UI.AssertAccessibleTest do
       end
     end
 
+    test "a Stack with a Text and a Positioned bound Button, and a Wrap of keyed Buttons" do
+      press = Widget.new("Button", id: "fab", label: "Add", events: [on_press: "add"])
+
+      stack =
+        Widget.new("Stack", [alignment: :bottom_end], [
+          Widget.new("Text", [], ["Notes"]),
+          Widget.new("Positioned", [bottom: 16, end: 16], [press])
+        ])
+
+      wrap =
+        Widget.new(
+          "Wrap",
+          [spacing: 8, run_spacing: 4],
+          Enum.map(~w(a b c), &Widget.new("Button", id: &1, label: String.upcase(&1)))
+        )
+
+      for tree <- [stack, wrap, Widget.new("Column", [], [stack, wrap])] do
+        state = state(tree)
+        assert accessibility_problems(state) == []
+        assert assert_accessible(state) === state
+      end
+    end
+
     test "a Button with an action and a keymap, and a Field with on_change" do
       button =
         Widget.new("Button",
