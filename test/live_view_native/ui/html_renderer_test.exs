@@ -165,17 +165,160 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
       assert {:error, [_ | _]} = HTMLRenderer.render_to_string(Widget.new("Nope"))
     end
 
-    test "events emit no attributes" do
-      tree = Widget.new("Button", label: "Go", events: [on_press: "go"])
-
-      assert html!(tree) ==
-               ~s(<button class="lvn-button lvn-button--filled" type="button">Go</button>)
-    end
-
     test "stylesheet_path/0 points at the stylesheet" do
       path = HTMLRenderer.stylesheet_path()
       assert String.ends_with?(path, "priv/static/live_view_native_ui.css")
       assert File.regular?(path)
+    end
+  end
+
+  describe "events" do
+    defp bound_counter_tree do
+      Widget.new("Column", [spacing: 16], [
+        Widget.new("Text", [id: "count", font_size: 24], ["Count: 0"]),
+        Widget.new("Row", [spacing: 8], [
+          Widget.new("Button",
+            id: "dec",
+            label: "-1",
+            variant: :outlined,
+            events: [on_press: "dec"]
+          ),
+          Widget.new("Button", id: "inc", label: "+1", events: [on_press: "inc"])
+        ])
+      ])
+    end
+
+    defp attribute_names(html) do
+      html
+      |> Floki.parse_fragment!()
+      |> Floki.find("*")
+      |> Enum.flat_map(fn {_tag, attrs, _children} -> Enum.map(attrs, &elem(&1, 0)) end)
+      |> Enum.uniq()
+    end
+
+    test "a bound on_press emits phx-click and the two phx-value attributes in order" do
+      tree = Widget.new("Button", id: "inc", label: "+", events: [on_press: "inc"])
+
+      assert HTMLRenderer.render_to_string(tree) ==
+               {:ok,
+                ~s(<button id="inc" class="lvn-button lvn-button--filled" type="button" ) <>
+                  ~s(phx-click="inc" phx-value-lvn_widget="inc" phx-value-lvn_event="on_press">+</button>)}
+    end
+
+    test "the phx attributes come after style" do
+      tree = Widget.new("Button", id: "w", label: "W", width: 32, events: [on_press: "go"])
+
+      assert html!(tree) ==
+               ~s(<button id="w" class="lvn-button lvn-button--filled" type="button" ) <>
+                 ~s(style="width:2rem" phx-click="go" phx-value-lvn_widget="w" ) <>
+                 ~s(phx-value-lvn_event="on_press">W</button>)
+    end
+
+    test "a disabled Button emits disabled and no phx- attribute (4.1.2)" do
+      tree =
+        Widget.new("Button", id: "inc", label: "+", disabled: true, events: [on_press: "inc"])
+
+      assert {:ok, html} = HTMLRenderer.render_to_string(tree)
+
+      assert html ==
+               ~s(<button id="inc" class="lvn-button lvn-button--filled" type="button" disabled>+</button>)
+
+      refute html =~ "phx-"
+    end
+
+    test "a widget with events and no id is :missing_id" do
+      tree = Widget.new("Button", label: "+", events: [on_press: "inc"])
+
+      assert {:error, [%{reason: :missing_id, field: :events, path: []} = error]} =
+               HTMLRenderer.render_to_string(tree)
+
+      assert error.message =~ "set :id"
+
+      nested = Widget.new("Column", [], [Widget.new("Text", [], ["a"]), tree])
+
+      assert {:error, [%{reason: :missing_id, field: :events, path: [1]}]} =
+               HTMLRenderer.render(nested, [])
+    end
+
+    test ":missing_id comes after the Button checks of the same node" do
+      tree =
+        Widget.new("Row", [], [
+          Widget.new("Button", [label: " ", events: [on_press: "x"]], ["child"])
+        ])
+
+      assert {:error,
+              [
+                %{reason: :blank_label, path: [0]},
+                %{reason: :children_not_allowed, path: [0]},
+                %{reason: :missing_id, path: [0]}
+              ]} = HTMLRenderer.render(tree, [])
+    end
+
+    test "an undeclared event is :unknown_event" do
+      tree = Widget.new("Text", [id: "t", events: [on_press: "x"]], ["a"])
+
+      assert {:error, [%{reason: :unknown_event, event: :on_press}]} =
+               HTMLRenderer.render(tree, [])
+    end
+
+    test "handler names and ids are HTML-escaped" do
+      tree = Widget.new("Button", id: ~s(x"y), label: "Go", events: [on_press: ~s(a"b<c&d)])
+      html = html!(tree)
+
+      assert html =~ ~s(phx-click="a&quot;b&lt;c&amp;d")
+      assert html =~ ~s(phx-value-lvn_widget="x&quot;y")
+      assert_snapshot(html, "button_event_escaping")
+    end
+
+    test "the label stays the button's only text (2.5.3)" do
+      html = html!(bound_counter_tree())
+      doc = Floki.parse_fragment!(html)
+
+      assert doc |> Floki.find("#inc") |> Floki.text() == "+1"
+      assert doc |> Floki.find("#dec") |> Floki.text() == "-1"
+    end
+
+    test "binding adds no role, aria, tabindex, key, pointer-down or hotkey attribute" do
+      html = html!(bound_counter_tree())
+      names = attribute_names(html)
+
+      assert "phx-click" in names
+
+      for name <-
+            ~w(role tabindex onclick phx-keydown phx-keyup phx-key phx-window-keydown
+               phx-mousedown phx-pointerdown phx-touchstart accesskey aria-keyshortcuts) do
+        refute name in names, name
+      end
+
+      refute Enum.any?(names, &String.starts_with?(&1, "aria-"))
+    end
+
+    test "bound buttons are native buttons in pre-order (2.1.1, 2.4.3)" do
+      doc = bound_counter_tree() |> html!() |> Floki.parse_fragment!()
+      buttons = Floki.find(doc, "button")
+
+      assert Enum.flat_map(buttons, &Floki.attribute(&1, "id")) == ["dec", "inc"]
+
+      for button <- buttons do
+        assert Floki.attribute(button, "type") == ["button"]
+      end
+    end
+
+    test "the HTML equals the unbound HTML plus the phx attributes" do
+      unbound = html!(counter_tree())
+
+      bound =
+        bound_counter_tree()
+        |> html!()
+        |> String.replace(~r/ phx-[a-z_-]+="[^"]*"/, "")
+
+      assert bound == unbound
+    end
+
+    test "TestRenderer keeps events unchanged" do
+      tree = Widget.new("Button", id: "inc", label: "+", events: [on_press: "inc"])
+      assert {:ok, state} = TestRenderer.render(tree, [])
+      assert state.tree.events == %{on_press: "inc"}
     end
   end
 

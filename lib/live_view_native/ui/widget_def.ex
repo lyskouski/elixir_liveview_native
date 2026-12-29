@@ -35,6 +35,17 @@ defmodule LiveViewNative.UI.WidgetDef do
       `required: true`.
     * `:doc` - a string describing the prop.
 
+  `event name, opts \\\\ []` declares one event the widget can emit, for
+  example `event :on_press` or `event :on_change, value: :string`. `name` is
+  an atom that matches `~r/^on_[a-z0-9_]+$/` and is not also a prop name.
+  The only option is `:value`, the type of the payload value delivered in
+  `%LiveViewNative.UI.Event{value: ...}`. It defaults to `nil`, meaning the
+  event carries no value. Allowed value types are `:string`, `:integer`,
+  `:float`, `:number`, `:boolean` and `{:one_of, values}`, the types a
+  string sent by a client can be converted to (see
+  `LiveViewNative.UI.Template`). A widget binds a declared event by putting
+  a handler name in `Widget.events`, for example `events: [on_press: "inc"]`.
+
   ## Types
 
   | Type | Accepts |
@@ -59,6 +70,11 @@ defmodule LiveViewNative.UI.WidgetDef do
   `ArgumentError` while the module compiles. The message names the module
   and the prop.
 
+  A mistake in an event declaration (a name that is not an atom or does not
+  match `~r/^on_[a-z0-9_]+$/`, a duplicate event, an event with the same
+  name as a prop, an unknown option or a value type that is not allowed)
+  raises `ArgumentError` with a message that names the module and the event.
+
   ## Generated functions
 
   The module that calls `use` gets:
@@ -66,13 +82,15 @@ defmodule LiveViewNative.UI.WidgetDef do
     * `__widget_def__/0` - returns `t:definition/0`: the type, the
       `t:prop_spec/0` maps in declaration order, and the
       `t:accessibility/0` map under the `:accessibility` key (see
-      "Accessibility" below). Both maps are open: later roadmap items may add
+      "Accessibility" below), and the declared events under the `:events`
+      key, a map from event name to `t:event_spec/0`. Both maps are open: later roadmap items may add
       keys to them, so do not match on the full key set.
     * `validate_props(props)` - checks a map of props with atom keys. Returns
       `{:ok, props_with_defaults}` or `{:error, errors}`. Never raises.
     * `validate(widget)` - checks one `%Widget{}` node (not its children):
-      its `type` must equal the declared type, and its props go through
-      `validate_props/1`. Returns `{:ok, widget_with_defaults}` or
+      its `type` must equal the declared type, its props go through
+      `validate_props/1`, and every key of its `events` must be a declared
+      event. Returns `{:ok, widget_with_defaults}` or
       `{:error, errors}`. Never raises.
 
   Use `validate_tree/2` to check a whole tree, both its structure and the
@@ -89,7 +107,8 @@ defmodule LiveViewNative.UI.WidgetDef do
 
   Errors have the shape of `t:LiveViewNative.UI.Widget.error/0` plus a
   `:prop` key: `%{path: path, field: field, reason: reason, prop: prop,
-  message: message}`. The `message` is for people and says what to do next;
+  message: message}`. `:unknown_event` errors also carry an `:event` key
+  with the event name, and have `prop: nil`. The `message` is for people and says what to do next;
   code should match on `path`, `field`, `reason` and `prop`.
 
   | reason | when | `field` |
@@ -101,10 +120,11 @@ defmodule LiveViewNative.UI.WidgetDef do
   | `:type_mismatch` | `validate/1` gets a node of another type | `:type` |
   | `:not_a_widget` | `validate/1` gets a value that is not a `%Widget{}` | `:type` |
   | `:unknown_widget_type` | `validate_tree/2` finds a type no definition covers | `:type` |
+  | `:unknown_event` | a key in `events` is not a declared event | `:events` |
 
   Errors for one node come in this order: unknown props in sorted key order,
   then invalid values in declaration order, then missing required props in
-  declaration order.
+  declaration order, then unknown events in sorted key order.
 
   ## Accessibility
 
@@ -207,6 +227,8 @@ defmodule LiveViewNative.UI.WidgetDef do
   @simple_types [:any, :string, :integer, :float, :number, :boolean, :atom, :map, :list]
   @reserved_prop_names [:id, :events, :children]
   @prop_options [:required, :default, :doc]
+  @event_options [:value]
+  @event_value_types [:string, :integer, :float, :number, :boolean]
   @use_options [:type]
 
   @roles [
@@ -310,7 +332,17 @@ defmodule LiveViewNative.UI.WidgetDef do
           required(:type) => String.t(),
           required(:props) => [prop_spec()],
           required(:accessibility) => accessibility(),
+          required(:events) => %{optional(atom()) => event_spec()},
           optional(atom()) => term()
+        }
+
+  @typedoc """
+  One declared event. `value` is the type of the payload value, or `nil`
+  when the event carries no value.
+  """
+  @type event_spec :: %{
+          required(:name) => atom(),
+          required(:value) => prop_type() | nil
         }
 
   @typedoc "A role a widget can declare. The names follow WAI-ARIA 1.2."
@@ -380,24 +412,27 @@ defmodule LiveViewNative.UI.WidgetDef do
           | :unknown_widget_type
           | :invalid_props
           | :not_a_widget
+          | :unknown_event
 
   @typedoc """
   A validation error. `message` is for people; code should match on
-  `path`, `field`, `reason` and `prop`.
+  `path`, `field`, `reason` and `prop`. `:unknown_event` errors also have
+  an `:event` key.
   """
   @type error :: %{
-          path: Widget.path(),
-          field: :props | :type,
-          reason: reason(),
-          prop: atom() | nil,
-          message: String.t()
+          required(:path) => Widget.path(),
+          required(:field) => :props | :type | :events,
+          required(:reason) => reason(),
+          required(:prop) => atom() | nil,
+          required(:message) => String.t(),
+          optional(:event) => atom()
         }
 
   @doc """
   Makes the calling module a widget definition for one widget type.
 
   The only option is `:type`, a non-empty string. Imports `prop/2`,
-  `prop/3` and `accessibility/1`, and generates `__widget_def__/0`,
+  `prop/3`, `event/1`, `event/2` and `accessibility/1`, and generates `__widget_def__/0`,
   `validate_props/1` and `validate/1` when the module finishes compiling.
   Raises `ArgumentError` while the module compiles if `:type` is missing or
   invalid, if another option is given, or if the module never calls
@@ -407,7 +442,10 @@ defmodule LiveViewNative.UI.WidgetDef do
   defmacro __using__(opts) do
     quote do
       LiveViewNative.UI.WidgetDef.__init__(__MODULE__, unquote(opts))
-      import LiveViewNative.UI.WidgetDef, only: [prop: 2, prop: 3, accessibility: 1]
+
+      import LiveViewNative.UI.WidgetDef,
+        only: [prop: 2, prop: 3, event: 1, event: 2, accessibility: 1]
+
       @before_compile LiveViewNative.UI.WidgetDef
     end
   end
@@ -459,6 +497,26 @@ defmodule LiveViewNative.UI.WidgetDef do
     end
   end
 
+  @doc """
+  Declares an event named `name` that this widget kind can emit.
+
+  `name` is an atom that matches `~r/^on_[a-z0-9_]+$/`, for example
+  `:on_press`. The only option is `:value`, the type of the payload value:
+  one of `:string`, `:integer`, `:float`, `:number`, `:boolean` or
+  `{:one_of, values}`. The default `nil` means the event has no value.
+
+  Raises `ArgumentError` while the module compiles if the name is invalid
+  or already declared as an event or a prop, if an option is unknown, or if
+  the value type is not allowed. The message names the module and the event.
+  """
+  @spec event(atom()) :: Macro.t()
+  @spec event(atom(), keyword()) :: Macro.t()
+  defmacro event(name, opts \\ []) do
+    quote do
+      LiveViewNative.UI.WidgetDef.__event__(__MODULE__, unquote(name), unquote(opts))
+    end
+  end
+
   @doc false
   @spec __init__(module(), term()) :: :ok
   def __init__(module, opts) do
@@ -480,6 +538,7 @@ defmodule LiveViewNative.UI.WidgetDef do
     case Keyword.fetch(opts, :type) do
       {:ok, type} when is_binary(type) and type != "" ->
         Module.register_attribute(module, :__widget_def_props__, accumulate: true)
+        Module.register_attribute(module, :__widget_def_events__, accumulate: true)
         Module.put_attribute(module, :__widget_def_type__, type)
         Module.put_attribute(module, :__widget_def_accessibility__, nil)
         :ok
@@ -514,6 +573,16 @@ defmodule LiveViewNative.UI.WidgetDef do
 
     if Enum.any?(declared, &(&1.name == name)) do
       prop_error!(module, name, "declared more than once, remove the extra declaration")
+    end
+
+    events = Module.get_attribute(module, :__widget_def_events__) || []
+
+    if Enum.any?(events, &(&1.name == name)) do
+      prop_error!(
+        module,
+        name,
+        "an event with the same name is declared, rename the prop or the event"
+      )
     end
 
     unless valid_type?(type) do
@@ -594,6 +663,78 @@ defmodule LiveViewNative.UI.WidgetDef do
     })
 
     :ok
+  end
+
+  @doc false
+  @spec __event__(module(), term(), term()) :: :ok
+  def __event__(module, name, opts) do
+    unless is_atom(name) and Regex.match?(~r/^on_[a-z0-9_]+$/, Atom.to_string(name)) do
+      event_error!(
+        module,
+        name,
+        "event names must be atoms that start with on_ followed by lowercase " <>
+          "letters, digits or underscores, for example :on_press"
+      )
+    end
+
+    events = Module.get_attribute(module, :__widget_def_events__) || []
+
+    if Enum.any?(events, &(&1.name == name)) do
+      event_error!(module, name, "declared more than once, remove the extra declaration")
+    end
+
+    props = Module.get_attribute(module, :__widget_def_props__) || []
+
+    if Enum.any?(props, &(&1.name == name)) do
+      event_error!(
+        module,
+        name,
+        "a prop with the same name is declared, rename the prop or the event"
+      )
+    end
+
+    unless is_list(opts) and Keyword.keyword?(opts) do
+      event_error!(module, name, "expected options to be a keyword list, got: #{inspect(opts)}")
+    end
+
+    case Keyword.keys(opts) -- @event_options do
+      [] ->
+        :ok
+
+      [unknown | _] ->
+        event_error!(
+          module,
+          name,
+          "unknown option #{inspect(unknown)}, allowed options are #{inspect(@event_options)}"
+        )
+    end
+
+    value = Keyword.get(opts, :value)
+
+    unless is_nil(value) or event_value_type?(value) do
+      event_error!(
+        module,
+        name,
+        "value type #{inspect(value)} is not allowed, use one of " <>
+          "#{inspect(@event_value_types)} or {:one_of, values}, the types a " <>
+          "string sent by a client can be converted to, or leave :value out " <>
+          "for an event without a value"
+      )
+    end
+
+    Module.put_attribute(module, :__widget_def_events__, %{name: name, value: value})
+    :ok
+  end
+
+  defp event_value_type?(type) when type in @event_value_types, do: true
+
+  defp event_value_type?({:one_of, _values} = type),
+    do: valid_type?(type) and escapable?(type)
+
+  defp event_value_type?(_type), do: false
+
+  defp event_error!(module, name, text) do
+    compile_error!(module, "event #{inspect(name)}: #{text}")
   end
 
   @doc false
@@ -873,7 +1014,13 @@ defmodule LiveViewNative.UI.WidgetDef do
       |> List.wrap()
       |> Enum.reverse()
 
-    definition = %{type: type, props: props}
+    events =
+      module
+      |> Module.get_attribute(:__widget_def_events__)
+      |> List.wrap()
+      |> Map.new(&{&1.name, &1})
+
+    definition = %{type: type, props: props, events: events}
 
     quote do
       # Runs as module-body code, so a missing or invalid accessibility
@@ -886,7 +1033,8 @@ defmodule LiveViewNative.UI.WidgetDef do
 
       @doc """
       Returns the declaration of the `#{unquote(type)}` widget: its type, its
-      props in declaration order and its accessibility declaration. See
+      props in declaration order, its events and its accessibility
+      declaration. See
       `LiveViewNative.UI.WidgetDef`.
       """
       @spec __widget_def__() :: LiveViewNative.UI.WidgetDef.definition()
@@ -1047,13 +1195,16 @@ defmodule LiveViewNative.UI.WidgetDef do
           {:ok, Widget.t()} | {:error, [error(), ...]}
   def __validate_node__(
         definition,
-        %Widget{type: type, id: _, props: props, children: _, events: _} = widget,
+        %Widget{type: type, id: _, props: props, children: _, events: events} = widget,
         path
       ) do
     if type === definition.type do
-      case __validate_props__(definition, props, path) do
-        {:ok, props} -> {:ok, %Widget{widget | props: props}}
-        {:error, _errors} = error -> error
+      event_errors = event_errors(definition, events, path)
+
+      case {__validate_props__(definition, props, path), event_errors} do
+        {{:ok, props}, []} -> {:ok, %Widget{widget | props: props}}
+        {{:ok, _props}, errors} -> {:error, errors}
+        {{:error, errors}, more} -> {:error, errors ++ more}
       end
     else
       {:error,
@@ -1088,9 +1239,14 @@ defmodule LiveViewNative.UI.WidgetDef do
     {widget, acc} =
       case Map.fetch(index, widget.type) do
         {:ok, {_module, definition}} ->
+          event_errors = event_errors(definition, widget.events, path)
+
           case __validate_props__(definition, widget.props, path) do
-            {:ok, props} -> {%Widget{widget | props: props}, acc}
-            {:error, errors} -> {widget, Enum.reverse(errors, acc)}
+            {:ok, props} ->
+              {%Widget{widget | props: props}, Enum.reverse(event_errors, acc)}
+
+            {:error, errors} ->
+              {widget, Enum.reverse(errors ++ event_errors, acc)}
           end
 
         :error ->
@@ -1166,6 +1322,32 @@ defmodule LiveViewNative.UI.WidgetDef do
         "declared props are #{inspect(names)}#{hint}"
     )
   end
+
+  # Every key of `events` that the definition does not declare, in sorted
+  # key order. `Widget.validate/1` checks that `events` is a map; anything
+  # else gives no event errors here.
+  defp event_errors(definition, events, path) when is_map(events) do
+    declared = Map.get(definition, :events, %{})
+    names = declared |> Map.keys() |> Enum.sort()
+
+    events
+    |> Map.keys()
+    |> Enum.reject(&Map.has_key?(declared, &1))
+    |> Enum.sort()
+    |> Enum.map(fn name ->
+      path
+      |> error(
+        :events,
+        :unknown_event,
+        nil,
+        "event #{inspect(name)} is not declared for #{inspect(definition.type)}, " <>
+          "declared events are #{inspect(names)}"
+      )
+      |> Map.put(:event, name)
+    end)
+  end
+
+  defp event_errors(_definition, _events, _path), do: []
 
   defp unknown_widget_type_error(type, index, path) do
     known = index |> Map.keys() |> Enum.sort()

@@ -78,6 +78,51 @@ defmodule LiveViewNative.UI.App do
   value, so LiveView sends all of it on each change, and the browser patches
   only the elements that changed.
 
+  ## Events
+
+  Bind a widget event to a handler name in the tree, either in a `%Widget{}`
+  or in `~LVN`:
+
+      Widget.new("Button", id: "inc", label: "+", events: [on_press: "inc"])
+
+      <Button id="inc" label="+" on_press="inc" />
+
+  A widget with events must have an `id`. When the user activates the
+  widget, your `handle_event/3` is called with the handler name and a
+  `%LiveViewNative.UI.Event{}`, never with raw Web params:
+
+      def handle_event("inc", %LiveViewNative.UI.Event{event: :on_press}, socket) do
+        {:noreply, update(socket, :count, &(&1 + 1))}
+      end
+
+  Both `{:noreply, socket}` and `{:reply, map, socket}` work. See
+  `LiveViewNative.UI.Event` for the struct and the wire format, and
+  `docs/adr/R-009.md`.
+
+  `use LiveViewNative.UI.App` always registers an `on_mount` hook that
+  attaches a `:handle_event` hook (id `:lvn_ui_events`). For every event
+  whose params contain `"lvn_widget"` it:
+
+    1. rebuilds the current tree with `c:widget_tree/1` and the socket's
+       assigns, and validates it as `render/1` does (an invalid tree raises
+       `LiveViewNative.UI.App.RenderError`);
+    2. decodes the params with `LiveViewNative.UI.Event.decode/3`;
+    3. checks that the handler name the client sent is the one the tree
+       binds for that widget and event;
+    4. calls `handle_event(handler, %Event{}, socket)` and halts, so
+       LiveView does not call `handle_event/3` a second time.
+
+  A message is rejected when the widget is unknown (`:unknown_widget`), the
+  event is not declared and bound, or the handler name does not match
+  (`:unbound_event`), the widget is disabled (`:disabled`), or the value
+  does not convert (`:invalid_value`). A rejected message logs one
+  `Logger.warning/1`, never calls `handle_event/3` and never crashes the
+  LiveView. The warning never contains the event's value.
+
+  The params `"lvn_widget"` and `"lvn_event"` are reserved. Every event
+  without `"lvn_widget"`, such as one from your own `phx-click` element or
+  `render_hook/3`, reaches `handle_event/3` with its raw params as usual.
+
   ## Errors
 
     * An invalid tree raises `LiveViewNative.UI.App.RenderError` from
@@ -135,7 +180,11 @@ defmodule LiveViewNative.UI.App do
       pre-order.
     * **Focus across updates (2.4.3).** Keyed widgets keep their `id` across
       renders, so LiveView's DOM patching updates the same element and focus
-      stays on it.
+      stays on it. This holds after a widget event too: the pressed
+      `<button id="inc">` is patched, not replaced.
+    * **Disabled controls do nothing (4.1.2).** A disabled button emits no
+      `phx-click`, and a message for it is still rejected on the server, so
+      what a screen reader announces matches what the app does.
     * **Page titled (2.4.2).** `:title` gives every page a `:page_title`,
       which the root layout shows in `<title>`.
     * **Focus visible, contrast, resize and reflow (2.4.7, 1.4.3, 1.4.11,
@@ -150,7 +199,7 @@ defmodule LiveViewNative.UI.App do
       is emitted. Web hotkeys come in R-061.
     * **Status messages (4.1.3)** are not applicable: there are no live
       regions. Announcements come in R-063.
-    * Widget events: R-009. Keeping focus when the focused element moves,
+    * Keeping focus when the focused element moves,
       is disabled or is removed: R-063. `assert_accessible/1`: R-062.
       Landmarks and the page `lang` in `Scaffold` and app layouts: R-030.
     * Real screen reader output in browsers and desktop WebViews is not
@@ -159,7 +208,9 @@ defmodule LiveViewNative.UI.App do
 
   use Phoenix.Component
 
-  alias LiveViewNative.UI.{HTMLRenderer, Template, Widget, WidgetDef, Widgets}
+  require Logger
+
+  alias LiveViewNative.UI.{Event, HTMLRenderer, Template, Widget, WidgetDef, Widgets}
   alias LiveViewNative.UI.App.RenderError
 
   @allowed_opts [:widgets, :title]
@@ -209,6 +260,8 @@ defmodule LiveViewNative.UI.App do
     quote do
       @behaviour LiveViewNative.UI.App
       @lvn_ui_app %{widgets: unquote(widgets), title: unquote(title)}
+      require Phoenix.LiveView
+      Phoenix.LiveView.on_mount({LiveViewNative.UI.App, :events})
       unquote(title_hook)
       @before_compile LiveViewNative.UI.App
     end
@@ -237,22 +290,97 @@ defmodule LiveViewNative.UI.App do
   end
 
   @doc false
-  @spec on_mount({:title, String.t()}, term(), term(), Phoenix.LiveView.Socket.t()) ::
+  @spec on_mount(:events | {:title, String.t()}, term(), term(), Phoenix.LiveView.Socket.t()) ::
           {:cont, Phoenix.LiveView.Socket.t()}
+  def on_mount(:events, _params, _session, socket) do
+    {:cont,
+     Phoenix.LiveView.attach_hook(
+       socket,
+       :lvn_ui_events,
+       :handle_event,
+       &LiveViewNative.UI.App.__handle_event__/3
+     )}
+  end
+
   def on_mount({:title, title}, _params, _session, socket) do
     {:cont, assign_new(socket, :page_title, fn -> title end)}
   end
 
   @doc false
+  # The `:handle_event` hook attached by `on_mount(:events, ...)`. See
+  # "Events" in the module documentation.
+  @spec __handle_event__(String.t(), term(), Phoenix.LiveView.Socket.t()) ::
+          {:cont, Phoenix.LiveView.Socket.t()}
+          | {:halt, Phoenix.LiveView.Socket.t()}
+          | {:halt, map(), Phoenix.LiveView.Socket.t()}
+  def __handle_event__(event, params, socket)
+      when is_map(params) and is_map_key(params, "lvn_widget") do
+    module = socket.view
+    %{widgets: widgets} = module.__lvn_ui_app__()
+    tree = current_tree!(module, socket.assigns)
+
+    case Event.decode(tree, widgets, params) do
+      {:ok, ^event, %Event{} = payload} ->
+        call_handle_event(module, event, payload, socket)
+
+      {:ok, _other_handler, _payload} ->
+        reject(module, :unbound_event, event, params, socket)
+
+      {:error, reason} ->
+        reject(module, reason, event, params, socket)
+    end
+  end
+
+  def __handle_event__(_event, _params, socket), do: {:cont, socket}
+
+  defp call_handle_event(module, event, payload, socket) do
+    case module.handle_event(event, payload, socket) do
+      {:noreply, %Phoenix.LiveView.Socket{} = socket} ->
+        {:halt, socket}
+
+      {:reply, reply, %Phoenix.LiveView.Socket{} = socket} when is_map(reply) ->
+        {:halt, reply, socket}
+
+      other ->
+        raise ArgumentError,
+              "#{inspect(module)}.handle_event/3 must return {:noreply, socket} or " <>
+                "{:reply, map, socket}, got: #{inspect(other)}"
+    end
+  end
+
+  defp reject(module, reason, event, params, socket) do
+    opts = [limit: 5, printable_limit: 100]
+
+    # `params["value"]` is never logged: it can hold text the user typed.
+    Logger.warning(
+      "#{inspect(module)} ignored a widget event (#{inspect(reason)}): " <>
+        "lvn_widget=#{inspect(params["lvn_widget"], opts)} " <>
+        "lvn_event=#{inspect(params["lvn_event"], opts)} " <>
+        "handler=#{inspect(event, opts)}"
+    )
+
+    {:halt, socket}
+  end
+
+  @doc false
   @spec __render__(module(), map()) :: Phoenix.LiveView.Rendered.t()
   def __render__(module, assigns) do
+    filled = current_tree!(module, assigns)
+
+    case HTMLRenderer.render(filled, []) do
+      {:ok, state} -> wrap(HTMLRenderer.html(state))
+      {:error, errors} -> raise RenderError, module: module, errors: errors
+    end
+  end
+
+  # The validated, default-filled tree for `assigns`. Shared by rendering
+  # and event decoding, so both see the same tree.
+  defp current_tree!(module, assigns) do
     %{widgets: widgets} = module.__lvn_ui_app__()
     tree = module.widget_tree(assigns)
 
-    with {:ok, filled} <- build_tree(module, tree, widgets),
-         {:ok, state} <- HTMLRenderer.render(filled, []) do
-      wrap(HTMLRenderer.html(state))
-    else
+    case build_tree(module, tree, widgets) do
+      {:ok, filled} -> filled
       {:error, errors} -> raise RenderError, module: module, errors: errors
     end
   end

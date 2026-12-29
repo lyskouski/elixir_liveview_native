@@ -5,6 +5,7 @@ defmodule LiveViewNative.UI.WidgetDefTest.Button do
   prop(:disabled, :boolean, default: false)
   prop(:variant, {:one_of, [:filled, :outlined, :text]}, default: :filled)
   prop(:width, :number)
+  event(:on_press)
 
   accessibility(role: :button, name: {:prop, :label}, state: [disabled: {:prop, :disabled}])
 end
@@ -109,6 +110,7 @@ defmodule LiveViewNative.UI.WidgetDefTest do
       assert OtherColumn.__widget_def__() == %{
                type: "Column",
                props: [],
+               events: %{},
                accessibility: %{
                  decorative: false,
                  role: :generic,
@@ -883,6 +885,168 @@ defmodule LiveViewNative.UI.WidgetDefTest do
       error = single_error(Button.validate_props(%URI{}))
       assert summary(error) == {[], :props, :invalid_props, nil}
       assert error.message =~ "struct"
+    end
+  end
+
+  describe "event/2" do
+    alias LiveViewNative.UI.Widgets
+
+    test "core widgets declare their events" do
+      assert Widgets.Button.__widget_def__().events == %{on_press: %{name: :on_press, value: nil}}
+
+      for module <- [Widgets.Text, Widgets.Column, Widgets.Row] do
+        assert module.__widget_def__().events == %{}
+      end
+    end
+
+    test "an event value type is stored" do
+      assert LiveViewNative.UI.TestWidgets.Field.__widget_def__().events ==
+               %{on_change: %{name: :on_change, value: :string}}
+
+      assert LiveViewNative.UI.TestWidgets.Stepper.__widget_def__().events ==
+               %{on_change: %{name: :on_change, value: :integer}}
+    end
+
+    test "every allowed value type compiles" do
+      for {type, i} <-
+            Enum.with_index([
+              ":string",
+              ":integer",
+              ":float",
+              ":number",
+              ":boolean",
+              "{:one_of, [:a, 1]}"
+            ]) do
+        module = Module.concat(__MODULE__, "EventValue#{i}")
+
+        Code.compile_string("""
+        defmodule #{inspect(module)} do
+          use LiveViewNative.UI.WidgetDef, type: "X"
+          event :on_change, value: #{type}
+          accessibility role: :generic
+        end
+        """)
+
+        assert %{on_change: %{value: _}} = module.__widget_def__().events
+      end
+    end
+
+    test "a name that does not start with on_ raises" do
+      {module, message} = compile_error("EventPress", "event :press")
+      assert message =~ module
+      assert message =~ "event :press"
+      assert message =~ "on_"
+    end
+
+    test "other invalid names raise" do
+      for {body, i} <- Enum.with_index([~s(event :on_), ~s(event :onPress), ~s(event "on_press")]) do
+        {module, message} = compile_error("EventName#{i}", body)
+        assert message =~ module
+        assert message =~ "event "
+      end
+    end
+
+    test "a duplicate event raises" do
+      {module, message} =
+        compile_error("EventTwice", "event :on_press\nevent :on_press")
+
+      assert message =~ module
+      assert message =~ "event :on_press"
+      assert message =~ "more than once"
+    end
+
+    test "an invalid value type raises" do
+      {module, message} = compile_error("EventNope", "event :on_press, value: :nope")
+      assert message =~ module
+      assert message =~ "event :on_press"
+      assert message =~ ":nope"
+    end
+
+    test "value types that cannot be converted from a string raise" do
+      for {type, i} <- Enum.with_index([":map", ":any", ":atom", ":list", "{:list, :string}"]) do
+        {module, message} =
+          compile_error("EventValueType#{i}", "event :on_change, value: #{type}")
+
+        assert message =~ module
+        assert message =~ "event :on_change"
+        assert message =~ "not allowed"
+      end
+    end
+
+    test "an unknown option raises" do
+      {module, message} = compile_error("EventOption", "event :on_press, foo: 1")
+      assert message =~ module
+      assert message =~ "event :on_press"
+      assert message =~ ":foo"
+    end
+
+    test "options that are not a keyword list raise" do
+      {module, message} = compile_error("EventOpts", "event :on_press, [:value]")
+      assert message =~ module
+      assert message =~ "event :on_press"
+    end
+
+    test "an event with the name of a prop raises, in either order" do
+      {module, message} =
+        compile_error("EventAfterProp", "prop :on_press, :string\nevent :on_press")
+
+      assert message =~ module
+      assert message =~ "event :on_press"
+      assert message =~ "prop with the same name"
+
+      {module, message} =
+        compile_error("PropAfterEvent", "event :on_press\nprop :on_press, :string")
+
+      assert message =~ module
+      assert message =~ "prop :on_press"
+      assert message =~ "event with the same name"
+    end
+
+    test "validate_tree/2 reports an undeclared event" do
+      tree = Widget.new("Text", events: [on_press: "x"])
+
+      assert {:error, [error]} = WidgetDef.validate_tree(tree, Widgets.core())
+
+      assert %{path: [], field: :events, reason: :unknown_event, event: :on_press, prop: nil} =
+               error
+
+      assert error.message =~ ~s(event :on_press is not declared for "Text")
+    end
+
+    test "validate_tree/2 reports undeclared events at their path, in sorted order" do
+      tree =
+        Widget.new("Column", [], [
+          Widget.new("Button", label: "a", events: [on_zz: "z", on_aa: "a", on_press: "p"])
+        ])
+
+      assert {:error, errors} = WidgetDef.validate_tree(tree, Widgets.core())
+
+      assert Enum.map(errors, &{&1.path, &1.reason, &1.event}) ==
+               [{[0], :unknown_event, :on_aa}, {[0], :unknown_event, :on_zz}]
+    end
+
+    test "validate_tree/2 accepts declared events" do
+      tree = Widget.new("Button", id: "b", label: "a", events: [on_press: "p"])
+
+      assert {:ok, %Widget{events: %{on_press: "p"}}} =
+               WidgetDef.validate_tree(tree, Widgets.core())
+    end
+
+    test "validate/1 reports an undeclared event" do
+      widget = Widget.new("Button", label: "a", events: [on_change: "c"])
+      error = single_error(Widgets.Button.validate(widget))
+
+      assert %{field: :events, reason: :unknown_event, event: :on_change, prop: nil, path: []} =
+               error
+    end
+
+    test "prop errors come before event errors on one node" do
+      widget = Widget.new("Button", label: 1, events: [on_change: "c"])
+      assert {:error, errors} = Widgets.Button.validate(widget)
+      assert Enum.map(errors, & &1.reason) == [:invalid_prop_value, :unknown_event]
+
+      assert {:error, errors} = WidgetDef.validate_tree(widget, Widgets.core())
+      assert Enum.map(errors, & &1.reason) == [:invalid_prop_value, :unknown_event]
     end
   end
 
