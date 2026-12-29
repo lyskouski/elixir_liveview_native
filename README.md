@@ -174,37 +174,123 @@ These assumptions were made by the automated roadmap stage without human input:
 
 ## Getting started
 
-To get started with LiveView Native, you'll need to have an existing [Phoenix Application](https://hexdocs.pm/phoenix/up_and_running.html) or create a new one.
+LiVieN is a single library. Add it to a [Phoenix](https://hexdocs.pm/phoenix/up_and_running.html) app and write your UI as components in Elixir. No other LiveView Native packages are needed.
 
-Add `live_view_native` to your list of dependencies in the `mix.exs` file. In addition to `live_view_native` you may want to include some additional libraries:
+Apps run on the Web today. Desktop and mobile are on the [roadmap](#roadmap).
+
+### 1. Create a Phoenix app
+
+LiVieN currently works with Phoenix 1.7 and LiveView 1.0. Skip this step if you already have such an app.
+
+```
+$ mix archive.install hex phx_new 1.7.21
+$ mix phx.new my_app --no-ecto
+$ cd my_app
+```
+
+### 2. Add the library
+
+In `mix.exs`:
 
 ```elixir
-{:live_view_native, "~> 0.4.0-rc.1"},
-{:live_view_native_stylesheet, "~> 0.4.0-rc.1"},
-{:live_view_native_swiftui, "~> 0.4.0-rc.1"},
-{:live_view_native_live_form, "~> 0.4.0-rc.1"}
+defp deps do
+  [
+    {:live_view_native, github: "lyskouski/elixir_liveview_native", branch: "main"},
+    # ...
+  ]
+end
 ```
 
-Then run:
+Then run `mix deps.get`.
+
+### 3. Add the styles and hotkeys
+
+Serve the stylesheet in `lib/my_app_web/endpoint.ex`, above the existing `plug Plug.Static`:
+
+```elixir
+plug Plug.Static,
+  at: "/live_view_native_ui",
+  from: {:live_view_native, "priv/static"},
+  only: ~w(live_view_native_ui.css)
+```
+
+Link it before `</head>` in `lib/my_app_web/components/layouts/root.html.heex`:
+
+```heex
+<LiveViewNative.UI.App.stylesheet />
+```
+
+Register the hotkey hook in `assets/js/app.js`. Add the import, and add `hooks` to the existing `LiveSocket` options:
+
+```javascript
+import {Hooks as LvnUiHooks} from "../../deps/live_view_native/priv/static/live_view_native_ui.js"
+
+let liveSocket = new LiveSocket("/live", Socket, {
+  longPollFallbackMs: 2500,
+  params: {_csrf_token: csrfToken},
+  hooks: {...LvnUiHooks}
+})
+```
+
+### 4. Write a screen
+
+Create `lib/my_app_web/live/counter_live.ex`:
+
+```elixir
+defmodule MyAppWeb.CounterLive do
+  use MyAppWeb, :live_view
+  use LiveViewNative.UI.App, title: "Counter"
+
+  import LiveViewNative.Component, only: [sigil_LVN: 2]
+  alias LiveViewNative.UI.Event
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket), do: {:ok, assign(socket, count: 0)}
+
+  @impl LiveViewNative.UI.App
+  def widget_tree(assigns) do
+    ~LVN"""
+    <Column>
+      <Text id="count">{@count}</Text>
+      <Button id="increment" label="Add one" on_press="increment" />
+    </Column>
+    """
+  end
+
+  @impl Phoenix.LiveView
+  def handle_event("increment", %Event{event: :on_press}, socket) do
+    {:noreply, update(socket, :count, &(&1 + 1))}
+  end
+end
+```
+
+Add a route in `lib/my_app_web/router.ex`, next to `get "/", PageController, :home`:
+
+```elixir
+live "/counter", CounterLive
+```
+
+### 5. Run it
 
 ```
-$ mix lvn.setup
+$ mix setup
+$ mix phx.server
 ```
 
-and follow the instructions on how to complete the setup process.
+Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one".
 
-## Native Clients
+The available components are `Column`, `Row`, `Text` and `Button`. See the [implementation notes](docs/implementation-flow/README.md) for events, hotkeys, accessibility and test helpers.
 
-LiveView Native enables client frameworks such as:
 
-| UI Framework     | Devices                                              | LiveView Client |
-|------------------|------------------------------------------------------|-----------------|
-| SwiftUI          | iPhone, iPad, AppleTV, Apple Watch, MacOS, Apple Vision Pro | [LiveView Native SwiftUI](https://github.com/liveview-native/liveview-client-swiftui) |
-| JetPack Compose  | Android family                                       | [LiveView Native Jetpack](https://github.com/liveview-native/liveview-client-jetpack) |
-| HTML             |                                                    | [LiveView Native HTML](https://github.com/liveview-native/liveview-client-html) |
+## Support (Sponsorship)
 
-## Questions?
+As an open-source project, subscribing will not unlock any additional features in the app. However, it would serve as
+an investment in the continuous evolution and improvement of the application. So, if you'd like to contribute
+financially towards the efforts, please consider these options:
 
-Have a question or want some help with LiveView Native?
+* [Github Sponsorship](https://github.com/users/lyskouski/sponsorship)
+* [Paypal](https://www.paypal.me/terCAD)
+* [Patreon](https://www.patreon.com/terCAD)
+* [Donorbox](https://donorbox.org/tercad)
 
-Check out the `#liveview-native` channel on the [Elixir Lang Slack](https://elixir-lang.slack.com/).
+Or, [buy a :coffee:](https://www.buymeacoffee.com/lyskouski).
