@@ -9,8 +9,9 @@ defmodule LiveViewNative.UI.Screen do
   `Phoenix.LiveView.Socket`. Every function in this module is a plain call
   that needs no LiveView, endpoint or process. Keeping screens and history
   (`LiveViewNative.UI.ScreenManager`, R-013), hosting them in a LiveView
-  (`LiveViewNative.UI.ScreenHost`, R-014) and running transitions (R-016)
-  are built on top of the functions here.
+  (`LiveViewNative.UI.ScreenHost`, R-014) and describing transitions
+  (`LiveViewNative.UI.Transition`, R-016) are built on top of the
+  functions here.
 
   ## Usage
 
@@ -137,7 +138,7 @@ defmodule LiveViewNative.UI.Screen do
       new/2:            mount (not for lazy: true)
       ensure_mounted/1: mount (only when not mounted)
       switch(nil, b):   b.on_pre_enter, b.on_enter
-      switch(a, b):     a.on_pre_leave, b.on_pre_enter, [transition, R-016], a.on_leave, b.on_enter
+      switch(a, b):     a.on_pre_leave, b.on_pre_enter, a.on_leave, b.on_enter
       begin_switch/2:   a.on_pre_leave, b.on_pre_enter
       finish_switch/2:  a.on_leave, b.on_enter
 
@@ -510,8 +511,11 @@ defmodule LiveViewNative.UI.Screen do
   `to.on_pre_enter/1`.
 
   `from` is `nil` for the first screen; then only `to.on_pre_enter/1` runs.
-  Returns `{from, to}` with the structs the callbacks returned. A
-  transition (R-016) runs between this function and `finish_switch/2`.
+  Returns `{from, to}` with the structs the callbacks returned. A screen
+  transition (`LiveViewNative.UI.Transition`) is visual only and does not
+  run between this function and `finish_switch/2`: the library calls
+  `switch/2`. The two halves stay for callers that need them (see
+  `docs/adr/R-016.md`).
 
   Raises `ArgumentError` when `to` is not a screen, `from` is neither a
   screen nor `nil`, both are the same screen (same module and name), or a

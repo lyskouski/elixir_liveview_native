@@ -5,7 +5,8 @@ defmodule LiveViewNative.UI.ScreenManager do
   `docs/adr/R-013.md`.
 
   A manager is a plain struct. Every function is a pure call that returns
-  a new manager: no process, LiveView or endpoint is involved. The caller
+  a new manager: no process, LiveView or endpoint is involved. Screen
+  transitions are described in `docs/adr/R-016.md`. The caller
   must keep the returned value. `LiveViewNative.UI.ScreenHost` keeps a
   manager in a LiveView (R-014).
 
@@ -40,6 +41,44 @@ defmodule LiveViewNative.UI.ScreenManager do
     * `pop/1` switches back to the newest screen in the history and
       removes it from the history. On an empty history it returns
       `{:error, :empty_history}` and changes nothing.
+
+  ### Transitions
+
+  Every navigation has a transition, a `LiveViewNative.UI.Transition`
+  struct (`NoTransition`, `FadeTransition`, `SlideTransition` or
+  `SwapTransition`, each with a `duration`). It is plain data: the
+  manager only records it, and `transition/1` returns the one of the last
+  successful navigation (`nil` after `new/1` and `add/2`).
+
+    * `new/1` takes `transition:`, the default of `push/3` and
+      `switch_to/3`. `new/0` uses `%NoTransition{}`, so nothing moves
+      unless a transition is chosen. `default_transition/1` reads it.
+    * `push/3` and `switch_to/3` take `transition:` to override the
+      default for one call. `push/3` records the transition with the
+      history entry, and `switch_to/3` clears the recorded transitions
+      together with the history.
+    * `pop/2` takes `transition:`. Without it, `pop/1` and `pop/2` play
+      `LiveViewNative.UI.Transition.reverse/1` of the transition recorded
+      by the `push/3` of that step, so a slide to the left comes back to
+      the right.
+    * `dispatch_event/3` uses the default for `{:push, …}` and
+      `{:switch_to, …}`, and the reversed recorded transition for
+      `{:pop, …}`.
+
+      alias LiveViewNative.UI.Transition.SlideTransition
+
+      manager = ScreenManager.new(transition: SlideTransition.new(direction: :left))
+      # … add screens …
+      manager = ScreenManager.push(manager, :list)
+      ScreenManager.transition(manager)
+      #=> %SlideTransition{direction: :left, duration: 400}
+      {:ok, manager} = ScreenManager.pop(manager)
+      ScreenManager.transition(manager)
+      #=> %SlideTransition{direction: :right, duration: 400}
+
+  The transition never changes when or in which order the callbacks run
+  (see "Callbacks"). `LiveViewNative.UI.ScreenHost` renders it as CSS
+  classes on the Web.
 
   A name may appear more than once in the history (a → b → a). Each pop
   goes back exactly one step. There is one state per screen name. A
@@ -121,7 +160,8 @@ defmodule LiveViewNative.UI.ScreenManager do
   screen name, an unknown screen name (the message lists the added
   names), a switch to the current screen, an unknown option, a
   `:return_focus` that is neither a string nor `nil`, and a non-atom name
-  given to `has_screen?/2` or `mounted?/2`. An exception raised by a screen
+  given to `has_screen?/2` or `mounted?/2`, and a `:transition` that is not
+  a valid `LiveViewNative.UI.Transition` struct. An exception raised by a screen
   callback propagates unchanged. Because the module is pure, the manager
   the caller holds is unchanged in every error case.
 
@@ -133,6 +173,13 @@ defmodule LiveViewNative.UI.ScreenManager do
   The callback order is `LiveViewNative.UI.Screen`'s, where the leaving
   screen goes first in each phase. Kivy's `ScreenManager` keeps no
   history; `push/3` and `pop/1` are an addition.
+
+  Transitions are visual only. Kivy fires `on_leave` and `on_enter` after
+  the animation; here all four callbacks run synchronously in `push/3`,
+  `switch_to/3` and `pop/2`, before the browser starts the animation, so
+  focus and the announcement of the new screen never wait for it. Only
+  the entering screen animates, because the host keeps one screen in the
+  page. "Back" plays the reversed transition, which Kivy does not do.
 
   ## Accessibility
 
@@ -146,30 +193,43 @@ defmodule LiveViewNative.UI.ScreenManager do
   such as "back" are bound by the host (R-014); because `pop/1` does not
   raise on an empty history, such a hotkey pressed on the first screen
   cannot crash the host.
+
+  A transition never delays a callback, the focus move or the
+  announcement, adds no key handler, and is recorded as data only, so a
+  key pressed during an animation is handled like any other (WCAG 2.1.1,
+  2.4.3, 4.1.3).
   """
 
-  alias LiveViewNative.UI.{Event, Screen}
+  alias LiveViewNative.UI.{Event, Screen, Transition}
+  alias LiveViewNative.UI.Transition.NoTransition
 
-  @push_opts [:return_focus]
-  @switch_to_opts []
+  @new_opts [:transition]
+  @push_opts [:return_focus, :transition]
+  @switch_to_opts [:transition]
+  @pop_opts [:transition]
 
   defstruct screens: %{},
             order: [],
             current: nil,
             history: [],
             return_focus: nil,
-            navigations: 0
+            navigations: 0,
+            default_transition: %NoTransition{},
+            transition: nil
 
-  # `history` is kept newest first as `{name, return_focus}` entries;
+  # `history` is kept newest first as `{name, return_focus, transition}`
+  # entries, where `transition` is the one the push of that step played;
   # `history/1` returns the names oldest first.
   @typedoc "A screen manager. Use the functions of this module to read it."
   @opaque t :: %__MODULE__{
             screens: %{atom() => Screen.t()},
             order: [atom()],
             current: atom() | nil,
-            history: [{atom(), String.t() | nil}],
+            history: [{atom(), String.t() | nil, Transition.t()}],
             return_focus: String.t() | nil,
-            navigations: non_neg_integer()
+            navigations: non_neg_integer(),
+            default_transition: Transition.t(),
+            transition: Transition.t() | nil
           }
 
   @doc """
@@ -181,9 +241,27 @@ defmodule LiveViewNative.UI.ScreenManager do
       iex> LiveViewNative.UI.ScreenManager.history(manager)
       []
 
+  Options:
+
+    * `:transition` - the default transition of `push/3` and
+      `switch_to/3`, a `LiveViewNative.UI.Transition` struct. Defaults to
+      `%LiveViewNative.UI.Transition.NoTransition{}`.
+
+  Raises `ArgumentError` for an unknown option and for a `:transition`
+  that is not a valid transition struct.
   """
-  @spec new() :: t()
-  def new, do: %__MODULE__{}
+  @spec new(keyword()) :: t()
+  def new(opts \\ []) do
+    check_opts!("new/1", opts, @new_opts)
+
+    case Keyword.fetch(opts, :transition) do
+      {:ok, transition} ->
+        %__MODULE__{default_transition: check_transition!("new/1", transition)}
+
+      :error ->
+        %__MODULE__{}
+    end
+  end
 
   @doc """
   Adds a screen built with `LiveViewNative.UI.Screen.new/2`.
@@ -220,7 +298,7 @@ defmodule LiveViewNative.UI.ScreenManager do
 
     # Adding a screen is not a navigation: the counter stays, and the
     # return focus of an earlier pop is dropped (docs/adr/R-063.md).
-    manager = %{manager | order: manager.order ++ [name], return_focus: nil}
+    manager = %{manager | order: manager.order ++ [name], return_focus: nil, transition: nil}
 
     if manager.current == nil do
       {nil, screen} = Screen.switch(nil, Screen.ensure_mounted(screen))
@@ -242,22 +320,29 @@ defmodule LiveViewNative.UI.ScreenManager do
   Makes the screen named `name` current and clears the history.
 
   Runs `LiveViewNative.UI.Screen.switch/2` from the current screen to the
-  target and stores both returned structs. No options are accepted yet;
-  `opts` is reserved for transitions (R-016).
+  target and stores both returned structs.
 
       manager = LiveViewNative.UI.ScreenManager.switch_to(manager, :settings)
 
+  Options:
+
+    * `:transition` - the transition of this navigation, a
+      `LiveViewNative.UI.Transition` struct. Defaults to the manager's
+      default (see `new/1`). Read it afterwards with `transition/1`.
+
   Raises `ArgumentError` for an unknown screen name (the message lists the
-  added screens), for a switch to the current screen and for an unknown
-  option. Errors raised by screen callbacks propagate unchanged.
+  added screens), for a switch to the current screen, for an unknown
+  option and for an invalid `:transition`. Errors raised by screen
+  callbacks propagate unchanged.
   """
   @spec switch_to(t(), atom(), keyword()) :: t()
   def switch_to(manager, name, opts \\ [])
 
   def switch_to(%__MODULE__{} = manager, name, opts) do
-    check_opts!(:switch_to, opts, @switch_to_opts)
+    check_opts!("switch_to/3", opts, @switch_to_opts)
+    transition = effective_transition!("switch_to/3", opts, manager.default_transition)
     target = fetch_screen!(manager, "switch_to/3", name)
-    %{navigate(manager, target) | history: []}
+    %{navigate(manager, target) | history: [], transition: transition}
   end
 
   def switch_to(manager, _name, _opts), do: raise_manager!(:switch_to, 3, manager)
@@ -277,6 +362,10 @@ defmodule LiveViewNative.UI.ScreenManager do
     * `:return_focus` - the id of the widget to focus when `pop/1` comes
       back to the current screen, or `nil` (the default). Read it after
       that pop with `return_focus/1`.
+    * `:transition` - the transition of this navigation, a
+      `LiveViewNative.UI.Transition` struct. Defaults to the manager's
+      default (see `new/1`). It is recorded with the history entry, and
+      `pop/1` plays its `LiveViewNative.UI.Transition.reverse/1`.
 
   Raises `ArgumentError` in the same cases as `switch_to/3`, and when
   `:return_focus` is neither a string nor `nil`.
@@ -285,7 +374,7 @@ defmodule LiveViewNative.UI.ScreenManager do
   def push(manager, name, opts \\ [])
 
   def push(%__MODULE__{} = manager, name, opts) do
-    check_opts!(:push, opts, @push_opts)
+    check_opts!("push/3", opts, @push_opts)
     return_focus = Keyword.get(opts, :return_focus)
 
     unless is_nil(return_focus) or is_binary(return_focus) do
@@ -293,10 +382,16 @@ defmodule LiveViewNative.UI.ScreenManager do
             "push/3 expects :return_focus to be a string or nil, got: #{inspect(return_focus)}"
     end
 
+    transition = effective_transition!("push/3", opts, manager.default_transition)
     target = fetch_screen!(manager, "push/3", name)
     previous = manager.current
     manager = navigate(manager, target)
-    %{manager | history: [{previous, return_focus} | manager.history]}
+
+    %{
+      manager
+      | history: [{previous, return_focus, transition} | manager.history],
+        transition: transition
+    }
   end
 
   def push(manager, _name, _opts), do: raise_manager!(:push, 3, manager)
@@ -306,24 +401,57 @@ defmodule LiveViewNative.UI.ScreenManager do
   switches to that screen.
 
   Returns `{:ok, manager}`, or `{:error, :empty_history}` when there is no
-  history. In that case no callback runs. After a successful pop,
-  `return_focus/1` returns the `:return_focus` given to the `push/3` that
-  recorded this step.
+  history. In that case no callback runs and the manager is unchanged,
+  including `transition/1`. After a successful pop, `return_focus/1`
+  returns the `:return_focus` given to the `push/3` that recorded this
+  step.
 
       iex> LiveViewNative.UI.ScreenManager.pop(LiveViewNative.UI.ScreenManager.new())
       {:error, :empty_history}
 
+  Options:
+
+    * `:transition` - the transition of this navigation, a
+      `LiveViewNative.UI.Transition` struct. Defaults to
+      `LiveViewNative.UI.Transition.reverse/1` of the transition the
+      `push/3` of this step played, so "back" plays the forward motion in
+      reverse.
+
+  Options are checked before the history, so an unknown option or an
+  invalid `:transition` raises `ArgumentError` even on an empty history.
   Errors raised by screen callbacks propagate unchanged.
   """
-  @spec pop(t()) :: {:ok, t()} | {:error, :empty_history}
-  def pop(%__MODULE__{history: []}), do: {:error, :empty_history}
+  @spec pop(t(), keyword()) :: {:ok, t()} | {:error, :empty_history}
+  def pop(manager, opts \\ [])
 
-  def pop(%__MODULE__{history: [{name, return_focus} | rest]} = manager) do
-    target = Map.fetch!(manager.screens, name)
-    {:ok, %{navigate(manager, target) | history: rest, return_focus: return_focus}}
+  def pop(%__MODULE__{} = manager, opts) do
+    check_opts!("pop/2", opts, @pop_opts)
+
+    override =
+      case Keyword.fetch(opts, :transition) do
+        {:ok, transition} -> check_transition!("pop/2", transition)
+        :error -> nil
+      end
+
+    case manager.history do
+      [] ->
+        {:error, :empty_history}
+
+      [{name, return_focus, recorded} | rest] ->
+        transition = override || Transition.reverse(recorded)
+        target = Map.fetch!(manager.screens, name)
+
+        {:ok,
+         %{
+           navigate(manager, target)
+           | history: rest,
+             return_focus: return_focus,
+             transition: transition
+         }}
+    end
   end
 
-  def pop(manager), do: raise_manager!(:pop, 1, manager)
+  def pop(manager, opts), do: raise_manager!(:pop, if(opts == [], do: 1, else: 2), manager)
 
   @doc """
   Routes `event` to the current screen's `handle_event/3`, stores the
@@ -474,11 +602,42 @@ defmodule LiveViewNative.UI.ScreenManager do
   def navigations(%__MODULE__{navigations: navigations}), do: navigations
   def navigations(manager), do: raise_manager!(:navigations, 1, manager)
 
+  @doc """
+  Returns the transition of the last successful navigation, or `nil`.
+
+  It is the `:transition` given to `push/3`, `switch_to/3` or `pop/2`, or
+  the default that applied: the manager's default for `push/3` and
+  `switch_to/3`, and the reversed transition of the step for `pop/1`. It
+  is `nil` after `new/1` and `add/2`, and a pop on an empty history leaves
+  it unchanged. `LiveViewNative.UI.ScreenHost` renders it as CSS classes.
+
+      iex> LiveViewNative.UI.ScreenManager.transition(LiveViewNative.UI.ScreenManager.new())
+      nil
+
+  """
+  @spec transition(t()) :: Transition.t() | nil
+  def transition(%__MODULE__{transition: transition}), do: transition
+  def transition(manager), do: raise_manager!(:transition, 1, manager)
+
+  @doc """
+  Returns the manager's default transition, the one `push/3` and
+  `switch_to/3` use when they get no `:transition` option.
+
+      iex> LiveViewNative.UI.ScreenManager.default_transition(LiveViewNative.UI.ScreenManager.new())
+      %LiveViewNative.UI.Transition.NoTransition{duration: 0}
+
+  """
+  @spec default_transition(t()) :: Transition.t()
+  def default_transition(%__MODULE__{default_transition: transition}), do: transition
+  def default_transition(manager), do: raise_manager!(:default_transition, 1, manager)
+
   # Private helpers
 
-  defp check_opts!(fun, opts, allowed) do
+  # `fun_arity` is a string such as "push/3", used in the message.
+  defp check_opts!(fun_arity, opts, allowed) do
     unless is_list(opts) and Keyword.keyword?(opts) do
-      raise ArgumentError, "#{fun}/3 expects a keyword list of options, got: #{inspect(opts)}"
+      raise ArgumentError,
+            "#{fun_arity} expects a keyword list of options, got: #{inspect(opts)}"
     end
 
     case Keyword.keys(opts) -- allowed do
@@ -487,8 +646,26 @@ defmodule LiveViewNative.UI.ScreenManager do
 
       [key | _] ->
         raise ArgumentError,
-              "#{fun}/3 got the unknown option #{inspect(key)}, allowed options are: " <>
+              "#{fun_arity} got the unknown option #{inspect(key)}, allowed options are: " <>
                 inspect(allowed)
+    end
+  end
+
+  defp effective_transition!(fun_arity, opts, default) do
+    case Keyword.fetch(opts, :transition) do
+      {:ok, transition} -> check_transition!(fun_arity, transition)
+      :error -> default
+    end
+  end
+
+  defp check_transition!(fun_arity, transition) do
+    if Transition.transition?(transition) do
+      transition
+    else
+      raise ArgumentError,
+            "#{fun_arity} expects :transition to be a LiveViewNative.UI.Transition struct " <>
+              "(NoTransition, FadeTransition, SlideTransition or SwapTransition) with valid " <>
+              "fields, got: #{inspect(transition)}"
     end
   end
 
@@ -514,8 +691,9 @@ defmodule LiveViewNative.UI.ScreenManager do
   # Mounts `target` if needed, switches from the current screen to it,
   # drops the screen just left if it has `retain: false`, and stores both
   # structs (docs/adr/R-015.md, Decision 3). Counts the navigation and
-  # clears the return focus. The caller sets the history, and `pop/1` sets
-  # the return focus again. A switch to the current screen still raises in
+  # clears the return focus. The caller sets the history and the
+  # transition, and `pop/2` sets the return focus again. The transition is
+  # visual only: it does not delay or reorder any callback. A switch to the current screen still raises in
   # `Screen.switch/2` before any callback: the current screen is always
   # mounted, so `ensure_mounted/1` runs nothing for it.
   defp navigate(manager, target) do

@@ -30,6 +30,31 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined` and `lvn-hotkey`.
 
+  ### Screen transitions
+
+  `LiveViewNative.UI.ScreenHost` adds the classes of
+  `transition_classes/1` and the style of `transition_style/1` to its
+  screen container, `<div class="lvn-screen" id="lvn-screen" …>`, after
+  each navigation (see `docs/adr/R-016.md`):
+
+  | Transition | Classes | Style |
+  |---|---|---|
+  | `NoTransition` | none | none |
+  | `FadeTransition` | `lvn-transition lvn-transition--fade` | `--lvn-transition-duration:<n>ms` |
+  | `SlideTransition` | `lvn-transition lvn-transition--slide-<left\\|right\\|up\\|down>` | `--lvn-transition-duration:<n>ms` |
+  | `SwapTransition` | `lvn-transition lvn-transition--swap` | `--lvn-transition-duration:<n>ms` |
+
+  A transition with `duration: 0` gets neither classes nor style, like
+  `NoTransition`. The class names `lvn-transition`,
+  `lvn-transition--fade`, `lvn-transition--slide-left`,
+  `lvn-transition--slide-right`, `lvn-transition--slide-up`,
+  `lvn-transition--slide-down`, `lvn-transition--swap` and the custom
+  property `--lvn-transition-duration` are part of the stable contract.
+  The stylesheet animates only `opacity` and `transform`, ends every
+  animation at `opacity: 1; transform: none`, styles every transition
+  rule under `.lvn-app`, and so turns all of them off with
+  `prefers-reduced-motion: reduce`.
+
     * **Attributes** come in a fixed order, `id`, `class`, `type`,
       `disabled`, `style`, `aria-keyshortcuts`, `phx-click`,
       `phx-value-lvn_widget`, `phx-value-lvn_event`, each only when
@@ -146,6 +171,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       key handler attribute is emitted. The key press itself is handled by
       the `LvnHotkeys` hook in `priv/static/live_view_native_ui.js`, see
       `LiveViewNative.UI.App`.
+    * **Screen transitions (2.2.2, 2.3.1, 2.3.3, 1.4.10).** The transition
+      classes animate only `opacity` and `transform`, once per navigation,
+      for at most 5000 ms, and end at full opacity with no transform, so
+      contrast, focus outlines and layout after the animation are those of
+      the screen without a transition. They add no ARIA attribute, so
+      nothing is hidden from screen readers. With
+      `prefers-reduced-motion: reduce` the stylesheet turns them off.
     * **Focus visible, contrast, not color alone, resize and reflow (2.4.7,
       1.4.3, 1.4.11, 1.4.1, 1.4.4, 1.4.10).** The stylesheet gives buttons a
       2px focus outline, colors with at least 4.5:1 for text and 3:1 for
@@ -171,13 +203,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * Decorative widgets (`aria-hidden`): R-020 to R-034. None of the four
       core widgets is decorative.
     * A reusable check: `LiveViewNative.UI.Test.assert_accessible/1`. Dark
-      mode and themes: R-016 and Phase 3.
+      mode and themes: R-029.
   """
 
   @behaviour LiveViewNative.UI.Renderer
 
-  alias LiveViewNative.UI.{Diff, Widget, WidgetDef, Widgets}
+  alias LiveViewNative.UI.{Diff, Transition, Widget, WidgetDef, Widgets}
   alias LiveViewNative.UI.Action.Keymap
+  alias LiveViewNative.UI.Transition.{FadeTransition, SlideTransition, SwapTransition}
 
   defstruct tree: nil, html: "", keymap: nil
 
@@ -352,6 +385,65 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   """
   @spec stylesheet_path() :: String.t()
   def stylesheet_path, do: Application.app_dir(:live_view_native, @stylesheet)
+
+  @doc """
+  Returns the CSS class names for a screen transition, in order.
+
+      iex> alias LiveViewNative.UI.HTMLRenderer
+      iex> alias LiveViewNative.UI.Transition.{NoTransition, SlideTransition}
+      iex> HTMLRenderer.transition_classes(SlideTransition.new(direction: :up))
+      ["lvn-transition", "lvn-transition--slide-up"]
+      iex> HTMLRenderer.transition_classes(NoTransition.new())
+      []
+
+  A transition with `duration: 0` returns `[]`, because it must not
+  animate. See "Screen transitions" in the module documentation.
+
+  Raises `ArgumentError` when `transition` is not a valid
+  `LiveViewNative.UI.Transition` struct.
+  """
+  @spec transition_classes(Transition.t()) :: [String.t()]
+  def transition_classes(transition) do
+    case check_transition!("transition_classes/1", transition) do
+      %{duration: 0} -> []
+      %FadeTransition{} -> ["lvn-transition", "lvn-transition--fade"]
+      %SlideTransition{direction: d} -> ["lvn-transition", "lvn-transition--slide-#{d}"]
+      %SwapTransition{} -> ["lvn-transition", "lvn-transition--swap"]
+    end
+  end
+
+  @doc """
+  Returns the inline style that sets a screen transition's duration, or
+  `nil` when it needs none.
+
+      iex> alias LiveViewNative.UI.HTMLRenderer
+      iex> alias LiveViewNative.UI.Transition.FadeTransition
+      iex> HTMLRenderer.transition_style(FadeTransition.new(duration: 250))
+      "--lvn-transition-duration:250ms"
+      iex> HTMLRenderer.transition_style(FadeTransition.new(duration: 0))
+      nil
+
+  Returns `nil` for `NoTransition` and for a `duration` of `0`. Raises
+  `ArgumentError` when `transition` is not a valid
+  `LiveViewNative.UI.Transition` struct.
+  """
+  @spec transition_style(Transition.t()) :: String.t() | nil
+  def transition_style(transition) do
+    case check_transition!("transition_style/1", transition) do
+      %{duration: 0} -> nil
+      %{duration: duration} -> "--lvn-transition-duration:#{duration}ms"
+    end
+  end
+
+  defp check_transition!(fun_arity, transition) do
+    if Transition.transition?(transition) do
+      transition
+    else
+      raise ArgumentError,
+            "#{inspect(__MODULE__)}.#{fun_arity} expects a LiveViewNative.UI.Transition " <>
+              "struct with valid fields, got: #{inspect(transition)}"
+    end
+  end
 
   # Options and validation
 

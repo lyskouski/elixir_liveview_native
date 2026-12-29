@@ -1,6 +1,7 @@
 // Browser hooks for LiveViewNative.UI.App: web hotkeys (`LvnHotkeys`,
 // docs/adr/R-061.md) and focus on screen switches (`LvnScreen`,
-// docs/adr/R-063.md).
+// docs/adr/R-063.md), which also replays screen transitions
+// (docs/adr/R-016.md).
 //
 // An ES module with no imports and no dependencies. Register both hooks in
 // your LiveSocket:
@@ -217,7 +218,8 @@ export const LvnHotkeys = {
 /**
  * Returns true when the user asked the system for reduced motion. `win` is
  * a Window-like object; a missing `matchMedia` counts as no preference.
- * Screen transitions (R-016) use it; focus never depends on it.
+ * `LvnScreen` uses it to skip replaying a screen transition (R-016);
+ * focus never depends on it.
  */
 export function prefersReducedMotion(win) {
   return !!(
@@ -240,6 +242,29 @@ export function focusTarget(container) {
     if (el && el !== container && container.contains(el) && !isDisabled(el)) return el
   }
   return container
+}
+
+const TRANSITION = "lvn-transition"
+
+/**
+ * Replays the screen transition of `el` (docs/adr/R-016.md). A CSS
+ * animation starts only when its class is added, and LiveView keeps the
+ * same container across switches, so two navigations in a row with the
+ * same transition would not animate again. Removes the `lvn-transition`
+ * classes, forces a style flush and adds them back. Returns true when it
+ * restarted, false when `el` has no transition class (nothing is touched).
+ * Adds no listener: nothing waits for the animation to end.
+ */
+export function restartTransition(el) {
+  if (!el || !el.classList) return false
+  const names = Array.from(el.classList).filter(
+    (c) => c === TRANSITION || c.startsWith(TRANSITION + "--")
+  )
+  if (names.length === 0) return false
+  el.classList.remove(...names)
+  void el.offsetWidth // forces a style flush so the re-added classes start a new animation
+  el.classList.add(...names)
+  return true
 }
 
 export const LvnScreen = {
@@ -267,7 +292,9 @@ export const LvnScreen = {
       this.resync = false
       return
     }
+    // Focus first and synchronously; never wait for the animation (R-063).
     focusTarget(this.el).focus()
+    if (!prefersReducedMotion(globalThis.window)) restartTransition(this.el)
   }
 }
 

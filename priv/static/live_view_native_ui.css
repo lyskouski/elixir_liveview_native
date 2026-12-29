@@ -109,9 +109,120 @@
 }
 
 /*
+ * Screen transitions (docs/adr/R-016.md). `LiveViewNative.UI.ScreenHost`
+ * adds these classes to `.lvn-screen` after a navigation, and the
+ * `LvnScreen` hook replays the animation once per navigation. Only the
+ * entering screen animates. The keyframes change only `opacity` and
+ * `transform` and end at `opacity: 1; transform: none` with no fill mode,
+ * so contrast, focus outlines and layout after the animation are those of
+ * the screen without a transition. Every rule is under `.lvn-app`, so the
+ * reduced-motion rule below turns them off.
+ */
+.lvn-app .lvn-transition {
+  animation-duration: var(--lvn-transition-duration, 400ms);
+  animation-timing-function: ease-out;
+}
+
+.lvn-app .lvn-transition--fade {
+  animation-name: lvn-transition-fade;
+  animation-duration: var(--lvn-transition-duration, 400ms);
+}
+
+.lvn-app .lvn-transition--slide-left {
+  animation-name: lvn-transition-slide-left;
+  animation-duration: var(--lvn-transition-duration, 400ms);
+}
+
+.lvn-app .lvn-transition--slide-right {
+  animation-name: lvn-transition-slide-right;
+  animation-duration: var(--lvn-transition-duration, 400ms);
+}
+
+.lvn-app .lvn-transition--slide-up {
+  animation-name: lvn-transition-slide-up;
+  animation-duration: var(--lvn-transition-duration, 400ms);
+}
+
+.lvn-app .lvn-transition--slide-down {
+  animation-name: lvn-transition-slide-down;
+  animation-duration: var(--lvn-transition-duration, 400ms);
+}
+
+.lvn-app .lvn-transition--swap {
+  animation-name: lvn-transition-swap;
+  animation-duration: var(--lvn-transition-duration, 400ms);
+}
+
+/* Opacity rises once from 0 to 1 with no intermediate stop: no flashing. */
+@keyframes lvn-transition-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* `:left` means the new screen moves toward the left: it enters from the right. */
+@keyframes lvn-transition-slide-left {
+  from {
+    opacity: 0;
+    transform: translateX(2rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lvn-transition-slide-right {
+  from {
+    opacity: 0;
+    transform: translateX(-2rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lvn-transition-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(2rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lvn-transition-slide-down {
+  from {
+    opacity: 0;
+    transform: translateY(-2rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lvn-transition-swap {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/*
  * Reduced motion: no animation or transition anywhere in an App. Screen
- * transitions (R-016) must be styled under `.lvn-app` so that this rule
- * turns them off.
+ * transitions are styled under `.lvn-app`, so this rule turns them off.
  */
 @media (prefers-reduced-motion: reduce) {
   .lvn-app,

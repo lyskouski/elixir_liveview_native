@@ -7,7 +7,8 @@ import {test, describe} from "node:test"
 import assert from "node:assert/strict"
 import {loadHooks} from "./load_module.mjs"
 
-const {Hooks, LvnScreen, focusTarget, prefersReducedMotion} = await loadHooks()
+const {Hooks, LvnScreen, focusTarget, prefersReducedMotion, restartTransition} =
+  await loadHooks()
 
 // Fakes
 
@@ -284,6 +285,171 @@ describe("LvnScreen (2.4.3)", () => {
     container.setAttribute("data-lvn-nav", "1")
     h.updated()
     assert.equal(container.focusCalls, 1)
+  })
+})
+
+// Screen transitions (docs/adr/R-016.md)
+
+// A screen container with a `classList`, an `offsetWidth` getter, and a log
+// of `focus`, `remove`, `offsetWidth` and `add` in call order.
+function transitionTree(classes, attrs = {}) {
+  const tree = screenTree(attrs)
+  const {container} = tree
+  const log = []
+  const list = [...classes]
+  const originalFocus = container.focus
+  container.focus = function () {
+    log.push("focus")
+    return originalFocus.call(this)
+  }
+  container.classList = {
+    [Symbol.iterator]() {
+      return list[Symbol.iterator]()
+    },
+    contains(name) {
+      return list.includes(name)
+    },
+    add(...names) {
+      log.push(["add", ...names])
+      for (const n of names) if (!list.includes(n)) list.push(n)
+    },
+    remove(...names) {
+      log.push(["remove", ...names])
+      for (const n of names) {
+        const i = list.indexOf(n)
+        if (i >= 0) list.splice(i, 1)
+      }
+    }
+  }
+  Object.defineProperty(container, "offsetWidth", {
+    get() {
+      log.push("offsetWidth")
+      return 100
+    }
+  })
+  return {...tree, log, list}
+}
+
+const FADE = ["lvn-screen", "lvn-transition", "lvn-transition--fade"]
+const steps = (log) => log.map((entry) => (Array.isArray(entry) ? entry[0] : entry))
+
+describe("restartTransition", () => {
+  test("removes the transition classes, forces a style flush and adds them back", () => {
+    const {container, log, list} = transitionTree(FADE)
+    assert.equal(restartTransition(container), true)
+    assert.deepEqual(log, [
+      ["remove", "lvn-transition", "lvn-transition--fade"],
+      "offsetWidth",
+      ["add", "lvn-transition", "lvn-transition--fade"]
+    ])
+    assert.deepEqual([...list].sort(), [...FADE].sort())
+  })
+
+  test("returns false and touches nothing without a transition class", () => {
+    const {container, log} = transitionTree(["lvn-screen"])
+    assert.equal(restartTransition(container), false)
+    assert.deepEqual(log, [])
+  })
+
+  test("returns false for an element without classList", () => {
+    const {container} = screenTree()
+    assert.equal(restartTransition(container), false)
+  })
+})
+
+describe("LvnScreen transitions (2.4.3, 2.3.3)", () => {
+  test("on a data-lvn-nav change, focus() runs once and first, then the animation restarts", () => {
+    const win = matchMediaWindow(false)
+    withWindow(win, () => {
+      const {container, log} = transitionTree(FADE)
+      const h = hook(container)
+      h.mounted()
+      container.setAttribute("data-lvn-nav", "1")
+      h.updated()
+      assert.deepEqual(steps(log), ["focus", "remove", "offsetWidth", "add"])
+      assert.equal(container.focusCalls, 1)
+      assert.deepEqual(container.listeners, [])
+    })
+  })
+
+  test("with reduced motion, focus() runs once and the animation is not restarted", () => {
+    const win = matchMediaWindow(true)
+    withWindow(win, () => {
+      const {container, log} = transitionTree(FADE)
+      const h = hook(container)
+      h.mounted()
+      container.setAttribute("data-lvn-nav", "1")
+      h.updated()
+      assert.deepEqual(steps(log), ["focus"])
+      assert.equal(container.focusCalls, 1)
+      assert.deepEqual(container.listeners, [])
+    })
+  })
+
+  test("no animationend or transitionend listener is added, with and without reduced motion", () => {
+    for (const reduce of [true, false]) {
+      withWindow(matchMediaWindow(reduce), () => {
+        const {container, open} = transitionTree(FADE, {"data-lvn-focus": "open"})
+        const h = hook(container)
+        h.mounted()
+        container.setAttribute("data-lvn-nav", "1")
+        h.updated()
+        assert.equal(open.focusCalls, 1, `reduce=${reduce}`)
+        assert.deepEqual(container.listeners, [], `reduce=${reduce}`)
+        assert.deepEqual(open.listeners, [], `reduce=${reduce}`)
+      })
+    }
+  })
+
+  test("mounted(), reconnected() and an unchanged data-lvn-nav never restart the animation", () => {
+    withWindow(matchMediaWindow(false), () => {
+      const {container, log} = transitionTree(FADE, {"data-lvn-nav": "2"})
+      const h = hook(container)
+      h.mounted()
+      h.updated()
+      h.disconnected()
+      h.reconnected()
+      h.updated()
+      assert.deepEqual(log, [])
+    })
+  })
+
+  test("the first update after disconnected() does not restart the animation", () => {
+    withWindow(matchMediaWindow(false), () => {
+      const {container, log} = transitionTree(FADE, {"data-lvn-nav": "3"})
+      const h = hook(container)
+      h.mounted()
+      h.disconnected()
+      container.setAttribute("data-lvn-nav", "0")
+      h.updated()
+      assert.deepEqual(log, [])
+
+      container.setAttribute("data-lvn-nav", "1")
+      h.updated()
+      assert.deepEqual(steps(log), ["focus", "remove", "offsetWidth", "add"])
+    })
+  })
+
+  test("two navigations in a row with the same transition restart it each time", () => {
+    withWindow(matchMediaWindow(false), () => {
+      const {container, log} = transitionTree(FADE)
+      const h = hook(container)
+      h.mounted()
+      container.setAttribute("data-lvn-nav", "1")
+      h.updated()
+      container.setAttribute("data-lvn-nav", "2")
+      h.updated()
+      assert.deepEqual(steps(log), [
+        "focus",
+        "remove",
+        "offsetWidth",
+        "add",
+        "focus",
+        "remove",
+        "offsetWidth",
+        "add"
+      ])
+    })
   })
 })
 
