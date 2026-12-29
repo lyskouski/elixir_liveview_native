@@ -125,11 +125,21 @@ defmodule LiveViewNative.UI.ScreenManager do
       manager = LiveViewNative.UI.ScreenManager.add(LiveViewNative.UI.ScreenManager.new(), login)
 
   Raises `ArgumentError` when `screen` is not a
-  `%LiveViewNative.UI.Screen{}` or when a screen with the same name was
-  already added.
+  `%LiveViewNative.UI.Screen{}`, when its name is not an atom other than
+  `nil`, `true` or `false` (possible only for a hand-built struct), or when
+  a screen with the same name was already added.
   """
   @spec add(t(), Screen.t()) :: t()
   def add(%__MODULE__{} = manager, %Screen{name: name} = screen) do
+    # `use LiveViewNative.UI.Screen` already rejects these names; a
+    # hand-built struct could still carry one. A `nil` name would make the
+    # manager look empty while it holds a screen.
+    unless is_atom(name) and not is_nil(name) and not is_boolean(name) do
+      raise ArgumentError,
+            "add/2 expects a screen whose name is an atom other than nil, true or false, " <>
+              "got: #{inspect(name)} (#{inspect(screen.module)})"
+    end
+
     if Map.has_key?(manager.screens, name) do
       raise ArgumentError,
             "add/2 got a second screen named #{inspect(name)} (#{inspect(screen.module)}), " <>

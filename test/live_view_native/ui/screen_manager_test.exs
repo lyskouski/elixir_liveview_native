@@ -108,6 +108,23 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
       assert error.message =~ "Screens.OtherA"
     end
 
+    test "raises for a hand-built screen whose name is not a usable atom" do
+      screen = new!(Screens.Plain)
+      callbacks()
+
+      for bad <- [nil, true, false, "plain"] do
+        error =
+          assert_raise ArgumentError, fn ->
+            ScreenManager.add(ScreenManager.new(), %{screen | name: bad})
+          end
+
+        assert error.message =~ "add/2 expects a screen whose name is an atom"
+        assert error.message =~ inspect(bad)
+      end
+
+      assert callbacks() == []
+    end
+
     test "raises for a value that is not a %Screen{}" do
       manager = ScreenManager.new()
 
