@@ -49,6 +49,13 @@ defmodule LiveViewNative.UI.ScreenHost do
       `SwapTransition`. Defaults to `NoTransition`, which renders no
       transition at all. Any other value, such as `:fade` or a variable,
       fails to compile.
+    * `:path` - the base URL path of the host, a literal string such as
+      `"/app"`. It gives every screen its own URL (see "Routing"). It must
+      start with `/`, must not end with `/` unless it is just `"/"`, and
+      may contain only non-empty segments of `A-Z a-z 0-9 _ - . ~`. With
+      it, every screen name must be a URL segment matching
+      `~r/\\A[a-z][a-z0-9_]*\\z/`. Without it, the host keeps one URL for
+      every screen.
 
   There is no `:title` option: the page title is the current screen's
   title.
@@ -92,6 +99,85 @@ defmodule LiveViewNative.UI.ScreenHost do
   socket unchanged and a `{:pop, screen}` request only stores the
   screen's new assigns.
 
+  ## Routing
+
+  With `:path`, each screen has a URL, so links, bookmarks, reloads and
+  the browser's back and forward buttons work (docs/adr/R-017.md):
+
+      use LiveViewNative.UI.ScreenHost,
+        screens: [MyApp.Screens.Home, MyApp.Screens.Details],
+        path: "/app"
+
+  The first screen lives at the base path (`/app`), and every other screen
+  at the base path plus its name (`/app/details`). With `path: "/"` the
+  other screens live at `/details`.
+
+  Route the base path and `base/:screen` to the same LiveView, in the
+  same `live_session`:
+
+      live "/app", MyAppWeb.ScreensLive
+      live "/app/:screen", MyAppWeb.ScreensLive
+
+  The host reads the screen from the request path, not from route params,
+  so the param name does not matter. `:path` is the full path the browser
+  shows, including any router scope. Endpoints mounted under a non-empty
+  `script_name` are not supported.
+
+  **URL to screen.** The host attaches a `:handle_params` hook and, when
+  the LiveView defines no `handle_params/3`, a pass-through one; a
+  LiveView that defines its own still gets every call, after the host's
+  hook.
+
+    * On mount (a link, a reload or a reconnect) the screen the URL names
+      becomes current with an empty history. This is a page load, not a
+      navigation: nothing animates, nothing is announced, focus does not
+      move, and `:page_title` is that screen's title. Only that screen
+      gets `on_pre_enter/1` and `on_enter/1`; a `lazy: true` first screen
+      is not mounted when the URL names another screen.
+    * Later (browser back or forward): a URL of the current screen does
+      nothing. A URL of the newest screen in the history is a pop, with
+      its reversed transition, return focus and announcement, exactly as
+      in-app "Back". Any other screen's URL is a push.
+    * An unknown URL, such as `/app/nope`, or `/app/home` for the first
+      screen, shows the first screen and replaces the URL with the base
+      path. It never raises and never creates an atom. On the first HTTP
+      request this is a redirect to the base path.
+
+  **Screen to URL.** After every navigation, whether a screen returned
+  `{:push, …}`, `{:switch_to, …}` or `{:pop, …}` or a helper such as
+  `push_screen/3` made it, the host pushes a patch to the new screen's
+  URL. A push and a switch add a browser history entry; a pop replaces
+  the current entry. A pop on an empty history pushes nothing. The patch
+  carries the path only: the query string is dropped, and screens keep
+  the params of the first mount.
+
+  Rules and limits on a routed host:
+
+    * `mount/3` cannot navigate: the URL chooses the first screen, and
+      `push_screen/3`, `switch_screen/3` and `pop_screen/2` raise
+      `ArgumentError` before the first `handle_params`. Navigate from
+      `handle_params/3` or later. `current_screen/1` returns `nil` in
+      `mount/3`.
+    * The LiveView must be mounted by the router with `live/3`;
+      `live_isolated/3` and a nested `live_render/3` raise.
+    * The server cannot see the browser's history. In-app "Back" replaces
+      the entry instead of going back, so the browser history then holds
+      the previous screen's URL twice, and the next browser back press
+      shows the same screen. Going back across a switch or several steps
+      at once is a push.
+    * A deep-linked screen starts with an empty history, so in-app "Back"
+      does nothing there, while the browser back button leaves for the
+      previous page.
+
+  Accessibility: routing renders nothing. `.lvn-app`, `#lvn-screen` and
+  `#lvn-announcer` get the same attributes as on a host without `:path`
+  after the same navigation. Browser back returns focus to the opener and
+  announces the title in the live region (WCAG 2.4.3, 4.1.3), and the
+  page title follows every URL change, including a deep link
+  (WCAG 2.4.2). The host adds no key handler, so the browser's own keys
+  (`Alt+ArrowLeft`/`Alt+ArrowRight`, `Cmd+[`/`Cmd+]`) keep working and
+  move between screens (WCAG 2.1.1, 2.1.4).
+
   ## Transitions
 
   Each navigation plays a transition (`LiveViewNative.UI.Transition`):
@@ -134,7 +220,8 @@ defmodule LiveViewNative.UI.ScreenHost do
   A host binds hotkeys the way any App does: define `keymap/1` and give a
   `Button` an `action`. For "back" use a hotkey such as
   `Alt+Shift+ArrowLeft`. `Alt+ArrowLeft` is the browser's own history
-  back key, and the browser back button is R-017.
+  back key. On a host with `:path` (see "Routing") it goes back one
+  screen; on a host without it, it leaves the page.
 
   ## Mounting
 
@@ -158,6 +245,11 @@ defmodule LiveViewNative.UI.ScreenHost do
   screen is rendered, so a screen that is not mounted never reaches the
   DOM.
 
+  On a host with `:path`, the screen shown on load is the one the URL
+  names instead of the first one, and a reconnect returns to that screen.
+  The first screen is still mounted on load unless it has `lazy: true`,
+  but gets no enter callback when the URL names another screen.
+
   ## Errors
 
   Compile time: the option checks above raise `ArgumentError`, and a
@@ -167,7 +259,9 @@ defmodule LiveViewNative.UI.ScreenHost do
   LiveView, which recovers in LiveView's usual way: a `handle_event/3`
   that returns another value (the message names the module and the
   value), an unknown screen name, a switch to the current screen, or a
-  navigation helper called on a socket without a screen manager.
+  navigation helper called on a socket without a screen manager. On a
+  host with `:path` also: a mount outside the router, and a navigation
+  helper called before the first `handle_params`. A URL never raises.
 
   ## Focus and announcements
 
@@ -266,7 +360,13 @@ defmodule LiveViewNative.UI.ScreenHost do
   alias LiveViewNative.UI.{HTMLRenderer, Screen, ScreenManager, Transition}
   alias LiveViewNative.UI.Transition.NoTransition
 
-  @allowed_opts [:screens, :widgets, :transition]
+  @allowed_opts [:screens, :widgets, :transition, :path]
+
+  # A screen name that is a safe URL segment (docs/adr/R-017.md).
+  @segment_name ~r/\A[a-z][a-z0-9_]*\z/
+
+  # The characters allowed in `:path`, besides the "/" separators.
+  @path_chars ~r/\A[A-Za-z0-9_\-.~\/]*\z/
 
   @assign :lvn_screen_manager
 
@@ -278,8 +378,10 @@ defmodule LiveViewNative.UI.ScreenHost do
   not been called first, for an unknown option, for a missing, empty or
   non-literal `:screens`, for a `:screens` item that is not a screen, for
   two screens with the same name, for a `:transition` that is not a
-  literal transition struct or `new/1` call, and for every case where
-  `use LiveViewNative.UI.App` raises.
+  literal transition struct or `new/1` call, for a `:path` that is not a
+  literal string of the form described under "Options", for a screen name
+  that is not a URL segment when `:path` is given, and for every case
+  where `use LiveViewNative.UI.App` raises.
   """
   @spec __using__(keyword()) :: Macro.t()
   defmacro __using__(opts) do
@@ -291,7 +393,7 @@ defmodule LiveViewNative.UI.ScreenHost do
               inspect(module)
     end
 
-    {screens, transition} = validate_opts!(opts, __CALLER__)
+    {screens, transition, routing} = validate_opts!(opts, __CALLER__)
     app_opts = Keyword.take(opts, [:widgets])
 
     quote do
@@ -299,6 +401,7 @@ defmodule LiveViewNative.UI.ScreenHost do
       @lvn_ui_inner_wrap {LiveViewNative.UI.ScreenHost, :__wrap_screen__}
       @lvn_ui_screen_host %{screens: unquote(screens)}
       @lvn_ui_screen_transition unquote(Macro.escape(transition))
+      @lvn_ui_screen_routing unquote(Macro.escape(routing))
       require Phoenix.LiveView
       Phoenix.LiveView.on_mount({LiveViewNative.UI.ScreenHost, :mount})
 
@@ -350,6 +453,16 @@ defmodule LiveViewNative.UI.ScreenHost do
         end
       end
 
+    # LiveView calls `handle_params/3` after the hooks on every patch, so a
+    # routed host must export it (docs/adr/R-017.md, Decision 2A).
+    handle_params =
+      if Module.get_attribute(env.module, :lvn_ui_screen_routing) != nil and
+           not Module.defines?(env.module, {:handle_params, 3}, :def) do
+        quote generated: true do
+          Kernel.def(handle_params(_params, _uri, socket), do: {:noreply, socket})
+        end
+      end
+
     quote generated: true do
       @doc false
       Kernel.def(__lvn_ui_screen_host__(), do: @lvn_ui_screen_host)
@@ -358,9 +471,13 @@ defmodule LiveViewNative.UI.ScreenHost do
       Kernel.def(__lvn_ui_screen_transition__(), do: @lvn_ui_screen_transition)
 
       @doc false
+      Kernel.def(__lvn_ui_screen_routing__(), do: @lvn_ui_screen_routing)
+
+      @doc false
       Kernel.def(widget_tree(assigns), do: LiveViewNative.UI.ScreenHost.__widget_tree__(assigns))
 
       unquote(handle_event)
+      unquote(handle_params)
     end
   end
 
@@ -372,15 +489,104 @@ defmodule LiveViewNative.UI.ScreenHost do
   def on_mount(:mount, params, _session, socket) do
     %{screens: modules} = socket.view.__lvn_ui_screen_host__()
     transition = socket.view.__lvn_ui_screen_transition__()
+    routing = routing(socket)
     params = if is_map(params), do: params, else: %{}
 
-    manager =
-      Enum.reduce(modules, ScreenManager.new(transition: transition), fn module, manager ->
-        {:ok, screen} = Screen.new(module, params)
-        ScreenManager.add(manager, screen)
-      end)
+    if routing && is_nil(socket.router) do
+      raise ArgumentError,
+            "#{inspect(socket.view)} uses :path, so it must be mounted with live/3 in the router"
+    end
 
-    {:cont, put_manager(socket, manager)}
+    # On a routed host no screen is current until the first handle_params
+    # reads the URL (docs/adr/R-017.md, Decision 1A).
+    start = if routing, do: :manual, else: :first
+
+    manager =
+      Enum.reduce(
+        modules,
+        ScreenManager.new(transition: transition, start: start),
+        fn module, manager ->
+          {:ok, screen} = Screen.new(module, params)
+          ScreenManager.add(manager, screen)
+        end
+      )
+
+    socket = put_manager(socket, manager)
+
+    if routing do
+      {:cont,
+       Phoenix.LiveView.attach_hook(
+         socket,
+         :lvn_screen_routing,
+         :handle_params,
+         &__MODULE__.__handle_params__/3
+       )}
+    else
+      {:cont, socket}
+    end
+  end
+
+  @doc false
+  # The `:handle_params` hook of a routed host (docs/adr/R-017.md,
+  # Decision 4). The first call after a mount starts the manager at the
+  # screen the URL names; later calls turn a URL change (browser back or
+  # forward) into a pop or a push. An unknown path shows the first screen
+  # and replaces the URL with the base path. Always continues, so the
+  # LiveView's own `handle_params/3` and later hooks still run.
+  @spec __handle_params__(map(), String.t(), Phoenix.LiveView.Socket.t()) ::
+          {:cont, Phoenix.LiveView.Socket.t()}
+  def __handle_params__(_params, uri, socket) do
+    routing = routing(socket)
+    manager = manager(socket)
+    resolved = resolve(routing, uri)
+
+    target =
+      case resolved do
+        {:ok, name} -> name
+        :unknown -> routing.first
+      end
+
+    socket =
+      case ScreenManager.current(manager) do
+        nil ->
+          put_manager(socket, ScreenManager.start(manager, target))
+
+        %Screen{name: ^target} ->
+          socket
+
+        %Screen{} ->
+          if List.last(ScreenManager.history(manager)) == target do
+            {:ok, manager} = ScreenManager.pop(manager)
+            put_manager(socket, manager)
+          else
+            put_manager(socket, ScreenManager.push(manager, target))
+          end
+      end
+
+    socket =
+      if resolved == :unknown,
+        do: Phoenix.LiveView.push_patch(socket, to: routing.base, replace: true),
+        else: socket
+
+    {:cont, socket}
+  end
+
+  @doc false
+  # Decides the patch that follows a navigation on a routed host
+  # (docs/adr/R-017.md, Decision 4, "Screen to URL"): `nil` without
+  # routing or when no navigation happened, otherwise the new current
+  # screen's path, replacing the browser history entry after a pop.
+  @spec __patch__(map() | nil, ScreenManager.t(), ScreenManager.t()) ::
+          nil | {String.t(), keyword()}
+  def __patch__(nil, _old, _new), do: nil
+
+  def __patch__(routing, old, new) do
+    if ScreenManager.navigations(new) == ScreenManager.navigations(old) do
+      nil
+    else
+      path = Map.fetch!(routing.paths, ScreenManager.current(new).name)
+      {path, replace: ScreenManager.last_navigation(new) == :pop}
+    end
   end
 
   @doc false
@@ -450,8 +656,10 @@ defmodule LiveViewNative.UI.ScreenHost do
   @spec __handle_event__(String.t(), LiveViewNative.UI.Event.t(), Phoenix.LiveView.Socket.t()) ::
           {:noreply, Phoenix.LiveView.Socket.t()}
   def __handle_event__(handler, event, socket) do
-    case ScreenManager.dispatch_event(manager(socket), handler, event) do
-      {:ok, manager} -> {:noreply, put_manager(socket, manager)}
+    old = manager(socket)
+
+    case ScreenManager.dispatch_event(old, handler, event) do
+      {:ok, manager} -> {:noreply, navigated(socket, old, manager)}
       {:error, :empty_history, manager} -> {:noreply, put_manager(socket, manager)}
     end
   end
@@ -471,16 +679,21 @@ defmodule LiveViewNative.UI.ScreenHost do
       `LiveViewNative.UI.Transition` struct. Defaults to the host's
       `:transition` option.
 
+  On a host with `:path` it also pushes a patch to the new screen's URL,
+  which adds a browser history entry (see "Routing").
+
   Raises `ArgumentError` for an unknown name, for the current screen's
-  name, for an unknown option, for an invalid `:transition`, and when the
-  socket does not belong to a screen host.
+  name, for an unknown option, for an invalid `:transition`, when the
+  socket does not belong to a screen host, and on a host with `:path`
+  before its first `handle_params` (for example in `mount/3`).
   """
   @spec push_screen(Phoenix.LiveView.Socket.t(), atom(), keyword()) ::
           Phoenix.LiveView.Socket.t()
   def push_screen(socket, name, opts \\ []) do
     manager = manager!(socket, :push_screen)
     opts = check_helper_opts!("push_screen/3", opts)
-    put_manager(socket, ScreenManager.push(manager, name, opts))
+    check_started!(socket, manager, "push_screen/3")
+    navigated(socket, manager, ScreenManager.push(manager, name, opts))
   end
 
   @doc """
@@ -490,7 +703,8 @@ defmodule LiveViewNative.UI.ScreenHost do
 
       def handle_info(:logged_out, socket), do: {:noreply, switch_screen(socket, :login)}
 
-  Takes the same `:transition` option as `push_screen/3`, and raises
+  Takes the same `:transition` option as `push_screen/3`, pushes a patch
+  that adds a browser history entry in the same way, and raises
   `ArgumentError` in the same cases.
   """
   @spec switch_screen(Phoenix.LiveView.Socket.t(), atom(), keyword()) ::
@@ -498,7 +712,8 @@ defmodule LiveViewNative.UI.ScreenHost do
   def switch_screen(socket, name, opts \\ []) do
     manager = manager!(socket, :switch_screen)
     opts = check_helper_opts!("switch_screen/3", opts)
-    put_manager(socket, ScreenManager.switch_to(manager, name, opts))
+    check_started!(socket, manager, "switch_screen/3")
+    navigated(socket, manager, ScreenManager.switch_to(manager, name, opts))
   end
 
   @doc """
@@ -511,18 +726,23 @@ defmodule LiveViewNative.UI.ScreenHost do
       reverse of the transition the push of this step played
       (`LiveViewNative.UI.Transition.reverse/1`).
 
-  On an empty history (the first screen) it returns the socket unchanged
-  and does not raise. Raises `ArgumentError` for an unknown option, for
-  an invalid `:transition`, and when the socket does not belong to a
-  screen host.
+  On a host with `:path` it also pushes a patch to the new screen's URL
+  that replaces the current browser history entry (see "Routing").
+
+  On an empty history (the first screen) it returns the socket unchanged,
+  pushes no patch and does not raise. Raises `ArgumentError` for an
+  unknown option, for an invalid `:transition`, when the socket does not
+  belong to a screen host, and on a host with `:path` before its first
+  `handle_params`.
   """
   @spec pop_screen(Phoenix.LiveView.Socket.t(), keyword()) :: Phoenix.LiveView.Socket.t()
   def pop_screen(socket, opts \\ []) do
     manager = manager!(socket, :pop_screen)
     opts = check_helper_opts!("pop_screen/2", opts)
+    check_started!(socket, manager, "pop_screen/2")
 
     case ScreenManager.pop(manager, opts) do
-      {:ok, manager} -> put_manager(socket, manager)
+      {:ok, new} -> navigated(socket, manager, new)
       {:error, :empty_history} -> socket
     end
   end
@@ -541,9 +761,12 @@ defmodule LiveViewNative.UI.ScreenHost do
   Returns the current screen of a screen host, with its latest assigns,
   from its socket or its assigns.
 
+  Returns `nil` on a host with `:path` before its first `handle_params`,
+  for example in `mount/3`, because the URL has not chosen a screen yet.
+
   Raises `ArgumentError` in the same cases as `manager/1`.
   """
-  @spec current_screen(Phoenix.LiveView.Socket.t() | map()) :: Screen.t()
+  @spec current_screen(Phoenix.LiveView.Socket.t() | map()) :: Screen.t() | nil
   def current_screen(socket_or_assigns) do
     socket_or_assigns |> manager!(:current_screen) |> ScreenManager.current()
   end
@@ -595,11 +818,80 @@ defmodule LiveViewNative.UI.ScreenHost do
     opts
   end
 
+  # On a routed host before the first handle_params no screen is current,
+  # so there is no title yet (docs/adr/R-017.md).
   defp put_manager(socket, manager) do
-    Phoenix.Component.assign(socket,
-      lvn_screen_manager: manager,
-      page_title: ScreenManager.current(manager).title
-    )
+    case ScreenManager.current(manager) do
+      nil ->
+        Phoenix.Component.assign(socket, lvn_screen_manager: manager)
+
+      %Screen{title: title} ->
+        Phoenix.Component.assign(socket, lvn_screen_manager: manager, page_title: title)
+    end
+  end
+
+  # Stores the manager after a navigation and, on a routed host, pushes
+  # the patch that `__patch__/3` decides.
+  defp navigated(socket, old, new) do
+    socket = put_manager(socket, new)
+
+    case __patch__(routing(socket), old, new) do
+      nil -> socket
+      {path, replace: replace} -> Phoenix.LiveView.push_patch(socket, to: path, replace: replace)
+    end
+  end
+
+  defp routing(%Phoenix.LiveView.Socket{view: view}) when is_atom(view) and not is_nil(view) do
+    if function_exported?(view, :__lvn_ui_screen_routing__, 0),
+      do: view.__lvn_ui_screen_routing__()
+  end
+
+  defp routing(_socket), do: nil
+
+  # Option 4A of docs/adr/R-017.md: on a routed host the URL chooses the
+  # first screen, so the helpers cannot navigate before it is read.
+  defp check_started!(socket, manager, fun_arity) do
+    if routing(socket) && ScreenManager.current(manager) == nil do
+      raise ArgumentError,
+            "#{fun_arity} cannot navigate before the screen host has read the URL: on a host " <>
+              "with :path the URL chooses the first screen; navigate from handle_params/3 " <>
+              "or later"
+    end
+
+    :ok
+  end
+
+  # Maps a request URI to a screen name, or `:unknown`. Only the names
+  # known at compile time are looked up, so no atom is ever created from
+  # the path. The query string is ignored.
+  defp resolve(routing, uri) do
+    case segments(uri) do
+      {:ok, segments} ->
+        base = routing.base_segments
+
+        case Enum.split(segments, length(base)) do
+          {^base, []} -> {:ok, routing.first}
+          {^base, [segment]} -> Map.fetch(routing.segments, segment) |> known()
+          _ -> :unknown
+        end
+
+      :error ->
+        :unknown
+    end
+  end
+
+  defp known({:ok, name}), do: {:ok, name}
+  defp known(:error), do: :unknown
+
+  defp segments(uri) do
+    path = URI.parse(uri).path || "/"
+
+    {:ok,
+     path
+     |> String.split("/", trim: true)
+     |> Enum.map(&URI.decode/1)}
+  rescue
+    ArgumentError -> :error
   end
 
   # Compile-time option checks
@@ -643,7 +935,79 @@ defmodule LiveViewNative.UI.ScreenHost do
         :error -> %NoTransition{}
       end
 
-    {screens, transition}
+    routing =
+      case Keyword.fetch(opts, :path) do
+        {:ok, ast} -> routing!(path!(ast), screens)
+        :error -> nil
+      end
+
+    {screens, transition, routing}
+  end
+
+  # The checks of docs/adr/R-017.md, Decision 1, in order.
+  defp path!(path) when is_binary(path) do
+    cond do
+      not String.starts_with?(path, "/") ->
+        raise ArgumentError,
+              "use LiveViewNative.UI.ScreenHost expects :path to start with \"/\", got: " <>
+                inspect(path)
+
+      path != "/" and String.ends_with?(path, "/") ->
+        raise ArgumentError,
+              "use LiveViewNative.UI.ScreenHost expects :path to have no trailing \"/\", got: " <>
+                inspect(path)
+
+      String.contains?(path, "//") or not Regex.match?(@path_chars, path) ->
+        raise ArgumentError,
+              "use LiveViewNative.UI.ScreenHost expects :path to be a plain path with " <>
+                "non-empty segments of A-Z a-z 0-9 _ - . ~ and no query or fragment, got: " <>
+                inspect(path)
+
+      true ->
+        path
+    end
+  end
+
+  defp path!(ast) do
+    raise ArgumentError,
+          "use LiveViewNative.UI.ScreenHost expects :path to be a literal string such as " <>
+            "\"/app\", got: #{Macro.to_string(ast)}"
+  end
+
+  # Builds the routing map stored in the module (docs/adr/R-017.md,
+  # Decision 1). `segments` maps the URL segment of every screen but the
+  # first to its existing atom, so a lookup never creates an atom.
+  defp routing!(base, [first_module | _] = modules) do
+    names =
+      Enum.map(modules, fn module ->
+        name = module.__screen__().name
+
+        unless Regex.match?(@segment_name, Atom.to_string(name)) do
+          raise ArgumentError,
+                "use LiveViewNative.UI.ScreenHost: with :path, every screen name must be a URL " <>
+                  "segment matching ~r/\\A[a-z][a-z0-9_]*\\z/, got #{inspect(name)} " <>
+                  "(#{inspect(module)})"
+        end
+
+        name
+      end)
+
+    first = first_module.__screen__().name
+    prefix = if base == "/", do: "", else: base
+
+    paths =
+      Map.new(names, fn
+        ^first -> {first, base}
+        name -> {name, prefix <> "/" <> Atom.to_string(name)}
+      end)
+
+    %{
+      base: base,
+      base_segments: String.split(base, "/", trim: true),
+      first: first,
+      paths: paths,
+      segments: for(name <- names, name != first, into: %{}, do: {Atom.to_string(name), name})
+    }
   end
 
   # Accepts a literal `%Module{...}` or a `Module.new(...)` call with a

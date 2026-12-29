@@ -1244,4 +1244,213 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
       assert ScreenManager.transition(manager) == %{slide | direction: :right}
     end
   end
+
+  # R-017: a manager that starts at a named screen (docs/adr/R-017.md).
+
+  # A, B and C added to a `start: :manual` manager, with all messages
+  # drained. No screen is current.
+  defp manual_abc(first \\ Screens.A) do
+    manager =
+      ScreenManager.new(start: :manual)
+      |> ScreenManager.add(new!(first))
+      |> ScreenManager.add(new!(Screens.B))
+      |> ScreenManager.add(new!(Screens.C))
+
+    callbacks()
+    manager
+  end
+
+  describe "new(start: :manual) and start/2 (R-017)" do
+    test "add/2 on a manual manager makes no screen current and runs no callback" do
+      manager = manual_abc()
+
+      assert ScreenManager.current(manager) == nil
+      assert callbacks() == []
+      assert ScreenManager.navigations(manager) == 0
+      assert ScreenManager.history(manager) == []
+    end
+
+    test "start/2 runs only the named screen's enter callbacks" do
+      manager = ScreenManager.start(manual_abc(), :b)
+
+      assert name(manager) == :b
+      assert callbacks() == [{:b, :on_pre_enter}, {:b, :on_enter}]
+      assert ScreenManager.current(manager).assigns.trail == [:on_pre_enter, :on_enter]
+    end
+
+    test "start/2 is not a navigation" do
+      manager = ScreenManager.start(manual_abc(), :c)
+
+      assert ScreenManager.navigations(manager) == 0
+      assert ScreenManager.transition(manager) == nil
+      assert ScreenManager.history(manager) == []
+      assert ScreenManager.return_focus(manager) == nil
+      assert ScreenManager.last_navigation(manager) == nil
+    end
+
+    test "with Home and Details, start(:details) leaves Home's trail empty" do
+      manager =
+        ScreenManager.new(start: :manual)
+        |> ScreenManager.add(new!(Screens.Home))
+        |> ScreenManager.add(new!(Screens.Details))
+        |> ScreenManager.start(:details)
+
+      assert ScreenManager.current(manager).assigns.trail == [:on_pre_enter, :on_enter]
+      # Home was mounted by add/2 (it is not lazy) but got no callback.
+      assert stored(manager, :home).assigns.trail == []
+    end
+
+    test "a lazy first screen stays unmounted when another screen is started" do
+      manager = manual_abc(Screens.LazyA)
+      assert callbacks() == []
+
+      manager = ScreenManager.start(manager, :b)
+      refute ScreenManager.mounted?(manager, :lazy_a)
+      assert callbacks() == [{:b, :on_pre_enter}, {:b, :on_enter}]
+    end
+
+    test "starting a lazy screen mounts it first, then runs its enter callbacks" do
+      manager = ScreenManager.start(manual_abc(Screens.LazyA), :lazy_a)
+
+      assert ScreenManager.mounted?(manager, :lazy_a)
+      assert callbacks() == [{:lazy_a, :mount}, {:lazy_a, :on_pre_enter}, {:lazy_a, :on_enter}]
+    end
+
+    test "start/2 raises for an unknown name and lists the added screens" do
+      manager =
+        ScreenManager.new(start: :manual)
+        |> ScreenManager.add(new!(Screens.Home))
+        |> ScreenManager.add(new!(Screens.Details))
+
+      assert_raise ArgumentError,
+                   ~r/start\/2 got the unknown screen :nope, added screens: \[:home, :details\]/,
+                   fn -> ScreenManager.start(manager, :nope) end
+
+      assert_raise ArgumentError, ~r/unknown screen "home"/, fn ->
+        ScreenManager.start(manager, "home")
+      end
+    end
+
+    test "start/2 raises when a screen is already current" do
+      manager = ScreenManager.start(manual_abc(), :a)
+
+      assert_raise ArgumentError,
+                   ~r/start\/2 expects a manager with no current screen, :a is already current/,
+                   fn ->
+                     ScreenManager.start(manager, :b)
+                   end
+
+      assert_raise ArgumentError, ~r/:a is already current/, fn ->
+        ScreenManager.start(manager_abc(), :b)
+      end
+    end
+
+    test "start/2 raises for a value that is not a manager" do
+      assert_raise ArgumentError, ~r/start\/2 expects a %LiveViewNative.UI.ScreenManager{}/, fn ->
+        ScreenManager.start(:nope, :a)
+      end
+    end
+
+    test "push/3, switch_to/3 and dispatch_event/3 raise before start/2 and run no callback" do
+      manager = manual_abc()
+
+      assert_raise ArgumentError,
+                   ~r/push\/3 expects a started manager, call start\/2 first/,
+                   fn ->
+                     ScreenManager.push(manager, :b)
+                   end
+
+      assert_raise ArgumentError,
+                   ~r/switch_to\/3 expects a started manager, call start\/2 first/,
+                   fn -> ScreenManager.switch_to(manager, :b) end
+
+      assert_raise ArgumentError, ~r/dispatch_event\/3 expects a started manager/, fn ->
+        ScreenManager.dispatch_event(manager, "x", press("x"))
+      end
+
+      assert callbacks() == []
+      assert ScreenManager.pop(manager) == {:error, :empty_history}
+    end
+
+    test "dispatch_event/3 on an empty manager keeps its message" do
+      assert_raise ArgumentError, ~r/at least one screen/, fn ->
+        ScreenManager.dispatch_event(ScreenManager.new(start: :manual), "x", press("x"))
+      end
+    end
+
+    test "new/1 rejects a :start other than :first or :manual" do
+      assert_raise ArgumentError,
+                   ~r/new\/1 expects :start to be :first or :manual, got: :bogus/,
+                   fn ->
+                     ScreenManager.new(start: :bogus)
+                   end
+    end
+
+    test "new(start: :first) behaves like new/0" do
+      manager =
+        ScreenManager.new(start: :first)
+        |> ScreenManager.add(new!(Screens.A))
+
+      assert name(manager) == :a
+      assert callbacks() == [{:a, :mount}, {:a, :on_pre_enter}, {:a, :on_enter}]
+    end
+  end
+
+  describe "last_navigation/1 (R-017)" do
+    test "is nil after new/0 and add/2" do
+      assert ScreenManager.last_navigation(ScreenManager.new()) == nil
+      assert ScreenManager.last_navigation(manager_abc()) == nil
+    end
+
+    test "names push/3, pop/2 and switch_to/3" do
+      manager = ScreenManager.push(manager_abc(), :b)
+      assert ScreenManager.last_navigation(manager) == :push
+
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert ScreenManager.last_navigation(manager) == :pop
+
+      manager = ScreenManager.switch_to(manager, :c)
+      assert ScreenManager.last_navigation(manager) == :switch_to
+    end
+
+    test "a pop on an empty history leaves it unchanged" do
+      manager = ScreenManager.switch_to(manager_abc(), :b)
+      assert ScreenManager.pop(manager) == {:error, :empty_history}
+      assert ScreenManager.last_navigation(manager) == :switch_to
+    end
+
+    test "add/2 resets it to nil" do
+      manager = manager_abc() |> ScreenManager.push(:b) |> ScreenManager.add(new!(Screens.LazyA))
+      assert ScreenManager.last_navigation(manager) == nil
+    end
+
+    test "a pop and a switch_to/3 from a one-step history differ only here" do
+      pushed = ScreenManager.push(manager_abc(), :b)
+      {:ok, popped} = ScreenManager.pop(pushed)
+      switched = ScreenManager.switch_to(pushed, :a)
+
+      assert ScreenManager.history(popped) == []
+      assert ScreenManager.history(switched) == []
+      assert name(popped) == name(switched)
+      assert ScreenManager.last_navigation(popped) == :pop
+      assert ScreenManager.last_navigation(switched) == :switch_to
+    end
+
+    test "dispatch_event/3 sets it for all three requests" do
+      manager = dispatch!(home_details(), "open")
+      assert ScreenManager.last_navigation(manager) == :push
+
+      manager = dispatch!(manager, "back")
+      assert ScreenManager.last_navigation(manager) == :pop
+
+      manager = manager |> ScreenManager.push(:details) |> dispatch!("home")
+      assert ScreenManager.last_navigation(manager) == :switch_to
+    end
+
+    test "raises for a value that is not a manager" do
+      assert_raise ArgumentError, ~r/last_navigation\/1 expects/, fn ->
+        ScreenManager.last_navigation(:nope)
+      end
+    end
+  end
 end
