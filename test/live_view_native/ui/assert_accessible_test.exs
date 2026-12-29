@@ -600,4 +600,34 @@ defmodule LiveViewNative.UI.AssertAccessibleTest do
       assert assert_accessible(s, keymap: keymap) === s
     end
   end
+
+  describe "grids (R-023)" do
+    defp photo_grid(label) do
+      button = Widget.new("Button", id: "share", label: "Share", events: [on_press: "share"])
+
+      Widget.new("GridView", [id: "photos", label: label, max_item_extent: 200], [
+        Widget.new("Text", [id: "a"], ["Beach"]),
+        Widget.new("Column", [id: "b"], [Widget.new("Text", [], ["Hills"]), button]),
+        Widget.new("Text", [id: "c"], ["City"])
+      ])
+    end
+
+    test "passes for a grid of three keyed items, one holding a bound Button (2.1.1, 4.1.2)" do
+      s = state(photo_grid("Photos"))
+
+      assert assert_accessible(s) === s
+      assert accessibility_problems(s) == []
+      assert_widget(s, id: "photos", role: :list, name: "Photos")
+      assert_widget(s, id: "share", role: :button, name: "Share")
+    end
+
+    test "reports :missing_name for a GridView with an empty label (4.1.2)" do
+      s = state(photo_grid(""))
+
+      assert [%{reason: :missing_name, id: "photos", type: "GridView", wcag: ["4.1.2"]}] =
+               accessibility_problems(s)
+
+      assert_raise ExUnit.AssertionError, fn -> assert_accessible(s) end
+    end
+  end
 end

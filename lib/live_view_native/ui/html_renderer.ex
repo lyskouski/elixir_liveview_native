@@ -40,6 +40,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `Wrap` | `<div class="lvn-wrap lvn-wrap--<direction> lvn-wrap--align-<alignment> lvn-wrap--cross-<cross_alignment>">…children…</div>` | `spacing`, `run_spacing` → `--lvn-spacing`, `--lvn-run-spacing` in `style`; `alignment` with `_` replaced by `-` |
   | `ScrollView` | `<div class="lvn-scroll-view lvn-scroll-view--<direction>" role="group" aria-label="<label>" tabindex="0">…children…</div>` | `height` → `style="--lvn-height:<n/16>rem"` |
   | `ListView` | `<ul class="lvn-list-view" role="list" aria-label="<label>">` and per child `<li id="<child id>" class="lvn-list-view__item">…child without its id…</li>` | `height` → class `lvn-list-view--scroll`; `spacing`, `height` → `--lvn-spacing`, `--lvn-height` in `style`; bound `on_select` → each child inside `<button class="lvn-list-view__select" type="button" value="<child id>" phx-click="<handler>" phx-value-lvn_widget="<list id>" phx-value-lvn_event="on_select">`; `stream` → `phx-update="stream"` and no children (filled by `LiveViewNative.UI.App`) |
+  | `GridView` | `<ul class="lvn-grid-view lvn-grid-view--<columns\\|extent>" role="list" aria-label="<label>">` and per child `<li id="<child id>" class="lvn-grid-view__item">…child without its id…</li>` | `columns: n` → class `lvn-grid-view--columns` and `--lvn-columns:<n>`; `max_item_extent: n` → class `lvn-grid-view--extent` and `--lvn-max-extent:<n/16>rem`; `spacing`, `run_spacing` → `--lvn-spacing`, `--lvn-run-spacing`; all in `style`, in this order, only when set |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-hotkey`,
@@ -59,17 +60,21 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-wrap--align-space-evenly`, `lvn-wrap--cross-start`,
   `lvn-wrap--cross-center`, `lvn-wrap--cross-end`, `lvn-scroll-view`,
   `lvn-scroll-view--vertical`, `lvn-scroll-view--horizontal`,
-  `lvn-list-view`, `lvn-list-view--scroll`, `lvn-list-view__item` and
-  `lvn-list-view__select`.
+  `lvn-list-view`, `lvn-list-view--scroll`, `lvn-list-view__item`,
+  `lvn-list-view__select`, `lvn-grid-view`, `lvn-grid-view--columns`,
+  `lvn-grid-view--extent` and `lvn-grid-view__item`.
 
   Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
   `--lvn-padding-y`, `--lvn-margin`, `--lvn-margin-x`, `--lvn-margin-y`,
   `--lvn-width`, `--lvn-height`, `--lvn-border`, `--lvn-radius`,
-  `--lvn-flex`, `--lvn-top`, `--lvn-bottom`, `--lvn-start`, `--lvn-end` and
-  `--lvn-run-spacing`, plus the color token `--lvn-color-surface`.
-  `ScrollView` and `ListView` reuse `--lvn-height` and `--lvn-spacing`. The
-  stylesheet's `--lvn-base-text` and `--lvn-base-focus` are internal. See
-  `docs/adr/R-020.md`, `docs/adr/R-021.md` and `docs/adr/R-022.md`.
+  `--lvn-flex`, `--lvn-top`, `--lvn-bottom`, `--lvn-start`, `--lvn-end`,
+  `--lvn-run-spacing`, `--lvn-columns` (a unitless integer, like
+  `--lvn-flex`) and `--lvn-max-extent`, plus the color token
+  `--lvn-color-surface`. `ScrollView` and `ListView` reuse `--lvn-height`
+  and `--lvn-spacing`; `GridView` reuses `--lvn-spacing` and
+  `--lvn-run-spacing`. The stylesheet's `--lvn-base-text` and
+  `--lvn-base-focus` are internal. See `docs/adr/R-020.md`,
+  `docs/adr/R-021.md`, `docs/adr/R-022.md` and `docs/adr/R-023.md`.
 
   ### Screen transitions
 
@@ -176,7 +181,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `on_select` is `:nested_interactive`;
       and a widget with events inside a stream item is
       `:events_in_stream_item` (checked by `render_list_item/3`). These
-      two come after `:not_in_stack`.
+      two come after `:not_in_stack`. `docs/adr/R-023.md` adds: a
+      `GridView` must have a non-blank `label` (`:blank_label`) and an
+      `id`, and so must every item, text included (`:missing_id`, with
+      `field: :id`); `columns` and `max_item_extent` must be `1` or more
+      and `spacing` and `run_spacing` `0` or more (`:out_of_range`); and
+      exactly one of `columns` and `max_item_extent` must be set
+      (`:invalid_grid_layout`, with `field: :props`, right after
+      `:not_in_stack`).
 
   The styles for these classes are in
   `priv/static/live_view_native_ui.css`; `stylesheet_path/0` returns its
@@ -200,8 +212,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * **(c) Accessibility.** Each widget maps to the native HTML element for
       its declared role (`docs/adr/R-059.md`, "Web"), so the browser exposes
       role, name and state with no ARIA, except the `role` and
-      `aria-label` of `ScrollView` and `ListView`. See "Accessibility"
-      below.
+      `aria-label` of `ScrollView`, `ListView` and `GridView`. See
+      "Accessibility" below.
     * **(d) Errors.** The state is a plain struct. On `{:error, _}` the
       caller keeps its old state, whose `html/1` is unchanged.
 
@@ -223,11 +235,18 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       and the stack layout widgets `Stack`, `Positioned` and `Wrap`, are
       `<div>` with no role of their own, so their children are read as
       without them. No `role` and no `aria-label` attribute is emitted,
-      with exactly two exceptions (`docs/adr/R-022.md`): `ListView` is
+      with exactly three exceptions (`docs/adr/R-022.md`,
+      `docs/adr/R-023.md`): `ListView` is
       `<ul role="list" aria-label="<label>">` with one `<li>` per item, so
       screen readers announce its name and item count; `role="list"` is
       kept on purpose, because with `list-style: none` Safari and
-      VoiceOver drop the list semantics of a plain `<ul>`. `ScrollView`
+      VoiceOver drop the list semantics of a plain `<ul>`. `GridView` is
+      the same labelled `<ul role="list">` with one `<li>` per item, for
+      the same reason. It is not `role="grid"`, because an ARIA grid
+      promises arrow-key navigation between cells that a layout container
+      does not offer; the grid is not focusable and adds no tab stop, and
+      CSS grid fills rows in DOM order, so reading, focus and visual order
+      agree. `ScrollView`
       is `<div role="group" aria-label="<label>">`, because it is a focus
       stop and a focused element needs a role and a name; a group is used
       instead of a landmark region so many scroll areas don't flood the
@@ -315,11 +334,18 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `.lvn-list-view__select:focus-visible` have a 2px outline in
       `--lvn-color-focus`. Scroll areas have 0.25rem padding and the
       select ring is inset, so `overflow` never clips a focus ring.
-    * **Hotkeys for lists (2.1.4).** `ScrollView` and `ListView` have no
-      `action` prop, because a hotkey can't name one item of a changing
-      list. A `Button` with `action` inside a static `ListView` without
-      `on_select` keeps its `aria-keyshortcuts` and hint; it can't be in an
-      `on_select` item (`:nested_interactive`) or in a stream item
+      `GridView` sizes in `rem`, has no fixed row height or aspect ratio,
+      sets no `overflow`, `outline` or color, uses `minmax(0, 1fr)`
+      columns and items with `min-width: 0` and `overflow-wrap: anywhere`,
+      and its `max_item_extent` layout drops to one full-width column on
+      a narrow screen, so it never scrolls sideways at 320 CSS pixels.
+    * **Hotkeys for lists (2.1.4).** `ScrollView`, `ListView` and
+      `GridView` have no `action` prop, because a hotkey can't name one
+      item of a changing list. A `Button` with `action` inside a
+      `GridView` item keeps its `aria-keyshortcuts` and hint. A `Button`
+      with `action` inside a static `ListView` without `on_select` keeps
+      its `aria-keyshortcuts` and hint; it can't be in an `on_select`
+      item (`:nested_interactive`) or in a stream item
       (`:events_in_stream_item`).
 
   Not applicable here, or left to later items:
@@ -389,8 +415,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         }
 
   @typedoc """
-  Returned for a `Button`, `ScrollView` or `ListView` whose `label` is
-  empty or only whitespace.
+  Returned for a `Button`, `ScrollView`, `ListView` or `GridView` whose
+  `label` is empty or only whitespace.
   """
   @type blank_label_error :: %{
           path: Widget.path(),
@@ -403,8 +429,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   @typedoc """
   Returned for a negative size, padding, margin, border or radius, or a
   `flex` below `1`, of a box layout widget, for a negative `Positioned`
-  offset or size or `Wrap` spacing, and for a negative `ScrollView` or
-  `ListView` `height` or `ListView` `spacing`.
+  offset or size or `Wrap` spacing, for a negative `ScrollView` or
+  `ListView` `height` or `ListView` `spacing`, and for a `GridView`
+  `columns` or `max_item_extent` below `1` or a negative `spacing` or
+  `run_spacing`.
   """
   @type range_error :: %{
           path: Widget.path(),
@@ -449,8 +477,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @typedoc """
   Returned for a widget that has events but no `id` (`field: :events`),
-  and for a `ListView` without an `id` or an item of a static `ListView`
-  without an `id` (`field: :id`).
+  and for a `ListView` or `GridView` without an `id` or an item of a
+  static `ListView` or of a `GridView` without an `id` (`field: :id`).
   """
   @type missing_id_error :: %{
           path: Widget.path(),
@@ -484,6 +512,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           message: String.t()
         }
 
+  @typedoc """
+  Returned for a `GridView` that sets both `columns` and
+  `max_item_extent`, or neither. Exactly one of them chooses the layout.
+  """
+  @type invalid_grid_layout_error :: %{
+          path: Widget.path(),
+          field: :props,
+          reason: :invalid_grid_layout,
+          message: String.t()
+        }
+
   @typedoc "A `render/2` error."
   @type render_error ::
           Widget.error()
@@ -496,6 +535,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           | too_many_children_error()
           | not_in_flex_parent_error()
           | not_in_stack_error()
+          | invalid_grid_layout_error()
           | nested_interactive_error()
           | events_in_stream_item_error()
 
@@ -543,7 +583,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     "Positioned" => [top: 0, bottom: 0, start: 0, end: 0, width: 0, height: 0],
     "Wrap" => [spacing: 0, run_spacing: 0],
     "ScrollView" => [height: 0],
-    "ListView" => [spacing: 0, height: 0]
+    "ListView" => [spacing: 0, height: 0],
+    "GridView" => [columns: 1, max_item_extent: 1, spacing: 0, run_spacing: 0]
   }
 
   # Scrolling lists (docs/adr/R-022.md). The context of a node while its
@@ -609,6 +650,16 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `%{path: path, field: :events, reason: :events_in_stream_item, message:
   message}` for a widget with events inside a stream item (see
   `render_list_item/3`).
+
+  Grids (`docs/adr/R-023.md`) add: `:blank_label` for a `GridView` with a
+  blank `label`; `%{path: path, field: :id, reason: :missing_id, message:
+  message}` for a `GridView` without an `id` and for an item of a
+  `GridView` without an `id`, including a text child; `:out_of_range` for
+  `columns` or `max_item_extent` below `1` and a negative `spacing` or
+  `run_spacing`; and `%{path: path, field: :props, reason:
+  :invalid_grid_layout, message: message}` for a `GridView` that sets both
+  or neither of `columns` and `max_item_extent`, right after
+  `:not_in_stack`.
 
   Raises `ArgumentError` for any other `opts`: another key, a repeated key,
   a value that is not a keyword list, or a `keymap` that is neither `nil`
@@ -843,15 +894,18 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # Collects the errors of every node in pre-order, prepended to `acc`. `seen`
   # maps each `action` string already named to the path of the first widget
   # that named it. `ctx` is the node's context (see `@root_ctx`). Per node:
-  # the `Button` checks, `:blank_label` of a `ScrollView` or `ListView`, the
-  # `action` checks, `:missing_id`, the layout checks, `:nested_interactive`,
-  # `:events_in_stream_item`, then the children.
+  # the `Button` checks, `:blank_label` of a `ScrollView`, `ListView` or
+  # `GridView`, the
+  # `action` checks, `:missing_id`, the layout checks,
+  # `:invalid_grid_layout`, `:nested_interactive`, `:events_in_stream_item`,
+  # then the children.
   defp node_errors(%Widget{} = widget, path, {acc, seen}, keymap, ctx) do
     acc = button_errors(widget, path, acc)
     acc = label_errors(widget, path, acc)
     {acc, seen} = action_errors(widget, path, {acc, seen}, keymap)
     acc = id_errors(widget, path, ctx, acc)
     acc = box_errors(widget, path, ctx.parent, acc)
+    acc = grid_errors(widget, path, acc)
     acc = item_errors(widget, path, ctx, acc)
     child_ctx = child_ctx(widget, ctx)
 
@@ -862,15 +916,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     end)
   end
 
-  # A text item of a static `ListView` has no `id`, so it can't be an item.
-  defp node_errors(text, path, {acc, seen}, _keymap, %{list_item?: true}) when is_binary(text) do
+  # A text item of a static `ListView` or a `GridView` has no `id`, so it
+  # can't be an item.
+  defp node_errors(text, path, {acc, seen}, _keymap, %{list_item?: true} = ctx)
+       when is_binary(text) do
     error = %{
       path: path,
       field: :id,
       reason: :missing_id,
       message:
-        "every item of a static ListView must be a widget with an id, got the text " <>
-          "#{inspect(text)}; wrap it in a widget such as a Text and set :id"
+        "every item of a #{item_owner(ctx.parent)} must be a widget with an id, got the " <>
+          "text #{inspect(text)}; wrap it in a widget such as a Text and set :id"
     }
 
     {[error | acc], seen}
@@ -887,13 +943,29 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     }
   end
 
+  # Every child of a `GridView` is an item (docs/adr/R-023.md). The
+  # `select_item?` and `stream_item?` flags are kept, so the rules of an
+  # enclosing `ListView` item still apply inside the grid.
+  defp child_ctx(%Widget{type: "GridView"}, ctx),
+    do: %{ctx | parent: "GridView", list_item?: true}
+
   defp child_ctx(%Widget{type: type}, ctx), do: %{ctx | parent: type, list_item?: false}
 
-  # `:blank_label` of a `ScrollView` or `ListView`, prepended to `acc`.
+  # The widget named in a `:missing_id` message for an item.
+  defp item_owner("GridView"), do: "GridView"
+  defp item_owner(_list), do: "static ListView"
+
+  # `:blank_label` of a `ScrollView`, `ListView` or `GridView`, prepended
+  # to `acc`.
   defp label_errors(%Widget{type: type, props: %{label: label}}, path, acc)
-       when type in ["ScrollView", "ListView"] do
+       when type in ["ScrollView", "ListView", "GridView"] do
     if String.trim(label) == "" do
-      noun = if type == "ListView", do: "list", else: "scroll area"
+      noun =
+        case type do
+          "ListView" -> "list"
+          "GridView" -> "grid"
+          "ScrollView" -> "scroll area"
+        end
 
       error = %{
         path: path,
@@ -924,6 +996,30 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       message:
         "a ListView must have an id: its items' selection events name it, and LiveView " <>
           "needs it to keep its items; set :id"
+    }
+
+    [error | acc]
+  end
+
+  defp id_errors(%Widget{id: nil, type: "GridView"}, path, _ctx, acc) do
+    error = %{
+      path: path,
+      field: :id,
+      reason: :missing_id,
+      message: "a GridView must have an id, which keys it across updates; set :id"
+    }
+
+    [error | acc]
+  end
+
+  defp id_errors(%Widget{id: nil}, path, %{list_item?: true, parent: "GridView"}, acc) do
+    error = %{
+      path: path,
+      field: :id,
+      reason: :missing_id,
+      message:
+        "every item of a GridView must have an id, which keys the item across updates; " <>
+          "set :id"
     }
 
     [error | acc]
@@ -1061,6 +1157,36 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       acc
     end
   end
+
+  # `:invalid_grid_layout` of a `GridView` that sets both or neither of
+  # `columns` and `max_item_extent` (docs/adr/R-023.md, D3), prepended to
+  # `acc`.
+  defp grid_errors(%Widget{type: "GridView", props: props}, path, acc) do
+    got =
+      case {props[:columns], props[:max_item_extent]} do
+        {nil, nil} -> "got neither; set one"
+        {nil, _extent} -> nil
+        {_columns, nil} -> nil
+        {_columns, _extent} -> "got both; remove one"
+      end
+
+    if got do
+      error = %{
+        path: path,
+        field: :props,
+        reason: :invalid_grid_layout,
+        message:
+          "a GridView sets exactly one of :columns (a fixed number of columns) and " <>
+            ":max_item_extent (as many columns as fit, none wider than this), #{got}"
+      }
+
+      [error | acc]
+    else
+      acc
+    end
+  end
+
+  defp grid_errors(_widget, _path, acc), do: acc
 
   defp where(nil), do: "the root"
   defp where(parent), do: "inside a #{parent}"
@@ -1421,7 +1547,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
     case props[:stream] do
       nil ->
-        items = Enum.map(widget.children, &list_item(widget, &1, keymap))
+        items = Enum.map(widget.children, &list_item(widget, &1, "lvn-list-view__item", keymap))
         ["<ul", attrs(attrs), ">", items, "</ul>"]
 
       _stream ->
@@ -1430,13 +1556,31 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     end
   end
 
-  # One `<li>` of a static `ListView`. The `<li>` carries the item's `id`,
-  # and the item's own element is rendered without it, so no `id` appears
-  # twice (docs/adr/R-022.md, Option 2A).
-  defp list_item(list, %Widget{id: id} = item, keymap) do
+  # A labelled list laid out as a CSS grid (docs/adr/R-023.md, D2). The
+  # layout check guarantees exactly one of `columns` and `max_item_extent`.
+  defp render_node(%Widget{type: "GridView", props: props} = widget, keymap) do
+    mode = if props[:columns], do: "columns", else: "extent"
+
+    attrs = [
+      id: widget.id,
+      class: "lvn-grid-view lvn-grid-view--#{mode}",
+      role: "list",
+      "aria-label": props.label,
+      style: join_style(grid_pairs(props))
+    ]
+
+    items = Enum.map(widget.children, &list_item(widget, &1, "lvn-grid-view__item", keymap))
+    ["<ul", attrs(attrs), ">", items, "</ul>"]
+  end
+
+  # One `<li>` of a static `ListView` or a `GridView`, with the item
+  # class `class`. The `<li>` carries the item's `id`, and the item's own
+  # element is rendered without it, so no `id` appears twice
+  # (docs/adr/R-022.md, Option 2A).
+  defp list_item(list, %Widget{id: id} = item, class, keymap) do
     [
       "<li",
-      attrs(id: id, class: "lvn-list-view__item"),
+      attrs(id: id, class: class),
       ">",
       item_content(list, item, keymap),
       "</li>"
@@ -1516,6 +1660,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       value = if props[name], do: "#{__rem__(props[name])}rem"
       {"--lvn-#{css_name(name)}", value}
     end
+  end
+
+  # The `style` pairs of a `GridView`, in prop declaration order. The column
+  # count is a unitless integer, like the flex factor; `max_item_extent`
+  # gets its own short property name, `--lvn-max-extent`.
+  defp grid_pairs(props) do
+    columns = if props[:columns], do: Integer.to_string(props[:columns])
+    extent = if props[:max_item_extent], do: "#{__rem__(props[:max_item_extent])}rem"
+
+    [{"--lvn-columns", columns}, {"--lvn-max-extent", extent}] ++
+      size_pairs(props, [:spacing, :run_spacing])
   end
 
   # The flex factor is a unitless integer; the default `1` is already filled.

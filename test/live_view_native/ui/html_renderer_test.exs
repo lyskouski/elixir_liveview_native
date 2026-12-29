@@ -36,7 +36,7 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
   defp html!(tree), do: tree |> render!() |> HTMLRenderer.html()
 
   describe "core widgets" do
-    test "core/0 returns the seventeen definitions in order" do
+    test "core/0 returns the eighteen definitions in order" do
       assert Widgets.core() == [
                Widgets.Column,
                Widgets.Row,
@@ -54,7 +54,8 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.Positioned,
                Widgets.Wrap,
                Widgets.ScrollView,
-               Widgets.ListView
+               Widgets.ListView,
+               Widgets.GridView
              ]
     end
 
@@ -2597,6 +2598,304 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
       for widget <- ~w(ScrollView ListView) do
         assert moduledoc =~ "| `#{widget}` |", widget
       end
+    end
+  end
+
+  describe "grids (R-023)" do
+    defp grid(props, children \\ []), do: Widget.new("GridView", props, children)
+
+    defp grid_li(id, inner), do: ~s(<li id="#{id}" class="lvn-grid-view__item">#{inner}</li>)
+
+    defp grid_items_html do
+      grid_li("a", ~s(<span class="lvn-text">Milk</span>)) <>
+        grid_li("b", ~s(<span class="lvn-text">Bread</span>)) <>
+        grid_li("c", ~s(<span class="lvn-text">Eggs</span>))
+    end
+
+    defp grid_button(id, opts \\ []) do
+      Widget.new("Button", [id: id, label: String.upcase(id), events: [on_press: id]] ++ opts)
+    end
+
+    test "columns: 3 with three keyed Text items" do
+      assert html!(grid([id: "photos", label: "Photos", columns: 3], three_items())) ==
+               ~s(<ul id="photos" class="lvn-grid-view lvn-grid-view--columns" role="list" ) <>
+                 ~s(aria-label="Photos" style="--lvn-columns:3">) <>
+                 grid_items_html() <> ~s(</ul>)
+    end
+
+    test "max_item_extent: 200 gives the extent class and --lvn-max-extent:12.5rem" do
+      assert html!(grid([id: "photos", label: "Photos", max_item_extent: 200], three_items())) ==
+               ~s(<ul id="photos" class="lvn-grid-view lvn-grid-view--extent" role="list" ) <>
+                 ~s(aria-label="Photos" style="--lvn-max-extent:12.5rem">) <>
+                 grid_items_html() <> ~s(</ul>)
+    end
+
+    test "spacing and run_spacing follow the layout property in style, in both modes" do
+      columns = grid(id: "g", label: "G", columns: 3, spacing: 8, run_spacing: 12)
+
+      assert html!(columns) ==
+               ~s(<ul id="g" class="lvn-grid-view lvn-grid-view--columns" role="list" ) <>
+                 ~s(aria-label="G" style="--lvn-columns:3;--lvn-spacing:0.5rem;) <>
+                 ~s(--lvn-run-spacing:0.75rem"></ul>)
+
+      extent = grid(id: "g", label: "G", max_item_extent: 200, spacing: 8, run_spacing: 12)
+
+      assert html!(extent) ==
+               ~s(<ul id="g" class="lvn-grid-view lvn-grid-view--extent" role="list" ) <>
+                 ~s(aria-label="G" style="--lvn-max-extent:12.5rem;--lvn-spacing:0.5rem;) <>
+                 ~s(--lvn-run-spacing:0.75rem"></ul>)
+
+      assert html!(grid(id: "g", label: "G", columns: 2, run_spacing: 16)) =~
+               ~s(style="--lvn-columns:2;--lvn-run-spacing:1rem")
+    end
+
+    test "each li carries its child's id, the child root has none, no id twice (4.1.1)" do
+      tree =
+        Widget.new("Column", [id: "page"], [
+          grid([id: "photos", label: "Photos", columns: 2], [
+            Widget.new("Container", [id: "a", padding: 8], [item("t", "Milk")]),
+            grid_button("b")
+          ])
+        ])
+
+      doc = tree |> html!() |> Floki.parse_fragment!()
+      ids = doc |> Floki.find("[id]") |> Enum.flat_map(&Floki.attribute(&1, "id"))
+
+      assert ids == ["page", "photos", "a", "t", "b"]
+      assert ids == Enum.uniq(ids)
+
+      items = Floki.find(doc, "li.lvn-grid-view__item")
+      assert Enum.flat_map(items, &Floki.attribute(&1, "id")) == ["a", "b"]
+      assert Floki.find(doc, "div.lvn-container[id]") == []
+      assert Floki.find(doc, "button[id]") == []
+
+      # The Button keeps its wiring, which names it by id.
+      assert html!(tree) =~ ~s(phx-value-lvn_widget="b")
+    end
+
+    test ":blank_label for a whitespace label (4.1.2)" do
+      assert errors(grid(id: "g", label: "  ", columns: 2)) ==
+               [%{path: [], field: :props, reason: :blank_label, prop: :label}]
+
+      assert {:error, [%{message: message}]} =
+               HTMLRenderer.render(grid(id: "g", label: "", columns: 2), [])
+
+      assert message =~ "grid"
+    end
+
+    test ":missing_id for a grid without an id, a widget item and a bare text item" do
+      assert errors(grid(label: "G", columns: 2)) ==
+               [%{path: [], field: :id, reason: :missing_id}]
+
+      tree =
+        Widget.new("Column", [], [
+          grid([id: "g", label: "G", columns: 2], [item("a", "A"), Widget.new("Text", [], ["B"])])
+        ])
+
+      assert errors(tree) == [%{path: [0, 1], field: :id, reason: :missing_id}]
+
+      assert {:error, [%{message: message}]} =
+               HTMLRenderer.render(grid([id: "g", label: "G", columns: 2], ["text"]), [])
+
+      assert message =~ "GridView"
+
+      assert errors(grid([id: "g", label: "G", columns: 2], ["text"])) ==
+               [%{path: [0], field: :id, reason: :missing_id}]
+
+      # A grid that is itself a grid item without an id gets one error.
+      nested = grid([id: "g", label: "G", columns: 2], [grid(label: "Inner", columns: 1)])
+      assert errors(nested) == [%{path: [0], field: :id, reason: :missing_id}]
+    end
+
+    test ":out_of_range for columns 0, max_item_extent 0, spacing -1 and run_spacing -1" do
+      assert errors(grid(id: "g", label: "G", columns: 0, spacing: -1, run_spacing: -1)) == [
+               %{path: [], field: :props, reason: :out_of_range, prop: :columns},
+               %{path: [], field: :props, reason: :out_of_range, prop: :spacing},
+               %{path: [], field: :props, reason: :out_of_range, prop: :run_spacing}
+             ]
+
+      assert errors(grid(id: "g", label: "G", max_item_extent: 0)) ==
+               [%{path: [], field: :props, reason: :out_of_range, prop: :max_item_extent}]
+
+      assert {:ok, _} =
+               HTMLRenderer.render(
+                 grid(id: "g", label: "G", columns: 1, spacing: 0, run_spacing: 0),
+                 []
+               )
+
+      assert {:ok, _} = HTMLRenderer.render(grid(id: "g", label: "G", max_item_extent: 1), [])
+    end
+
+    test ":invalid_grid_layout when both modes are set and when neither is" do
+      assert errors(grid(id: "g", label: "G", columns: 2, max_item_extent: 200)) ==
+               [%{path: [], field: :props, reason: :invalid_grid_layout}]
+
+      assert errors(Widget.new("Column", [], [grid(id: "g", label: "G")])) ==
+               [%{path: [0], field: :props, reason: :invalid_grid_layout}]
+
+      assert {:error, [both]} =
+               HTMLRenderer.render(grid(id: "g", label: "G", columns: 2, max_item_extent: 9), [])
+
+      assert both.message =~ "got both"
+
+      assert {:error, [neither]} = HTMLRenderer.render(grid(id: "g", label: "G"), [])
+      assert neither.message =~ "got neither"
+      assert neither.message =~ ":columns"
+      assert neither.message =~ ":max_item_extent"
+    end
+
+    test ":out_of_range comes before :invalid_grid_layout on the same node" do
+      assert errors(grid(id: "g", label: "G", columns: 0, max_item_extent: 5)) == [
+               %{path: [], field: :props, reason: :out_of_range, prop: :columns},
+               %{path: [], field: :props, reason: :invalid_grid_layout}
+             ]
+    end
+
+    test ":not_in_flex_parent for a direct Expanded and :not_in_stack for a direct Positioned" do
+      expanded = Widget.new("Expanded", [id: "e"], [item("t", "T")])
+
+      assert errors(grid([id: "g", label: "G", columns: 2], [expanded])) ==
+               [%{path: [0], field: :type, reason: :not_in_flex_parent}]
+
+      positioned = Widget.new("Positioned", [id: "p"], [item("t", "T")])
+
+      assert errors(grid([id: "g", label: "G", columns: 2], [positioned])) ==
+               [%{path: [0], field: :type, reason: :not_in_stack}]
+    end
+
+    test "a Button in a grid inside an on_select ListView item is still :nested_interactive" do
+      inner = grid([id: "g", label: "G", columns: 2], [Widget.new("Button", id: "x", label: "X")])
+      tree = list([id: "notes", label: "Notes", events: [on_select: "open"]], [inner])
+
+      assert errors(tree) == [%{path: [0, 0], field: :type, reason: :nested_interactive}]
+    end
+
+    test "a bound Button in a grid inside a stream item is still :events_in_stream_item" do
+      stream = list(id: "notes", label: "Notes", stream: "notes")
+      bound = Widget.new("Button", id: "x", label: "Delete", events: [on_press: "delete"])
+      inner = grid([id: "notes-1", label: "Tools", columns: 2], [bound])
+
+      assert {:error, [%{path: [0], field: :events, reason: :events_in_stream_item}]} =
+               HTMLRenderer.render_list_item(stream, inner, [])
+    end
+
+    test "round trip: insert, delete and move of keyed items, and a switch of layout" do
+      old = grid([id: "photos", label: "Photos", columns: 3], three_items())
+      [a, b, c] = three_items()
+
+      for new_items <- [[a, item("d", "Tea"), b, c], [a, c], [c, a, b]] do
+        new = %{old | children: new_items}
+        assert {:ok, patched} = HTMLRenderer.apply_ops(render!(old), Diff.diff(old, new))
+        assert HTMLRenderer.html(patched) == html!(new)
+
+        ids =
+          patched
+          |> HTMLRenderer.html()
+          |> Floki.parse_fragment!()
+          |> Floki.find("li")
+          |> Enum.flat_map(&Floki.attribute(&1, "id"))
+
+        assert ids == Enum.map(new_items, & &1.id)
+      end
+
+      switched = grid([id: "photos", label: "Photos", max_item_extent: 200], three_items())
+      assert {:ok, patched} = HTMLRenderer.apply_ops(render!(old), Diff.diff(old, switched))
+      assert HTMLRenderer.html(patched) == html!(switched)
+      assert HTMLRenderer.html(patched) =~ "lvn-grid-view--extent"
+
+      both = grid([id: "photos", label: "Photos", columns: 3, max_item_extent: 200], [])
+
+      assert {:error, %{reason: :invalid_tree, errors: [%{reason: :invalid_grid_layout}]}} =
+               HTMLRenderer.apply_ops(render!(old), Diff.diff(old, both))
+    end
+
+    test "role=list and aria-label on the ul, only li children (1.3.1, 4.1.2)" do
+      tree = grid([id: "photos", label: "Photos", max_item_extent: 200], three_items())
+      html = html!(tree)
+      doc = Floki.parse_fragment!(html)
+
+      assert [{"ul", _attrs, children} = ul] = doc
+      assert Floki.attribute(ul, "role") == ["list"]
+      assert Floki.attribute(ul, "aria-label") == ["Photos"]
+      assert length(children) == 3
+      assert Enum.all?(children, &match?({"li", _, _}, &1))
+
+      for forbidden <-
+            ~w(tabindex aria-hidden onkey phx-keydown phx-keyup accesskey phx-click) ++
+              [~s(role="grid"), "gridcell", ~s(role="row")] do
+        refute html =~ forbidden, forbidden
+      end
+    end
+
+    test "li elements and the buttons inside them follow tree order (1.3.2, 2.4.3)" do
+      tree =
+        grid([id: "g", label: "Tools", columns: 2], [
+          item("a", "First"),
+          Widget.new("Row", [id: "r1"], [grid_button("one")]),
+          item("b", "Middle"),
+          Widget.new("Row", [id: "r2"], [grid_button("two")])
+        ])
+
+      doc = tree |> html!() |> Floki.parse_fragment!()
+
+      assert doc |> Floki.find("li") |> Enum.flat_map(&Floki.attribute(&1, "id")) ==
+               ["a", "r1", "b", "r2"]
+
+      assert doc |> Floki.find("button") |> Enum.map(&Floki.text/1) == ["ONE", "TWO"]
+    end
+
+    test "a Button with action in an item keeps its hotkey (2.1.4)" do
+      alias LiveViewNative.UI.Action
+      alias LiveViewNative.UI.Action.Keymap
+
+      {:ok, keymap} =
+        Keymap.new([Action.new!(id: :save, label: "Save", hotkeys: %{web: "Ctrl+S"})])
+
+      button =
+        Widget.new("Button",
+          id: "save",
+          label: "Save",
+          action: "save",
+          events: [on_press: "save"]
+        )
+
+      tree = grid([id: "g", label: "G", columns: 2], [Widget.new("Row", [id: "r"], [button])])
+
+      assert {:ok, state} = HTMLRenderer.render(tree, keymap: keymap)
+      html = HTMLRenderer.html(state)
+
+      assert html =~ ~s(aria-keyshortcuts="Control+S")
+      assert html =~ ~s(<kbd class="lvn-hotkey" aria-hidden="true">Ctrl+S</kbd>)
+
+      assert html =~
+               ~s(<li id="r" class="lvn-grid-view__item"><div class="lvn-row"><button id="save")
+    end
+
+    test "the new HTML has no px length; every length is rem (1.4.4)" do
+      for props <- [
+            [columns: 3, spacing: 8, run_spacing: 12],
+            [max_item_extent: 200.5, spacing: 4, run_spacing: 6]
+          ] do
+        html = html!(grid([id: "g", label: "G"] ++ props, three_items()))
+        refute html =~ "px"
+        assert html =~ "rem"
+      end
+    end
+
+    test "the moduledoc documents the grid contract" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, _} = Code.fetch_docs(HTMLRenderer)
+
+      names =
+        ~w(lvn-grid-view lvn-grid-view--columns lvn-grid-view--extent lvn-grid-view__item
+           --lvn-columns --lvn-max-extent :invalid_grid_layout docs/adr/R-023.md) ++
+          [~s(role="grid")]
+
+      for name <- names do
+        assert moduledoc =~ name, name
+      end
+
+      assert moduledoc =~ "| `GridView` |"
+      assert moduledoc =~ "three exceptions"
     end
   end
 end

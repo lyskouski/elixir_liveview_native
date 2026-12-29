@@ -37,11 +37,14 @@ defmodule LiveViewNative.UI.Widgets do
       keyboard-reachable area whose children scroll.
     * `LiveViewNative.UI.Widgets.ListView` (`"ListView"`): a list of keyed
       items, given as children or built from a LiveView stream.
+    * `LiveViewNative.UI.Widgets.GridView` (`"GridView"`): keyed items in a
+      fixed number of columns or in as many columns as fit.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
-  renderer that accepts definitions. Later widget items (R-023 to R-034)
+  renderer that accepts definitions. Later widget items (R-024 to R-034)
   extend `core/0` and the renderers' mappings. See `docs/adr/R-007.md`,
-  `docs/adr/R-020.md`, `docs/adr/R-021.md` and `docs/adr/R-022.md`.
+  `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md` and
+  `docs/adr/R-023.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
@@ -52,6 +55,7 @@ defmodule LiveViewNative.UI.Widgets do
     Container,
     Expanded,
     Flexible,
+    GridView,
     ListView,
     Padding,
     Positioned,
@@ -87,7 +91,8 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.Positioned,
         LiveViewNative.UI.Widgets.Wrap,
         LiveViewNative.UI.Widgets.ScrollView,
-        LiveViewNative.UI.Widgets.ListView
+        LiveViewNative.UI.Widgets.ListView,
+        LiveViewNative.UI.Widgets.GridView
       ]
 
   """
@@ -110,6 +115,7 @@ defmodule LiveViewNative.UI.Widgets do
       Positioned,
       Wrap,
       ScrollView,
-      ListView
+      ListView,
+      GridView
     ]
 end

@@ -20,6 +20,7 @@
 - [R-020: box layout widgets `Container`, `Padding`, `Center`, `Align`, `SizedBox`, `Spacer`, `Expanded` and `Flexible`](R-020.md)
 - [R-021: stack layout widgets `Stack`, `Positioned` and `Wrap`](R-021.md)
 - [R-022: scrolling lists, `ScrollView` and `ListView` with items backed by LiveView streams](R-022.md)
+- [R-023: `GridView` with fixed column count and max item extent layouts](R-023.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
 - [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)
