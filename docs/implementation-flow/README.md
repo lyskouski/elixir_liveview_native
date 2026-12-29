@@ -16,3 +16,4 @@
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
 - [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)
 - [R-062: `assert_accessible/1`, one accessibility check for a whole screen](R-062.md)
+- [R-063: focus, title announcement and return focus when screens switch, plus reduced motion](R-063.md)
