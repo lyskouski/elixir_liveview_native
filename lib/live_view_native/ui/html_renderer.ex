@@ -8,8 +8,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   one renderer per platform. This is the renderer for the Web, and for the
   desktop, which shows the same HTML in a `:wx` WebView. It is pure: the
   state holds the tree and the HTML built from it, and every call returns a
-  new state. Patching the DOM in the browser is left to Phoenix LiveView
-  (roadmap item R-008). See `docs/adr/R-007.md`.
+  new state. `LiveViewNative.UI.App` delivers this HTML through a Phoenix
+  LiveView, whose DOM patching updates the page in the browser. See
+  `docs/adr/R-007.md` and `docs/adr/R-008.md`.
 
   It accepts only the widgets in `LiveViewNative.UI.Widgets.core/0`. Any
   other widget type is reported as `:unknown_widget_type`.
@@ -54,7 +55,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   The styles for these classes are in
   `priv/static/live_view_native_ui.css`; `stylesheet_path/0` returns its
-  path. Nothing serves or links it yet (R-008).
+  path. `LiveViewNative.UI.App` documents how to serve it with `Plug.Static`,
+  and `LiveViewNative.UI.App.stylesheet/1` links it.
 
   ## How it keeps the renderer contract
 
@@ -64,9 +66,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `html/1` after `render(new)`.
     * **(b) Identity.** A keyed widget keeps the same `id` attribute after an
       `:update` or `:move`, and its element sits at the node's new position.
-      Keeping the same DOM element, and so keyboard focus, in the browser is
-      the job of LiveView's DOM patching (R-008) and of focus management
-      (R-063).
+      `LiveViewNative.UI.App` delivers the HTML through LiveView, whose DOM
+      patching matches elements by `id`, so the same DOM element, and so
+      keyboard focus, is kept when it is updated. Focus after a move or a
+      removal is focus management (R-063).
     * **(c) Accessibility.** Each widget maps to the native HTML element for
       its declared role (`docs/adr/R-059.md`, "Web"), so the browser exposes
       role, name and state with no ARIA. See "Accessibility" below.
@@ -111,7 +114,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * **Status messages (4.1.3)** are not applicable: there are no live
       regions. Announcements come in R-063.
     * Keeping focus on a moved element in the live DOM, and moving focus
-      after the focused element is removed: R-008 and R-063.
+      after the focused element is removed: R-063. `LiveViewNative.UI.App`
+      delivers the HTML through LiveView's DOM patching, which matches
+      elements by `id`.
     * Decorative widgets (`aria-hidden`): R-020 to R-034. None of the four
       core widgets is decorative.
     * A reusable `assert_accessible/1`: R-062. Dark mode and themes: R-016

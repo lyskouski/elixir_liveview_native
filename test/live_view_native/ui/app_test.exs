@@ -1,0 +1,461 @@
+defmodule LiveViewNative.UI.AppTest do
+  # Not async: the LiveViews run under the shared test endpoint, as in the
+  # other integration tests.
+  use ExUnit.Case, async: false
+
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  alias LiveViewNative.UI.{App, HTMLRenderer}
+  alias LiveViewNative.UI.App.RenderError
+  alias LiveViewNativeTest.UI.{CounterAppLive, LimitedAppLive}
+
+  @endpoint LiveViewNativeTest.Endpoint
+
+  @static_opts [
+    at: "/live_view_native_ui",
+    from: {:live_view_native, "priv/static"},
+    only: ~w(live_view_native_ui.css)
+  ]
+
+  setup do
+    conn =
+      build_conn()
+      |> Plug.Test.init_test_session(%{})
+      |> Plug.Conn.put_req_header("accept", "text/html")
+
+    {:ok, conn: conn}
+  end
+
+  # Helpers
+
+  defp with_layout(conn) do
+    Phoenix.Controller.put_root_layout(conn, html: {LiveViewNativeTest.UI.Layouts, :root})
+  end
+
+  defp expected_html(count \\ 0, disabled \\ MapSet.new()) do
+    {:ok, html} =
+      HTMLRenderer.render_to_string(
+        CounterAppLive.widget_tree(%{count: count, disabled: disabled})
+      )
+
+    html
+  end
+
+  # The `div.lvn-app` element of an HTML document or fragment.
+  defp app_node(html) do
+    {:ok, doc} = Floki.parse_document(html)
+    assert [node] = Floki.find(doc, "div.lvn-app")
+    node
+  end
+
+  # The HTML inside `div.lvn-app`, as the LiveView test client serializes it.
+  defp app_html(html) do
+    {"div", _attrs, children} = app_node(html)
+    Floki.raw_html(children)
+  end
+
+  defp ids(html, selector) do
+    html |> app_node() |> Floki.find(selector) |> Enum.flat_map(&Floki.attribute(&1, "id"))
+  end
+
+  # Every attribute name in the wrapper and its subtree.
+  defp attribute_names(html) do
+    node = app_node(html)
+
+    [node | Floki.find(node, "*")]
+    |> Enum.flat_map(fn {_tag, attrs, _children} -> Enum.map(attrs, &elem(&1, 0)) end)
+    |> Enum.uniq()
+  end
+
+  defp unwrap(%Plug.Conn.WrapperError{reason: reason}), do: unwrap(reason)
+  defp unwrap(exception), do: exception
+
+  defp compile(source) do
+    name = "LiveViewNative.UI.AppTest.Compiled#{System.unique_integer([:positive])}"
+
+    fn -> Code.compile_string(String.replace(source, "MODULE", name)) end
+  end
+
+  describe "render" do
+    test "the connected render holds exactly the HTMLRenderer output", %{conn: conn} do
+      {:ok, _view, html} = live(conn, "/ui/counter")
+
+      assert app_html(html) == expected_html()
+    end
+
+    test "the disconnected render holds the same widget HTML", %{conn: conn} do
+      {:ok, _view, html} = live(conn, "/ui/counter")
+
+      body = conn |> get("/ui/counter") |> html_response(200)
+
+      assert body =~ ~s(<div class="lvn-app">) <> expected_html() <> "</div>"
+      assert app_html(body) == app_html(html)
+    end
+
+    test "the ~LVN screen renders the same HTML as the Widget.new/3 screen", %{conn: conn} do
+      {:ok, _view, counter} = live(conn, "/ui/counter")
+      {:ok, _view, lvn} = live(conn, "/ui/lvn")
+
+      assert app_html(lvn) == app_html(counter)
+
+      body = conn |> get("/ui/lvn") |> html_response(200)
+      assert body =~ ~s(<div class="lvn-app">) <> expected_html() <> "</div>"
+    end
+
+    test "the ~LVN screen follows updates like the Widget.new/3 screen", %{conn: conn} do
+      {:ok, counter, _} = live(conn, "/ui/counter")
+      {:ok, lvn, _} = live(conn, "/ui/lvn")
+
+      for view <- [counter, lvn] do
+        send(view.pid, {:set, 3})
+        send(view.pid, {:disable, "dec"})
+      end
+
+      assert app_html(render(lvn)) == app_html(render(counter))
+      expected = ~s(<div class="lvn-app">) <> expected_html(3, MapSet.new(["dec"])) <> "</div>"
+      assert app_html(render(counter)) == app_html(expected)
+    end
+
+    test "an update changes the count and keeps the buttons in place", %{conn: conn} do
+      {:ok, view, html} = live(conn, "/ui/counter")
+      before = ids(html, "button")
+
+      send(view.pid, {:set, 5})
+      html = render(view)
+
+      assert html |> app_node() |> Floki.find("#count") |> Floki.text() == "5"
+      assert length(Floki.find(app_node(html), "#inc")) == 1
+      assert length(Floki.find(app_node(html), "#dec")) == 1
+      assert ids(html, "button") == before
+      assert before == ["dec", "inc"]
+      assert app_html(html) == expected_html(5)
+    end
+
+    test "the rendered value is a %Phoenix.LiveView.Rendered{} with one wrapper" do
+      assigns = %{__changed__: nil, count: 2, disabled: MapSet.new()}
+      rendered = CounterAppLive.render(assigns)
+
+      assert %Phoenix.LiveView.Rendered{} = rendered
+
+      assert rendered |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary() ==
+               ~s(<div class="lvn-app">) <> expected_html(2) <> "</div>"
+    end
+
+    test "a widget_tree/1 result that is not a tree raises ArgumentError" do
+      defmodule NotATreeLive do
+        use Phoenix.LiveView
+        use LiveViewNative.UI.App
+
+        def widget_tree(_assigns), do: :nope
+      end
+
+      error = assert_raise ArgumentError, fn -> NotATreeLive.render(%{__changed__: nil}) end
+      assert error.message =~ "widget_tree/1 must return a %LiveViewNative.UI.Widget{}"
+      assert error.message =~ ":nope"
+    end
+  end
+
+  describe "options" do
+    test "the default :widgets is Widgets.core/0 and :title is stored" do
+      assert CounterAppLive.__lvn_ui_app__() == %{
+               widgets: LiveViewNative.UI.Widgets.core(),
+               title: "Counter"
+             }
+    end
+
+    test "an unknown option raises ArgumentError" do
+      run =
+        compile("""
+        defmodule MODULE do
+          use Phoenix.LiveView
+          use LiveViewNative.UI.App, foo: 1
+          def widget_tree(_), do: nil
+        end
+        """)
+
+      error = assert_raise ArgumentError, run
+      assert error.message =~ "unknown option :foo"
+      assert error.message =~ "[:widgets, :title]"
+    end
+
+    test "a :widgets item that is not a widget definition raises ArgumentError" do
+      run =
+        compile("""
+        defmodule MODULE do
+          use Phoenix.LiveView
+          use LiveViewNative.UI.App, widgets: [String]
+          def widget_tree(_), do: nil
+        end
+        """)
+
+      error = assert_raise ArgumentError, run
+      assert error.message =~ "String in :widgets is not a widget definition"
+    end
+
+    test "two :widgets items with the same type raise ArgumentError" do
+      run =
+        compile("""
+        defmodule MODULE do
+          use Phoenix.LiveView
+
+          use LiveViewNative.UI.App,
+            widgets: [LiveViewNative.UI.Widgets.Button, LiveViewNative.UI.TestWidgets.Button]
+
+          def widget_tree(_), do: nil
+        end
+        """)
+
+      error = assert_raise ArgumentError, run
+      assert error.message =~ "LiveViewNative.UI.Widgets.Button"
+      assert error.message =~ "LiveViewNative.UI.TestWidgets.Button"
+      assert error.message =~ ~s(both define type "Button")
+    end
+
+    test "a :widgets type that HTMLRenderer cannot render raises ArgumentError" do
+      run =
+        compile("""
+        defmodule MODULE do
+          use Phoenix.LiveView
+          use LiveViewNative.UI.App, widgets: [LiveViewNative.UI.TestWidgets.Divider]
+          def widget_tree(_), do: nil
+        end
+        """)
+
+      error = assert_raise ArgumentError, run
+      assert error.message =~ ~s(declares type "Divider")
+      assert error.message =~ "HTMLRenderer renders only"
+    end
+
+    test "a blank :title raises ArgumentError" do
+      run =
+        compile("""
+        defmodule MODULE do
+          use Phoenix.LiveView
+          use LiveViewNative.UI.App, title: "  "
+          def widget_tree(_), do: nil
+        end
+        """)
+
+      error = assert_raise ArgumentError, run
+      assert error.message =~ ":title to be non-blank text"
+      assert error.message =~ "2.4.2"
+    end
+
+    test "use without use Phoenix.LiveView first raises ArgumentError" do
+      run =
+        compile("""
+        defmodule MODULE do
+          use LiveViewNative.UI.App
+          def widget_tree(_), do: nil
+        end
+        """)
+
+      error = assert_raise ArgumentError, run
+      assert error.message =~ "must come after use Phoenix.LiveView"
+    end
+
+    test "a module that also defines render/1 raises CompileError" do
+      run =
+        compile("""
+        defmodule MODULE do
+          use Phoenix.LiveView
+          use LiveViewNative.UI.App
+          def widget_tree(_), do: nil
+          def render(assigns), do: ~H"<p>hi</p>"
+        end
+        """)
+
+      error = assert_raise CompileError, run
+      assert Exception.message(error) =~ "implement widget_tree/1 instead of render/1"
+    end
+  end
+
+  describe "errors" do
+    test "a :widgets list that leaves out a type gives :unknown_widget_type" do
+      error = assert_raise RenderError, fn -> LimitedAppLive.render(%{__changed__: nil}) end
+
+      assert error.module == LimitedAppLive
+      assert Enum.any?(error.errors, &(&1.reason == :unknown_widget_type))
+      assert error.message =~ "LimitedAppLive.widget_tree/1 returned an invalid widget tree"
+    end
+
+    test "mounting /ui/broken in its broken state raises RenderError", %{conn: conn} do
+      error =
+        try do
+          live(conn, "/ui/broken?broken=1")
+          flunk("expected the mount to raise")
+        rescue
+          e -> unwrap(e)
+        end
+
+      assert %RenderError{module: LiveViewNativeTest.UI.BrokenAppLive} = error
+      assert [%{reason: :blank_label, path: [0]} = renderer_error] = error.errors
+      assert error.message =~ renderer_error.message
+      assert error.message =~ "(1 error)"
+    end
+
+    @tag :capture_log
+    test "a connected LiveView that turns broken exits with RenderError", %{conn: conn} do
+      Process.flag(:trap_exit, true)
+      {:ok, view, _html} = live(conn, "/ui/broken")
+      ref = Process.monitor(view.pid)
+
+      send(view.pid, :break)
+
+      assert_receive {:DOWN, ^ref, :process, _pid, {%RenderError{} = error, _stack}}
+      assert [%{reason: :blank_label, path: [0]}] = error.errors
+    end
+
+    test "the message lists every error" do
+      errors = [%{message: "first problem"}, %{message: "second problem"}]
+      error = RenderError.exception(module: SomeLive, errors: errors)
+
+      assert error.message ==
+               "SomeLive.widget_tree/1 returned an invalid widget tree (2 errors):\n" <>
+                 "  * first problem\n  * second problem"
+
+      assert error.errors == errors
+    end
+  end
+
+  describe "stylesheet" do
+    test "stylesheet/1 links the default path" do
+      assert render_component(&App.stylesheet/1, %{}) ==
+               ~s(<link rel="stylesheet" href="/live_view_native_ui/live_view_native_ui.css">)
+    end
+
+    test "stylesheet/1 escapes a custom href" do
+      assert render_component(&App.stylesheet/1, %{href: ~s(/a"b<c)}) ==
+               ~s(<link rel="stylesheet" href="/a&quot;b&lt;c">)
+    end
+
+    test "Plug.Static with the documented options serves the stylesheet byte for byte" do
+      conn =
+        Plug.Test.conn(:get, "/live_view_native_ui/live_view_native_ui.css")
+        |> Plug.Static.call(Plug.Static.init(@static_opts))
+
+      assert conn.status == 200
+      assert conn.resp_body == File.read!(HTMLRenderer.stylesheet_path())
+    end
+  end
+
+  describe "accessibility" do
+    test "role, name and state (1.3.1, 4.1.2)", %{conn: conn} do
+      {:ok, view, html} = live(conn, "/ui/counter")
+
+      assert [{"button", attrs, _}] = html |> app_node() |> Floki.find("#inc")
+      assert {"type", "button"} in attrs
+      assert html |> app_node() |> Floki.find("#inc") |> Floki.text() == "+"
+      assert html |> app_node() |> Floki.find("#inc[disabled]") == []
+
+      send(view.pid, {:disable, "inc"})
+      html = render(view)
+      assert [{"button", _, _}] = html |> app_node() |> Floki.find("#inc[disabled]")
+      assert html |> app_node() |> Floki.find("#dec[disabled]") == []
+
+      send(view.pid, {:enable, "inc"})
+      html = render(view)
+      assert html |> app_node() |> Floki.find("#inc[disabled]") == []
+
+      assert {"div", [{"class", "lvn-app"}], _} = app_node(html)
+
+      names = attribute_names(html)
+      refute "role" in names
+      refute "tabindex" in names
+      refute Enum.any?(names, &String.starts_with?(&1, "aria-"))
+    end
+
+    test "value (4.1.2, 1.3.1)", %{conn: conn} do
+      {:ok, view, html} = live(conn, "/ui/counter")
+      assert html |> app_node() |> Floki.find("#count") |> Floki.text() == "0"
+
+      for n <- [1, 42, -3, 0] do
+        send(view.pid, {:set, n})
+        html = render(view)
+
+        assert [{"span", attrs, _}] = html |> app_node() |> Floki.find("#count")
+        assert html |> app_node() |> Floki.find("#count") |> Floki.text() == to_string(n)
+        refute Enum.any?(attrs, fn {_name, value} -> value == to_string(n) end)
+      end
+    end
+
+    test "keyboard and focus order (2.1.1, 2.1.2, 2.4.3)", %{conn: conn} do
+      {:ok, _view, html} = live(conn, "/ui/counter")
+      node = app_node(html)
+
+      for {tag, attrs, _} <- Floki.find(node, "#dec, #inc") do
+        assert tag == "button"
+        assert {"type", "button"} in attrs
+      end
+
+      names = attribute_names(html)
+
+      for handler <-
+            ~w(tabindex phx-keydown phx-keyup phx-window-keydown phx-window-keyup onkeydown onkeyup onkeypress) do
+        refute handler in names
+      end
+
+      assert ids(html, "button") == ["dec", "inc"]
+    end
+
+    test "focus is kept across updates by stable ids (2.4.3)", %{conn: conn} do
+      {:ok, view, html} = live(conn, "/ui/counter")
+      before = ids(html, "[id]")
+      assert before == ["count", "dec", "inc"]
+
+      send(view.pid, {:set, 7})
+      assert ids(render(view), "[id]") == before
+
+      send(view.pid, {:disable, "dec"})
+      assert ids(render(view), "[id]") == before
+
+      send(view.pid, {:enable, "dec"})
+      assert ids(render(view), "[id]") == before
+    end
+
+    test "page titled (2.4.2)", %{conn: conn} do
+      {:ok, view, _html} = live(with_layout(conn), "/ui/counter")
+      assert page_title(view) == "Counter"
+
+      {:ok, view, _html} = live(with_layout(conn), "/ui/lvn")
+      assert page_title(view) == "Counter (LVN)"
+
+      body = conn |> with_layout() |> get("/ui/counter") |> html_response(200)
+      assert body =~ "<title>Counter</title>"
+    end
+
+    test "focus visible, contrast, resize and reflow (2.4.7, 1.4.3, 1.4.11, 1.4.4, 1.4.10)",
+         %{conn: conn} do
+      {:ok, _view, html} = live(conn, "/ui/counter")
+      {"div", attrs, _} = app_node(html)
+      refute List.keymember?(attrs, "style", 0)
+
+      assert render_component(&App.stylesheet/1, %{}) =~
+               ~s(href="/live_view_native_ui/live_view_native_ui.css")
+
+      conn =
+        Plug.Test.conn(:get, "/live_view_native_ui/live_view_native_ui.css")
+        |> Plug.Static.call(Plug.Static.init(@static_opts))
+
+      assert conn.status == 200
+      assert conn.resp_body == File.read!(HTMLRenderer.stylesheet_path())
+    end
+
+    test "hotkeys (2.1.4) are not applicable: no accesskey or aria-keyshortcuts", %{conn: conn} do
+      {:ok, _view, html} = live(conn, "/ui/counter")
+      names = attribute_names(html)
+
+      refute "accesskey" in names
+      refute "aria-keyshortcuts" in names
+    end
+
+    test "status messages (4.1.3) are not applicable: no live regions", %{conn: conn} do
+      {:ok, _view, html} = live(conn, "/ui/counter")
+      node = app_node(html)
+
+      refute "aria-live" in attribute_names(html)
+      assert Floki.find(node, "[role=status]") == []
+    end
+  end
+end
