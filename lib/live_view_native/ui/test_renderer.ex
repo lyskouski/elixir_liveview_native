@@ -1,0 +1,488 @@
+defmodule LiveViewNative.UI.TestRenderer do
+  @moduledoc """
+  A pure, in-memory `LiveViewNative.UI.Renderer` for tests.
+
+  It keeps the rendered widget tree and a log of every call in a struct, so
+  unit tests, the UI test helpers and the accessibility checks can see
+  exactly what a renderer receives, with `mix test` on Linux and no browser,
+  simulator or display. It has no processes and does no I/O. It is not a
+  production renderer: it validates the whole tree on every call and keeps
+  every tree and op list in its log. See `docs/adr/R-006.md`.
+
+  ## How it keeps the renderer contract
+
+    * **(a) Round trip.** `apply_ops/2` applies ops with
+      `LiveViewNative.UI.Diff.patch/2`, so rendering `old` and applying
+      `Diff.diff(old, new)` gives `tree/1 == new`, the same as rendering
+      `new`.
+    * **(b) Identity.** The focus aid (`focus/2`, `focused/1`) models
+      keyboard focus. `:move` and `:update` keep focus on a keyed node. A
+      `:remove` of the focused node or one of its ancestors loses it, even
+      when a node with the same id is inserted elsewhere in the same op list
+      (a keyed node that changes parent is a remove plus an insert, and every
+      real platform recreates it). When focus is lost, `{:focus_lost, id}` is
+      appended to the log right after `{:apply_ops, ops}`.
+    * **(c) Accessibility.** `accessibility/1` returns, for every widget, the
+      role, name, value and state from its `LiveViewNative.UI.WidgetDef`
+      accessibility declaration, with prop defaults applied. Decorative
+      widgets and everything under them are `hidden: true` and expose
+      nothing. Decorative widgets, and widgets inside them, cannot take focus.
+
+  ## Validation and defaults
+
+  `render/2` takes one option, `:defs`, a list of `LiveViewNative.UI.WidgetDef`
+  modules. With no definitions the tree is checked with
+  `LiveViewNative.UI.Widget.validate/1`, otherwise with
+  `LiveViewNative.UI.WidgetDef.validate_tree/2`. `apply_ops/2` checks only the
+  final tree, because an op list may briefly hold the same id twice.
+
+  Validation only checks. The state keeps the tree exactly as given or
+  patched, not the default-filled tree `validate_tree/2` returns, so the ops
+  a caller computes from its own trees patch the tree it expects. Prop
+  defaults are applied by `accessibility/1` alone.
+
+  `render/2` raises `ArgumentError` for bad options, because they are a
+  programming error. `apply_ops/2` never raises for any `ops` value, because
+  ops come from data.
+
+  ## Not applicable here
+
+  Hotkeys (WCAG 2.1.4) belong to roadmap items R-060 and R-061, because this
+  module adds no action. Contrast, text resize, reflow and focus visibility
+  (1.4.1, 1.4.3, 1.4.4, 1.4.10, 1.4.11, 2.4.7) do not apply, because the test
+  renderer produces no visual output; each platform renderer must meet them.
+  Status announcements (4.1.3) are not encoded in ops and belong to the
+  platform renderers and R-063.
+
+  ## Examples
+
+      iex> alias LiveViewNative.UI.{Diff, TestRenderer, Widget}
+      iex> old = Widget.new("Column", [], [Widget.new("Text", [], ["Hi"])])
+      iex> new = Widget.new("Column", [], [Widget.new("Text", [], ["Hello"])])
+      iex> {:ok, state} = TestRenderer.render(old, [])
+      iex> {:ok, state} = TestRenderer.apply_ops(state, Diff.diff(old, new))
+      iex> TestRenderer.text(state)
+      "Hello"
+      iex> TestRenderer.tree(state) == new
+      true
+
+  """
+
+  @behaviour LiveViewNative.UI.Renderer
+
+  alias LiveViewNative.UI.{Diff, Widget, WidgetDef}
+
+  defstruct tree: nil, log: [], defs: [], focus: nil
+
+  @typedoc "One entry of the log, oldest first."
+  @type log_entry ::
+          {:render, Widget.t()} | {:apply_ops, [Diff.op()]} | {:focus_lost, String.t()}
+
+  @typedoc """
+  The renderer state: the current tree, the log of successful calls, the
+  widget definitions given to `render/2` and the focused widget id.
+  """
+  @type t :: %__MODULE__{
+          tree: Widget.t(),
+          log: [log_entry()],
+          defs: [module()],
+          focus: String.t() | nil
+        }
+
+  @typedoc "Returned by `apply_ops/2` when the ops apply but leave an invalid tree."
+  @type invalid_tree_error :: %{
+          op: nil,
+          index: nil,
+          reason: :invalid_tree,
+          errors: [Widget.error() | WidgetDef.error(), ...],
+          message: String.t()
+        }
+
+  @typedoc "An `apply_ops/2` error."
+  @type error :: Diff.error() | invalid_tree_error()
+
+  @typedoc "What assistive technology is told about one widget node."
+  @type node_info :: %{
+          path: Widget.path(),
+          id: String.t() | nil,
+          type: String.t(),
+          role: WidgetDef.accessibility_role() | nil,
+          name: String.t() | nil,
+          value: term(),
+          state: %{optional(WidgetDef.state_key()) => term()},
+          hidden: boolean()
+        }
+
+  @doc """
+  Renders `tree` from scratch and returns a new state.
+
+  The only option is `:defs`, a list of `LiveViewNative.UI.WidgetDef`
+  modules (default `[]`). With `[]` the tree is validated with
+  `LiveViewNative.UI.Widget.validate/1`, otherwise with
+  `LiveViewNative.UI.WidgetDef.validate_tree/2`.
+
+  Returns `{:ok, state}` whose tree is `tree` as given and whose log is
+  `[{:render, tree}]`, or the validator's `{:error, errors}` unchanged.
+  Raises `ArgumentError` when `opts` is not a keyword list, has a key other
+  than `:defs`, or when `validate_tree/2` rejects the definitions.
+  """
+  @impl LiveViewNative.UI.Renderer
+  @spec render(Widget.t(), keyword()) ::
+          {:ok, t()} | {:error, [Widget.error() | WidgetDef.error(), ...]}
+  def render(tree, opts) do
+    defs = parse_opts!(opts)
+
+    case validate(tree, defs) do
+      :ok -> {:ok, %__MODULE__{tree: tree, log: [{:render, tree}], defs: defs, focus: nil}}
+      {:error, _errors} = error -> error
+    end
+  end
+
+  @doc """
+  Applies `ops` in list order and returns the new state.
+
+  Uses `LiveViewNative.UI.Diff.patch/2`, then validates the final tree the
+  same way `render/2` does. On success the new tree is stored and
+  `{:apply_ops, ops}` is appended to the log. If the focused node, or one of
+  its ancestors, was removed by any op, focus becomes `nil` and
+  `{:focus_lost, id}` is appended after it.
+
+  Returns the `patch/2` error unchanged when an op cannot be applied, and
+  `{:error, %{op: nil, index: nil, reason: :invalid_tree, errors: errors,
+  message: message}}` when the final tree is invalid. The given state is
+  never changed. Never raises for any `ops` value.
+  """
+  @impl LiveViewNative.UI.Renderer
+  @spec apply_ops(t(), [Diff.op()]) :: {:ok, t()} | {:error, error()}
+  def apply_ops(%__MODULE__{tree: tree, defs: defs, log: log, focus: focus} = state, ops) do
+    with {:ok, new_tree} <- Diff.patch(tree, ops),
+         :ok <- validate_final(new_tree, defs) do
+      log = log ++ [{:apply_ops, ops}]
+
+      if focus != nil and track_focus(tree, ops, focus) == :lost do
+        {:ok, %{state | tree: new_tree, log: log ++ [{:focus_lost, focus}], focus: nil}}
+      else
+        {:ok, %{state | tree: new_tree, log: log}}
+      end
+    end
+  end
+
+  @doc """
+  Returns the current tree.
+  """
+  @spec tree(t()) :: Widget.t()
+  def tree(%__MODULE__{tree: tree}), do: tree
+
+  @doc """
+  Returns every successful call, oldest first.
+  """
+  @spec log(t()) :: [log_entry()]
+  def log(%__MODULE__{log: log}), do: log
+
+  @doc """
+  Finds the widget whose `id` is `id`, searching in pre-order.
+
+  Returns `{:ok, widget}` or `:error`. `find(state, nil)` is `:error`.
+  """
+  @spec find(t(), String.t() | nil) :: {:ok, Widget.t()} | :error
+  def find(%__MODULE__{tree: tree}, id) do
+    case find_with_ancestors(tree, id, []) do
+      {:ok, widget, _ancestors} -> {:ok, widget}
+      :error -> :error
+    end
+  end
+
+  @doc """
+  Returns every text node of the tree in pre-order, joined with `" "`.
+
+  Text under decorative widgets is included: this is the raw content, not
+  what a screen reader reads. Use `accessibility/1` for that.
+  """
+  @spec text(t()) :: String.t()
+  def text(%__MODULE__{tree: tree}) do
+    tree
+    |> collect_text([])
+    |> Enum.reverse()
+    |> Enum.join(" ")
+  end
+
+  @doc """
+  Moves the test focus to the widget with `id`.
+
+  Returns `{:ok, state}`, `{:error, :not_found}` when no widget has that id,
+  or `{:error, :not_focusable}` when the widget is decorative or sits inside
+  a decorative widget. Without `:defs` there is no declaration to mark a
+  widget decorative, so every existing id is focusable. Focus is not logged.
+
+  ## Examples
+
+      iex> alias LiveViewNative.UI.{TestRenderer, Widget}
+      iex> {:ok, state} = TestRenderer.render(Widget.new("Column", id: "a"), [])
+      iex> TestRenderer.focus(state, "missing")
+      {:error, :not_found}
+      iex> {:ok, state} = TestRenderer.focus(state, "a")
+      iex> TestRenderer.focused(state)
+      "a"
+
+  """
+  @spec focus(t(), String.t()) :: {:ok, t()} | {:error, :not_found | :not_focusable}
+  def focus(%__MODULE__{tree: tree, defs: defs} = state, id) do
+    case find_with_ancestors(tree, id, []) do
+      :error ->
+        {:error, :not_found}
+
+      {:ok, widget, ancestors} ->
+        index = index_defs(defs)
+
+        if Enum.any?([widget.type | ancestors], &decorative?(index, &1)) do
+          {:error, :not_focusable}
+        else
+          {:ok, %{state | focus: id}}
+        end
+    end
+  end
+
+  @doc """
+  Returns the focused widget id, or `nil`.
+  """
+  @spec focused(t()) :: String.t() | nil
+  def focused(%__MODULE__{focus: focus}), do: focus
+
+  @doc """
+  Returns what assistive technology is told about every widget node.
+
+  One map per widget node (text nodes are skipped), in pre-order, with the
+  keys `:path`, `:id`, `:type`, `:role`, `:name`, `:value`, `:state` and
+  `:hidden`. Role, name, value and state come from the node's
+  `LiveViewNative.UI.WidgetDef` accessibility declaration:
+
+    * a `{:prop, key}` source reads `props[key]`; when the prop is absent or
+      `nil`, the declared default is used, or `nil` when there is none;
+    * the `:children` name joins the node's direct text children with
+      `" "`, or is `nil` when it has none;
+    * `state` has every declared state key.
+
+  A decorative node and all of its descendants are `hidden: true` with
+  `role: nil`, `name: nil`, `value: nil` and `state: %{}`.
+
+  Raises `ArgumentError` when the state was rendered without `:defs`.
+  """
+  @spec accessibility(t()) :: [node_info()]
+  def accessibility(%__MODULE__{defs: []}) do
+    raise ArgumentError,
+          "accessibility/1 needs widget definitions: pass defs: [MyWidget, ...] to render/2"
+  end
+
+  def accessibility(%__MODULE__{tree: tree, defs: defs}) do
+    index = index_defs(defs)
+
+    tree
+    |> snapshot([], index, false, [])
+    |> Enum.reverse()
+  end
+
+  # Options and validation
+
+  defp parse_opts!(opts) do
+    unless is_list(opts) and Keyword.keyword?(opts) do
+      raise ArgumentError,
+            "expected opts to be a keyword list with the only allowed option :defs, " <>
+              "got: #{inspect(opts)}"
+    end
+
+    case Keyword.keys(opts) -- [:defs] do
+      [] ->
+        Keyword.get(opts, :defs, [])
+
+      [key | _] ->
+        raise ArgumentError,
+              "unknown option #{inspect(key)} for #{inspect(__MODULE__)}.render/2, " <>
+                "the only allowed option is :defs"
+    end
+  end
+
+  defp validate(tree, []) do
+    case Widget.validate(tree) do
+      {:ok, _tree} -> :ok
+      {:error, _errors} = error -> error
+    end
+  end
+
+  defp validate(tree, defs) do
+    case WidgetDef.validate_tree(tree, defs) do
+      {:ok, _tree} -> :ok
+      {:error, _errors} = error -> error
+    end
+  end
+
+  defp validate_final(tree, defs) do
+    case validate(tree, defs) do
+      :ok ->
+        :ok
+
+      {:error, [first | _] = errors} ->
+        {:error,
+         %{
+           op: nil,
+           index: nil,
+           reason: :invalid_tree,
+           errors: errors,
+           message: "the ops produce an invalid tree: #{first.message}"
+         }}
+    end
+  end
+
+  # Focus
+
+  # Replays the ops one at a time. Focus is lost when any `:remove` takes
+  # out a subtree that holds the focused id. `patch/2` already applied the
+  # whole list, so the replay cannot fail.
+  defp track_focus(_tree, [], _id), do: :kept
+  defp track_focus(_tree, [{:remove, []} | _rest], _id), do: :lost
+
+  defp track_focus(tree, [op | rest], id) do
+    if removes_id?(tree, op, id) do
+      :lost
+    else
+      {:ok, tree} = Diff.patch(tree, [op])
+      track_focus(tree, rest, id)
+    end
+  end
+
+  defp removes_id?(tree, {:remove, path}, id) do
+    case node_at(tree, path) do
+      {:ok, node} -> contains_id?(node, id)
+      :error -> false
+    end
+  end
+
+  defp removes_id?(_tree, _op, _id), do: false
+
+  defp node_at(node, []), do: {:ok, node}
+
+  defp node_at(%Widget{children: children}, [index | rest]) do
+    case Enum.fetch(children, index) do
+      {:ok, child} -> node_at(child, rest)
+      :error -> :error
+    end
+  end
+
+  defp node_at(_node, _path), do: :error
+
+  defp contains_id?(%Widget{id: id}, id), do: true
+
+  defp contains_id?(%Widget{children: children}, id),
+    do: Enum.any?(children, &contains_id?(&1, id))
+
+  defp contains_id?(_text, _id), do: false
+
+  # Returns the widget with `id` and the types of its ancestors, nearest first.
+  defp find_with_ancestors(tree, id, ancestors) when is_binary(id) do
+    do_find(tree, id, ancestors)
+  end
+
+  defp find_with_ancestors(_tree, _id, _ancestors), do: :error
+
+  defp do_find(%Widget{id: id} = widget, id, ancestors), do: {:ok, widget, ancestors}
+
+  defp do_find(%Widget{type: type, children: children}, id, ancestors) do
+    Enum.find_value(children, :error, fn child ->
+      case do_find(child, id, [type | ancestors]) do
+        {:ok, _widget, _ancestors} = found -> found
+        :error -> nil
+      end
+    end)
+  end
+
+  defp do_find(_text, _id, _ancestors), do: :error
+
+  # Text
+
+  defp collect_text(text, acc) when is_binary(text), do: [text | acc]
+
+  defp collect_text(%Widget{children: children}, acc) do
+    Enum.reduce(children, acc, &collect_text/2)
+  end
+
+  # Accessibility
+
+  defp index_defs(defs) do
+    Map.new(defs, fn module ->
+      definition = module.__widget_def__()
+      {definition.type, definition}
+    end)
+  end
+
+  defp decorative?(index, type) do
+    case Map.fetch(index, type) do
+      {:ok, %{accessibility: %{decorative: true}}} -> true
+      _other -> false
+    end
+  end
+
+  defp snapshot(text, _path, _index, _hidden?, acc) when is_binary(text), do: acc
+
+  defp snapshot(%Widget{} = node, path, index, hidden?, acc) do
+    definition = Map.get(index, node.type)
+    hidden? = hidden? or decorative?(index, node.type)
+    acc = [node_info(node, path, definition, hidden?) | acc]
+
+    node.children
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn {child, i}, acc ->
+      snapshot(child, path ++ [i], index, hidden?, acc)
+    end)
+  end
+
+  defp node_info(node, path, _definition, true = _hidden?) do
+    %{
+      path: path,
+      id: node.id,
+      type: node.type,
+      role: nil,
+      name: nil,
+      value: nil,
+      state: %{},
+      hidden: true
+    }
+  end
+
+  defp node_info(node, path, definition, false = _hidden?) do
+    a11y = definition.accessibility
+
+    %{
+      path: path,
+      id: node.id,
+      type: node.type,
+      role: a11y.role,
+      name: resolve(a11y.name, node, definition),
+      value: resolve(a11y.value, node, definition),
+      state:
+        Map.new(a11y.state, fn {key, source} -> {key, resolve(source, node, definition)} end),
+      hidden: false
+    }
+  end
+
+  defp resolve(nil, _node, _definition), do: nil
+
+  defp resolve(:children, %Widget{children: children}, _definition) do
+    case Enum.filter(children, &is_binary/1) do
+      [] -> nil
+      texts -> Enum.join(texts, " ")
+    end
+  end
+
+  defp resolve({:prop, key}, %Widget{props: props}, definition) do
+    case Map.get(props, key) do
+      nil -> prop_default(definition, key)
+      value -> value
+    end
+  end
+
+  defp prop_default(definition, key) do
+    case Enum.find(definition.props, &(&1.name == key)) do
+      %{has_default: true, default: default} -> default
+      _other -> nil
+    end
+  end
+end
