@@ -202,7 +202,11 @@ defmodule LiveViewNative.UI.App do
   already claimed with `preventDefault`. It ignores a single-character
   hotkey (`K`, `Shift+K`, `/`) while focus is in a text field, `select`,
   `contenteditable` element or an element with role `textbox`,
-  `searchbox`, `combobox` or `spinbutton`. It never calls `preventDefault`
+  `searchbox`, `combobox` or `spinbutton`. It also leaves an editing or
+  navigation key with no modifier or only Shift (`Backspace`, `Delete`,
+  `Home`, `End`, the arrow keys, `Shift+Space` and the like) to a focused
+  text field or `input` of any type, such as a radio button or a slider,
+  so those controls keep working with the keyboard. It never calls `preventDefault`
   for a key that does not match, so Tab, Enter and Space keep working. It
   reads `aria-keyshortcuts` from the page on every key press, so a remap
   applies as soon as LiveView patches the page.
@@ -395,7 +399,9 @@ defmodule LiveViewNative.UI.App do
     end
 
     # Detected at compile time, so no `function_exported?/3` on every render.
-    keymap? = Module.defines?(env.module, {:keymap, 1})
+    # Only a public `def` counts: a private `defp keymap/1` cannot be called
+    # as `module.keymap/1` and is not the callback.
+    keymap? = Module.defines?(env.module, {:keymap, 1}, :def)
 
     quote generated: true do
       @doc false

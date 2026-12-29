@@ -6,8 +6,16 @@ import {test, describe} from "node:test"
 import assert from "node:assert/strict"
 import {loadHooks} from "./load_module.mjs"
 
-const {Hooks, KEYS, handleKeydown, hotkeyFromEvent, isSingleCharacter, isTypingTarget} =
-  await loadHooks()
+const {
+  Hooks,
+  KEYS,
+  handleKeydown,
+  hotkeyFromEvent,
+  isEditingKey,
+  isSingleCharacter,
+  isTypingTarget,
+  ownsEditingKeys
+} = await loadHooks()
 
 // Fakes
 
@@ -173,6 +181,27 @@ describe("isSingleCharacter", () => {
   })
 })
 
+describe("isEditingKey and ownsEditingKeys", () => {
+  test("editing keys are unmodified or Shift-only navigation and editing keys", () => {
+    for (const aria of ["Backspace", "Delete", "ArrowUp", "Shift+ArrowLeft", "Home", "End", "PageDown", "Shift+Space"]) {
+      assert.equal(isEditingKey(aria), true, aria)
+    }
+
+    for (const aria of ["Control+Backspace", "Alt+ArrowUp", "F5", "Escape", "K", "Control+S", ""]) {
+      assert.equal(isEditingKey(aria), false, aria)
+    }
+  })
+
+  test("typing targets and every input own editing keys; buttons do not", () => {
+    assert.equal(ownsEditingKeys(element("textarea")), true)
+    assert.equal(ownsEditingKeys(element("input", {}, {type: "radio"})), true)
+    assert.equal(ownsEditingKeys(element("input", {}, {type: "range"})), true)
+    assert.equal(ownsEditingKeys(element("button")), false)
+    assert.equal(ownsEditingKeys(element("div")), false)
+    assert.equal(ownsEditingKeys(null), false)
+  })
+})
+
 describe("handleKeydown", () => {
   test("a matching hotkey pushes the click message with lvn_hotkey", () => {
     const h = hook(root(button("save", "Control+S")))
@@ -271,6 +300,54 @@ describe("handleKeydown", () => {
       assert.equal(event.prevented, 1)
     })
   }
+
+  const editingKeys = [
+    ["Backspace", {key: "Backspace", code: "Backspace"}],
+    ["Delete", {key: "Delete", code: "Delete"}],
+    ["ArrowLeft", {key: "ArrowLeft", code: "ArrowLeft"}],
+    ["Shift+ArrowRight", {key: "ArrowRight", code: "ArrowRight", shiftKey: true}],
+    ["Home", {key: "Home", code: "Home"}],
+    ["Shift+Space", {key: " ", code: "Space", shiftKey: true}]
+  ]
+
+  const editingOwners = [
+    ...typingTargets,
+    ["radio", () => element("input", {}, {type: "radio"})],
+    ["range", () => element("input", {}, {type: "range"})],
+    ["checkbox", () => element("input", {}, {type: "checkbox"})]
+  ]
+
+  for (const [aria, fields] of editingKeys) {
+    for (const [name, target] of editingOwners) {
+      test(`editing key ${aria} stays with a focused ${name}`, () => {
+        const h = hook(root(button("b", aria)))
+        const event = keydown({...fields, target: target()})
+        handleKeydown(h, event)
+        assert.deepEqual(h.pushed, [])
+        assert.equal(event.prevented, 0)
+      })
+    }
+
+    test(`editing key ${aria} fires on a focused button`, () => {
+      const h = hook(root(button("b", aria)))
+      const event = keydown({...fields, target: element("button")})
+      handleKeydown(h, event)
+      assert.equal(h.pushed.length, 1)
+      assert.equal(event.prevented, 1)
+    })
+  }
+
+  test("a modified editing key (Control+Backspace) fires in a text input", () => {
+    const h = hook(root(button("b", "Control+Backspace")))
+    const event = keydown({
+      key: "Backspace",
+      code: "Backspace",
+      ctrlKey: true,
+      target: element("input", {}, {type: "text"})
+    })
+    handleKeydown(h, event)
+    assert.equal(h.pushed.length, 1)
+  })
 
   for (const flag of ["isComposing", "repeat", "defaultPrevented"]) {
     test(`ignores an event with ${flag}`, () => {

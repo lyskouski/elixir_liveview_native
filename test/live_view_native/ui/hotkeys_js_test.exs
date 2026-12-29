@@ -16,7 +16,17 @@ defmodule LiveViewNative.UI.HotkeysJsTest do
         {nil, "node is not on PATH, so the JS hotkey tests are skipped"}
 
       path ->
-        {version, 0} = System.cmd(path, ["--version"])
+        # A broken `node` (non-zero exit, not executable) must skip the
+        # module, not crash the whole `mix test` run.
+        version =
+          try do
+            case System.cmd(path, ["--version"], stderr_to_stdout: true) do
+              {out, 0} -> out
+              {out, _status} -> "unreadable: " <> out
+            end
+          rescue
+            e -> "unreadable: " <> Exception.message(e)
+          end
 
         case Regex.run(~r/^v(\d+)\./, String.trim(version), capture: :all_but_first) do
           [major] ->

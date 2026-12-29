@@ -125,6 +125,37 @@ export function isSingleCharacter(aria) {
   return onlyShift && CHARACTER_KEYS.has(key)
 }
 
+// Keys that a focused form control uses for editing, moving the caret or
+// changing its value (Backspace in a text field, arrows in a radio group or
+// a range slider, Shift+Space while typing).
+const EDITING_KEYS = new Set([
+  "Space", "Backspace", "Delete", "Insert", "Home", "End", "PageUp", "PageDown",
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter", "Tab"
+])
+
+/**
+ * Returns true for a hotkey with no modifier or only Shift whose key is an
+ * editing or navigation key (`Backspace`, `ArrowLeft`, `Shift+Space`, ...).
+ * Takes a string from `hotkeyFromEvent`.
+ */
+export function isEditingKey(aria) {
+  if (typeof aria !== "string" || aria === "") return false
+  const parts = aria.split("+")
+  const key = parts.pop()
+  const onlyShift = parts.length === 0 || (parts.length === 1 && parts[0] === "Shift")
+  return onlyShift && EDITING_KEYS.has(key)
+}
+
+/**
+ * Returns true when `el` uses editing and navigation keys itself: every
+ * typing target, and every `input` (a radio group and a range slider move
+ * with the arrow keys). Such keys then stay with the control (WCAG 2.1.1).
+ */
+export function ownsEditingKeys(el) {
+  if (isTypingTarget(el)) return true
+  return String((el && el.tagName) || "").toLowerCase() === "input"
+}
+
 function isDisabled(el) {
   return el.disabled === true || (typeof el.hasAttribute === "function" && el.hasAttribute("disabled"))
 }
@@ -151,6 +182,7 @@ export function handleKeydown(hook, event) {
   const aria = hotkeyFromEvent(event)
   if (aria === null) return
   if (isSingleCharacter(aria) && isTypingTarget(event.target)) return
+  if (isEditingKey(aria) && ownsEditingKeys(event.target)) return
   const el = findTarget(hook.el, aria)
   if (el === null) return
   event.preventDefault()
