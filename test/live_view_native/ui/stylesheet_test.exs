@@ -573,4 +573,144 @@ defmodule LiveViewNative.UI.StylesheetTest do
       end
     end
   end
+
+  describe "scrolling lists (R-022)" do
+    alias LiveViewNative.UI.Contrast
+
+    @list_classes ~w(lvn-scroll-view lvn-scroll-view--vertical lvn-scroll-view--horizontal
+                     lvn-list-view lvn-list-view--scroll lvn-list-view__select)
+
+    # `[{selector, body}]` of every top-level rule whose selector names
+    # `lvn-scroll-view` or `lvn-list-view` (with or without a modifier).
+    defp list_rules(css) do
+      ~r/(?:^|\n)([^{}\n@][^{}]*?)\s*\{([^{}]*)\}/
+      |> Regex.scan(strip_comments(css), capture: :all_but_first)
+      |> Enum.filter(fn [selector, _body] -> selector =~ ~r/\.lvn-(scroll|list)-view/ end)
+      |> Enum.map(fn [selector, body] -> {String.trim(selector), body} end)
+    end
+
+    # `[{property, value}]` of a rule body.
+    defp declarations(body) do
+      ~r/([\w-]+)\s*:\s*([^;]+);/
+      |> Regex.scan(body, capture: :all_but_first)
+      |> Enum.map(fn [property, value] -> {property, String.trim(value)} end)
+    end
+
+    test "every new class has a rule, in a commented block", %{css: css} do
+      for class <- @list_classes do
+        assert css =~ ~r/(^|\n)\.#{class}\s*\{/, class
+      end
+
+      assert css =~ ~r/Scrolling lists \(R-022/
+
+      # Plus the two :focus-visible rules, `.lvn-scroll-view--horizontal > *`
+      # and the two reset rules.
+      assert length(list_rules(css)) == length(@list_classes) + 5
+    end
+
+    test "ScrollView scrolls on the axis of its direction, bounded by --lvn-height",
+         %{css: css} do
+      body = rule(css, ".lvn-scroll-view")
+      assert body =~ ~r/max-block-size:\s*var\(--lvn-height,\s*none\);/
+      assert body =~ ~r/max-width:\s*100%;/
+      assert body =~ ~r/display:\s*flex;/
+
+      vertical = rule(css, ".lvn-scroll-view--vertical")
+      assert vertical =~ ~r/flex-direction:\s*column;/
+      assert vertical =~ ~r/overflow-y:\s*auto;/
+      refute vertical =~ ~r/overflow-x/
+
+      horizontal = rule(css, ".lvn-scroll-view--horizontal")
+      assert horizontal =~ ~r/flex-direction:\s*row;/
+      assert horizontal =~ ~r/flex-wrap:\s*nowrap;/
+      assert horizontal =~ ~r/overflow-x:\s*auto;/
+      assert rule(css, ".lvn-scroll-view--horizontal > *") =~ ~r/flex-shrink:\s*0;/
+    end
+
+    test "ListView has no bullets, padding or margin, a gap and scrolls only with a height",
+         %{css: css} do
+      body = rule(css, ".lvn-list-view")
+      assert body =~ ~r/list-style:\s*none;/
+      assert body =~ ~r/(^|[\s;])margin:\s*0;/
+      assert body =~ ~r/(^|[\s;])padding:\s*0;/
+      assert body =~ ~r/gap:\s*var\(--lvn-spacing,\s*0\);/
+      assert body =~ ~r/max-width:\s*100%;/
+      refute body =~ ~r/overflow/
+
+      scroll = rule(css, ".lvn-list-view--scroll")
+      assert scroll =~ ~r/max-block-size:\s*var\(--lvn-height,\s*none\);/
+      assert scroll =~ ~r/overflow-y:\s*auto;/
+    end
+
+    test "the select button fills the item, aligns to the start and inherits font and color",
+         %{css: css} do
+      body = rule(css, ".lvn-list-view__select")
+      assert body =~ ~r/inline-size:\s*100%;/
+      assert body =~ ~r/text-align:\s*start;/
+      assert body =~ ~r/font:\s*inherit;/
+      assert body =~ ~r/(^|[\s;])color:\s*inherit;/
+      assert body =~ ~r/background:\s*transparent;/
+    end
+
+    test "both focus rings are a 2px outline in --lvn-color-focus (2.4.7)", %{css: css} do
+      for selector <- [".lvn-scroll-view:focus-visible", ".lvn-list-view__select:focus-visible"] do
+        assert rule(css, selector) =~ ~r/outline:\s*2px\s+solid\s+var\(--lvn-color-focus\);/,
+               selector
+      end
+
+      # The select ring is drawn inside the button, and scroll areas have
+      # padding, so overflow never clips a ring.
+      assert rule(css, ".lvn-list-view__select:focus-visible") =~ ~r/outline-offset:\s*-2px;/
+      assert rule(css, ".lvn-scroll-view") =~ ~r/padding:\s*0\.25rem;/
+      assert rule(css, ".lvn-list-view--scroll") =~ ~r/padding:\s*0\.25rem;/
+    end
+
+    test "the focus ring keeps at least 3:1 on every box color (1.4.11)", %{css: css} do
+      c = Contrast.colors(css)
+      assert Contrast.ratio(c["--lvn-color-focus"], c["--lvn-color-background"]) >= 3.0
+      assert Contrast.ratio(c["--lvn-color-focus"], c["--lvn-color-surface"]) >= 3.0
+    end
+
+    test "both widgets ignore an ancestor's custom properties and reset them for children",
+         %{css: css} do
+      assert rule(css, ".lvn-scroll-view") =~ ~r/--lvn-height:\s*initial;/
+      assert rule(css, ".lvn-list-view") =~ ~r/--lvn-height:\s*initial;/
+      assert rule(css, ".lvn-list-view") =~ ~r/--lvn-spacing:\s*initial;/
+
+      for selector <- [".lvn-scroll-view > *", ".lvn-list-view > *"] do
+        body = rule(css, selector)
+        assert body =~ ~r/--lvn-height:\s*initial;/, selector
+        assert body =~ ~r/--lvn-spacing:\s*initial;/, selector
+      end
+    end
+
+    test "no rule hides, clips, reorders or colors, and px only in outlines (1.4.3, 1.4.4, 2.4.7)",
+         %{css: css} do
+      rules = list_rules(css)
+      assert rules != []
+
+      for {selector, body} <- rules do
+        refute body =~ ~r/outline:\s*(none|0)\b/, selector
+        refute body =~ ~r/overflow(-[xy])?:\s*hidden/, selector
+        refute body =~ ~r/visibility\s*:/, selector
+        refute body =~ ~r/display:\s*none/, selector
+        refute body =~ ~r/(^|[\s;])order\s*:/, selector
+        refute body =~ ~r/z-index/, selector
+        refute body =~ ~r/row-reverse|column-reverse|wrap-reverse/, selector
+        refute body =~ ~r/border-color/, selector
+        refute body =~ ~r/max-height\s*:/, selector
+        refute body =~ ~r/(^|[\s;])height\s*:/, selector
+
+        for {property, value} <- declarations(body) do
+          if property == "color", do: assert(value == "inherit", selector)
+          if property == "background", do: assert(value == "transparent", selector)
+          refute property =~ ~r/^background-/, selector
+
+          unless property in ["outline", "outline-offset"] do
+            refute value =~ ~r/\d\s*px\b/, "#{selector} #{property}"
+          end
+        end
+      end
+    end
+  end
 end

@@ -36,7 +36,7 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
   defp html!(tree), do: tree |> render!() |> HTMLRenderer.html()
 
   describe "core widgets" do
-    test "core/0 returns the fifteen definitions in order" do
+    test "core/0 returns the seventeen definitions in order" do
       assert Widgets.core() == [
                Widgets.Column,
                Widgets.Row,
@@ -52,7 +52,9 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.Flexible,
                Widgets.Stack,
                Widgets.Positioned,
-               Widgets.Wrap
+               Widgets.Wrap,
+               Widgets.ScrollView,
+               Widgets.ListView
              ]
     end
 
@@ -2170,6 +2172,429 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
       end
 
       for widget <- ~w(Stack Positioned Wrap) do
+        assert moduledoc =~ "| `#{widget}` |", widget
+      end
+    end
+  end
+
+  describe "scrolling lists (R-022)" do
+    defp scroll(props, children), do: Widget.new("ScrollView", props, children)
+    defp list(props, children \\ []), do: Widget.new("ListView", props, children)
+    defp item(id, text), do: Widget.new("Text", [id: id], [text])
+
+    defp three_items, do: [item("a", "Milk"), item("b", "Bread"), item("c", "Eggs")]
+
+    defp errors(tree) do
+      assert {:error, errors} = HTMLRenderer.render(tree, [])
+      Enum.map(errors, &Map.take(&1, [:path, :field, :reason, :prop]))
+    end
+
+    defp select(id) do
+      ~s(<button class="lvn-list-view__select" type="button" value="#{id}" phx-click="open" ) <>
+        ~s(phx-value-lvn_widget="notes" phx-value-lvn_event="on_select">)
+    end
+
+    test "a vertical ScrollView without height has no style" do
+      assert html!(scroll([label: "Notes"], [item("a", "A")])) ==
+               ~s(<div class="lvn-scroll-view lvn-scroll-view--vertical" role="group" ) <>
+                 ~s(aria-label="Notes" tabindex="0"><span id="a" class="lvn-text">A</span></div>)
+    end
+
+    test "a horizontal ScrollView with height 240 gets --lvn-height:15rem" do
+      tree = scroll([id: "s", label: "Notes", direction: :horizontal, height: 240], ["x"])
+
+      assert html!(tree) ==
+               ~s(<div id="s" class="lvn-scroll-view lvn-scroll-view--horizontal" role="group" ) <>
+                 ~s(aria-label="Notes" tabindex="0" style="--lvn-height:15rem">x</div>)
+    end
+
+    test "a vertical ScrollView with height and a horizontal one without it" do
+      assert html!(scroll([label: "N", height: 240], [])) ==
+               ~s(<div class="lvn-scroll-view lvn-scroll-view--vertical" role="group" ) <>
+                 ~s(aria-label="N" tabindex="0" style="--lvn-height:15rem"></div>)
+
+      assert html!(scroll([label: "N", direction: :horizontal], [])) ==
+               ~s(<div class="lvn-scroll-view lvn-scroll-view--horizontal" role="group" ) <>
+                 ~s(aria-label="N" tabindex="0"></div>)
+    end
+
+    test "a static ListView with three keyed Text items" do
+      assert html!(list([id: "notes", label: "Notes"], three_items())) ==
+               ~s(<ul id="notes" class="lvn-list-view" role="list" aria-label="Notes">) <>
+                 ~s(<li id="a" class="lvn-list-view__item"><span class="lvn-text">Milk</span></li>) <>
+                 ~s(<li id="b" class="lvn-list-view__item"><span class="lvn-text">Bread</span></li>) <>
+                 ~s(<li id="c" class="lvn-list-view__item"><span class="lvn-text">Eggs</span></li>) <>
+                 ~s(</ul>)
+    end
+
+    test "a static ListView with on_select puts each item in one select button" do
+      tree = list([id: "notes", label: "Notes", events: [on_select: "open"]], three_items())
+
+      assert html!(tree) ==
+               ~s(<ul id="notes" class="lvn-list-view" role="list" aria-label="Notes">) <>
+                 ~s(<li id="a" class="lvn-list-view__item">) <>
+                 select("a") <>
+                 ~s(<span class="lvn-text">Milk</span></button></li>) <>
+                 ~s(<li id="b" class="lvn-list-view__item">) <>
+                 select("b") <>
+                 ~s(<span class="lvn-text">Bread</span></button></li>) <>
+                 ~s(<li id="c" class="lvn-list-view__item">) <>
+                 select("c") <>
+                 ~s(<span class="lvn-text">Eggs</span></button></li>) <>
+                 ~s(</ul>)
+    end
+
+    test "height adds lvn-list-view--scroll, and spacing and height go to style in order" do
+      tree = list([id: "notes", label: "Notes", spacing: 8, height: 240], [item("a", "A")])
+
+      assert html!(tree) =~
+               ~s(<ul id="notes" class="lvn-list-view lvn-list-view--scroll" role="list" ) <>
+                 ~s(aria-label="Notes" style="--lvn-spacing:0.5rem;--lvn-height:15rem">)
+
+      assert html!(list([id: "n", label: "N", spacing: 8], [item("a", "A")])) =~
+               ~s(<ul id="n" class="lvn-list-view" role="list" aria-label="N" ) <>
+                 ~s(style="--lvn-spacing:0.5rem">)
+    end
+
+    test "the item root has no id and no id appears twice (4.1.1)" do
+      tree =
+        scroll([id: "s", label: "Notes"], [
+          list([id: "notes", label: "Notes", events: [on_select: "open"]], three_items())
+        ])
+
+      doc = tree |> html!() |> Floki.parse_fragment!()
+      ids = doc |> Floki.find("[id]") |> Enum.flat_map(&Floki.attribute(&1, "id"))
+      assert ids == ["s", "notes", "a", "b", "c"]
+      assert Floki.find(doc, "span[id]") == []
+    end
+
+    test "every widget type as an item root loses only its id, and a Button keeps its wiring" do
+      roots = [
+        Widget.new("Column", [id: "i"], ["x"]),
+        Widget.new("Row", [id: "i"], ["x"]),
+        Widget.new("Text", [id: "i"], ["x"]),
+        Widget.new("Button", id: "i", label: "Go", events: [on_press: "go"]),
+        Widget.new("Container", [id: "i", padding: 8], ["x"]),
+        Widget.new("Padding", [id: "i"], ["x"]),
+        Widget.new("Center", [id: "i"], ["x"]),
+        Widget.new("Align", [id: "i"], ["x"]),
+        Widget.new("SizedBox", [id: "i"], ["x"]),
+        Widget.new("Stack", [id: "i"], ["x"]),
+        Widget.new("Wrap", [id: "i"], ["x"]),
+        Widget.new("ScrollView", [id: "i", label: "S"], ["x"]),
+        Widget.new("ListView", [id: "i", label: "L"], [item("j", "x")])
+      ]
+
+      for root <- roots do
+        html = html!(list([id: "notes", label: "Notes"], [root]))
+        alone = html!(root)
+        without_id = String.replace(alone, ~s( id="i"), "", global: false)
+
+        assert html ==
+                 ~s(<ul id="notes" class="lvn-list-view" role="list" aria-label="Notes">) <>
+                   ~s(<li id="i" class="lvn-list-view__item">#{without_id}</li></ul>),
+               root.type
+      end
+
+      button = Widget.new("Button", id: "i", label: "Go", events: [on_press: "go"])
+      html = html!(list([id: "notes", label: "Notes"], [button]))
+      assert html =~ ~s(phx-click="go" phx-value-lvn_widget="i" phx-value-lvn_event="on_press")
+    end
+
+    test "a stream-mode ListView is an empty phx-update=stream list in html/1" do
+      tree = Widget.new("Column", [], [list(id: "notes", label: "Notes", stream: "notes")])
+
+      assert html!(tree) ==
+               ~s(<div class="lvn-column"><ul id="notes" class="lvn-list-view" role="list" ) <>
+                 ~s(aria-label="Notes" phx-update="stream"></ul></div>)
+    end
+
+    test "__segments__/1 splits the HTML around each stream list" do
+      stream = list(id: "notes", label: "Notes", stream: "notes")
+      tree = Widget.new("Column", [], [stream, item("t", "T")])
+
+      assert [
+               ~s(<div class="lvn-column">),
+               {:stream, %{id: "notes", stream: "notes", attrs: attrs, list: %Widget{}}},
+               ~s(<span id="t" class="lvn-text">T</span></div>)
+             ] = HTMLRenderer.__segments__(render!(tree))
+
+      assert attrs == [
+               id: "notes",
+               class: "lvn-list-view",
+               role: "list",
+               "aria-label": "Notes",
+               style: nil,
+               "phx-update": "stream"
+             ]
+
+      static = list([id: "notes", label: "Notes"], three_items())
+      assert HTMLRenderer.__segments__(render!(static)) == [html!(static)]
+    end
+
+    test "render_list_item/3 renders the item without its id, with and without on_select" do
+      plain = list(id: "notes", label: "Notes", stream: "notes")
+      selectable = list(id: "notes", label: "Notes", stream: "notes", events: [on_select: "open"])
+
+      assert {:ok, html} = HTMLRenderer.render_list_item(plain, item("notes-1", "Milk"), [])
+      assert IO.iodata_to_binary(html) == ~s(<span class="lvn-text">Milk</span>)
+
+      assert {:ok, html} = HTMLRenderer.render_list_item(selectable, item("notes-1", "Milk"), [])
+
+      assert IO.iodata_to_binary(html) ==
+               ~s(<button class="lvn-list-view__select" type="button" value="notes-1" ) <>
+                 ~s(phx-click="open" phx-value-lvn_widget="notes" phx-value-lvn_event="on_select">) <>
+                 ~s(<span class="lvn-text">Milk</span></button>)
+    end
+
+    test "render_list_item/3 rejects a non-ListView list and bad options" do
+      assert_raise ArgumentError, fn ->
+        HTMLRenderer.render_list_item(Widget.new("Column", []), item("a", "A"), [])
+      end
+
+      list = list(id: "notes", label: "Notes", stream: "notes")
+
+      assert_raise ArgumentError, ~r/render_list_item\/3/, fn ->
+        HTMLRenderer.render_list_item(list, item("a", "A"), defs: [])
+      end
+    end
+
+    test ":missing_id for a ListView without an id, once even with on_select" do
+      assert errors(list([label: "Notes"], [item("a", "A")])) ==
+               [%{path: [], field: :id, reason: :missing_id}]
+
+      assert errors(list([label: "Notes", events: [on_select: "open"]], [item("a", "A")])) ==
+               [%{path: [], field: :id, reason: :missing_id}]
+    end
+
+    test ":missing_id for an item without an id and for a bare text item" do
+      tree =
+        Widget.new("Column", [], [
+          list([id: "notes", label: "Notes"], [item("a", "A"), Widget.new("Text", [], ["B"])])
+        ])
+
+      assert errors(tree) == [%{path: [0, 1], field: :id, reason: :missing_id}]
+
+      assert errors(list([id: "notes", label: "Notes"], ["text"])) ==
+               [%{path: [0], field: :id, reason: :missing_id}]
+    end
+
+    test ":children_not_allowed for a stream-mode ListView with children" do
+      tree = list([id: "notes", label: "Notes", stream: "notes"], [item("a", "A")])
+      assert errors(tree) == [%{path: [], field: :children, reason: :children_not_allowed}]
+    end
+
+    test ":nested_interactive for a Button, and for a widget with events, in an on_select item" do
+      button = Widget.new("Button", id: "x", label: "Delete")
+      row = Widget.new("Row", [id: "r"], [Widget.new("Text", [], ["Milk"]), button])
+      tree = list([id: "notes", label: "Notes", events: [on_select: "open"]], [row])
+
+      assert errors(tree) == [%{path: [0, 1], field: :type, reason: :nested_interactive}]
+
+      bound = Widget.new("Button", id: "x", label: "Delete", events: [on_press: "delete"])
+      tree = list([id: "notes", label: "Notes", events: [on_select: "open"]], [bound])
+      assert errors(tree) == [%{path: [0], field: :events, reason: :nested_interactive}]
+
+      inner = list([id: "inner", label: "Inner", events: [on_select: "x"]], [item("i", "I")])
+      wrapper = Widget.new("Column", [id: "w"], [inner])
+      tree = list([id: "notes", label: "Notes", events: [on_select: "open"]], [wrapper])
+      assert errors(tree) == [%{path: [0, 0], field: :events, reason: :nested_interactive}]
+    end
+
+    test ":nested_interactive for a ScrollView (a tab stop) in an on_select item, static or stream" do
+      area = scroll([id: "s", label: "Body"], [Widget.new("Text", [], ["Milk"])])
+      wrapper = Widget.new("Column", [id: "w"], [area])
+      tree = list([id: "notes", label: "Notes", events: [on_select: "open"]], [wrapper])
+
+      assert errors(tree) == [%{path: [0, 0], field: :type, reason: :nested_interactive}]
+
+      # Without on_select the item is no button, so a ScrollView is allowed.
+      assert {:ok, _} = HTMLRenderer.render(list([id: "notes", label: "Notes"], [wrapper]), [])
+
+      stream = list(id: "notes", label: "Notes", stream: "notes", events: [on_select: "open"])
+      item = Widget.new("Column", [id: "notes-1"], [area])
+
+      assert {:error, [%{path: [0], field: :type, reason: :nested_interactive}]} =
+               HTMLRenderer.render_list_item(stream, item, [])
+    end
+
+    test ":events_in_stream_item for a stream item with a bound Button, relative to the item" do
+      list = list(id: "notes", label: "Notes", stream: "notes")
+      bound = Widget.new("Button", id: "x", label: "Delete", events: [on_press: "delete"])
+      item = Widget.new("Row", [id: "notes-1"], [Widget.new("Text", [], ["Milk"]), bound])
+
+      assert {:error, [error]} = HTMLRenderer.render_list_item(list, item, [])
+      assert %{path: [1], field: :events, reason: :events_in_stream_item} = error
+      assert error.message =~ "on_select"
+
+      selectable = %{list | events: %{on_select: "open"}}
+      assert {:error, errors} = HTMLRenderer.render_list_item(selectable, item, [])
+
+      assert Enum.map(errors, & &1.reason) == [:nested_interactive, :events_in_stream_item]
+    end
+
+    test "render_list_item/3 needs an item id and a valid item" do
+      list = list(id: "notes", label: "Notes", stream: "notes")
+
+      assert {:error, [%{path: [], field: :id, reason: :missing_id}]} =
+               HTMLRenderer.render_list_item(list, Widget.new("Text", [], ["A"]), [])
+
+      assert {:error, [%{reason: :unknown_widget_type}]} =
+               HTMLRenderer.render_list_item(list, Widget.new("Nope", id: "a"), [])
+    end
+
+    test ":out_of_range for a negative height or spacing" do
+      assert errors(scroll([label: "N", height: -1], [])) ==
+               [%{path: [], field: :props, reason: :out_of_range, prop: :height}]
+
+      assert errors(list(id: "n", label: "N", spacing: -1, height: -2)) == [
+               %{path: [], field: :props, reason: :out_of_range, prop: :spacing},
+               %{path: [], field: :props, reason: :out_of_range, prop: :height}
+             ]
+
+      assert {:ok, _} = HTMLRenderer.render(list(id: "n", label: "N", spacing: 0, height: 0), [])
+    end
+
+    test ":blank_label for a blank ScrollView or ListView label (4.1.2)" do
+      assert errors(scroll([label: " "], [])) ==
+               [%{path: [], field: :props, reason: :blank_label, prop: :label}]
+
+      assert errors(list(id: "n", label: "")) ==
+               [%{path: [], field: :props, reason: :blank_label, prop: :label}]
+    end
+
+    test "round trip: apply_ops after an insert, a delete and a move equals render(new)" do
+      old = list([id: "notes", label: "Notes", events: [on_select: "open"]], three_items())
+      [a, b, c] = three_items()
+
+      for new_items <- [[a, item("d", "Tea"), b, c], [a, c], [c, a, b]] do
+        new = %{old | children: new_items}
+        assert {:ok, patched} = HTMLRenderer.apply_ops(render!(old), Diff.diff(old, new))
+        assert HTMLRenderer.html(patched) == html!(new)
+
+        ids =
+          patched
+          |> HTMLRenderer.html()
+          |> Floki.parse_fragment!()
+          |> Floki.find("li")
+          |> Enum.flat_map(&Floki.attribute(&1, "id"))
+
+        assert ids == Enum.map(new_items, & &1.id)
+      end
+    end
+
+    test "role and aria-label on both widgets (1.3.1, 4.1.2)" do
+      tree = scroll([label: "Area"], [list([id: "notes", label: "Notes"], three_items())])
+      doc = tree |> html!() |> Floki.parse_fragment!()
+
+      assert [area] = Floki.find(doc, "div.lvn-scroll-view")
+      assert Floki.attribute(area, "role") == ["group"]
+      assert Floki.attribute(area, "aria-label") == ["Area"]
+
+      assert [ul] = Floki.find(doc, "ul")
+      assert Floki.attribute(ul, "role") == ["list"]
+      assert Floki.attribute(ul, "aria-label") == ["Notes"]
+      assert length(Floki.find(ul, "li")) == 3
+    end
+
+    test "tabindex=0 only on ScrollView; no aria-hidden, aria-selected or key handler" do
+      tree =
+        scroll([label: "Area"], [
+          list([id: "notes", label: "Notes", events: [on_select: "open"]], three_items()),
+          scroll([label: "Inner", direction: :horizontal], [item("x", "X")])
+        ])
+
+      html = html!(tree)
+      doc = Floki.parse_fragment!(html)
+      tabbed = Floki.find(doc, "[tabindex]")
+
+      assert length(tabbed) == 2
+
+      for node <- tabbed do
+        assert Floki.attribute(node, "tabindex") == ["0"]
+        assert Floki.attribute(node, "class") |> hd() =~ "lvn-scroll-view"
+      end
+
+      for forbidden <- ~w(aria-hidden aria-selected onkey phx-keydown phx-keyup accesskey) do
+        refute html =~ forbidden, forbidden
+      end
+
+      for button <- Floki.find(doc, "button") do
+        assert Floki.attribute(button, "type") == ["button"]
+        assert Floki.attribute(button, "disabled") == []
+      end
+    end
+
+    test "selectable items are buttons named by their text, in tree order (2.1.1, 2.4.3)" do
+      tree = list([id: "notes", label: "Notes", events: [on_select: "open"]], three_items())
+      buttons = tree |> html!() |> Floki.parse_fragment!() |> Floki.find("button")
+
+      assert Enum.map(buttons, &Floki.text/1) == ["Milk", "Bread", "Eggs"]
+      assert Enum.flat_map(buttons, &Floki.attribute(&1, "value")) == ["a", "b", "c"]
+      assert Enum.flat_map(buttons, &Floki.attribute(&1, "phx-click")) == ~w(open open open)
+    end
+
+    test "the new HTML has no px length (1.4.4)" do
+      tree =
+        scroll([label: "A", height: 240], [
+          list([id: "notes", label: "N", spacing: 8, height: 120], three_items())
+        ])
+
+      refute html!(tree) =~ "px"
+    end
+
+    test "a Button with action in a static ListView without on_select keeps its hotkey (2.1.4)" do
+      alias LiveViewNative.UI.Action
+      alias LiveViewNative.UI.Action.Keymap
+
+      {:ok, keymap} =
+        Keymap.new([Action.new!(id: :save, label: "Save", hotkeys: %{web: "Ctrl+S"})])
+
+      button =
+        Widget.new("Button",
+          id: "save",
+          label: "Save",
+          action: "save",
+          events: [on_press: "save"]
+        )
+
+      tree = list([id: "notes", label: "Notes"], [Widget.new("Row", [id: "r"], [button])])
+
+      assert {:ok, state} = HTMLRenderer.render(tree, keymap: keymap)
+      html = HTMLRenderer.html(state)
+
+      assert html =~ ~s(aria-keyshortcuts="Control+S")
+      assert html =~ ~s(<kbd class="lvn-hotkey" aria-hidden="true">Ctrl+S</kbd>)
+
+      assert html =~
+               ~s(<li id="r" class="lvn-list-view__item"><div class="lvn-row"><button id="save")
+    end
+
+    test "assert_accessible passes for a ScrollView holding a selectable static ListView" do
+      tree =
+        scroll([id: "s", label: "Notes"], [
+          list([id: "notes", label: "Notes", events: [on_select: "open"]], three_items())
+        ])
+
+      {:ok, state} = TestRenderer.render(tree, defs: Widgets.core())
+      assert LiveViewNative.UI.Test.assert_accessible(state) == state
+    end
+
+    test "the moduledoc documents the scrolling list contract" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, _} = Code.fetch_docs(HTMLRenderer)
+
+      names =
+        ~w(lvn-scroll-view lvn-scroll-view--vertical lvn-scroll-view--horizontal lvn-list-view
+           lvn-list-view--scroll lvn-list-view__item lvn-list-view__select phx-update
+           :nested_interactive :events_in_stream_item :children_not_allowed
+           docs/adr/R-022.md) ++
+          [~s(role="list"), ~s(role="group"), ~s(tabindex="0"), "aria-selected", "VoiceOver"]
+
+      for name <- names do
+        assert moduledoc =~ name, name
+      end
+
+      for widget <- ~w(ScrollView ListView) do
         assert moduledoc =~ "| `#{widget}` |", widget
       end
     end

@@ -74,11 +74,63 @@ defmodule LiveViewNative.UI.App do
     4. raises `LiveViewNative.UI.App.RenderError` if step 2 or 3 failed;
     5. returns `<div class="lvn-app">…</div>` (with `id="lvn-app"
        phx-hook="LvnHotkeys"` when there is a keymap), whose content is
-       exactly `LiveViewNative.UI.HTMLRenderer.html/1` of the tree.
+       exactly `LiveViewNative.UI.HTMLRenderer.html/1` of the tree, except
+       that each `ListView` with `stream` set holds its stream items (see
+       "Streams").
 
   The whole tree is rendered on every update. The widget HTML is one dynamic
   value, so LiveView sends all of it on each change, and the browser patches
-  only the elements that changed.
+  only the elements that changed. A `ListView` with `stream` set is the one
+  exception, see "Streams".
+
+  ## Streams
+
+  A `ListView` can take its items from a Phoenix LiveView stream instead of
+  its children, like Flutter's `ListView.builder`. LiveView then sends only
+  inserted, updated and deleted items, and the server keeps no list of
+  them. See `docs/adr/R-022.md`.
+
+      def mount(_params, _session, socket) do
+        {:ok, stream(socket, :notes, Notes.list())}
+      end
+
+      @impl LiveViewNative.UI.App
+      def widget_tree(_assigns) do
+        Widget.new("ListView", id: "notes", label: "Notes", stream: "notes",
+          events: [on_select: "open"])
+      end
+
+      @impl LiveViewNative.UI.App
+      def list_item("notes", note, _assigns), do: Widget.new("Text", [], [note.title])
+
+      def handle_event("open", %LiveViewNative.UI.Event{value: dom_id}, socket) do
+        # dom_id is "notes-<id>"; it comes from the client, so look it up.
+        ...
+      end
+
+  `stream_insert/4` (with `at:`), `stream_delete/3` and `stream(...,
+  reset: true)` work as usual. The rules:
+
+    * The `ListView` is rendered as a real `phx-update="stream"` container
+      with the list's `id`. Each item is a `<li>` whose `id` is the stream's
+      DOM id. Everything else is still `HTMLRenderer` output, and an app
+      with no stream-mode `ListView` renders exactly as before.
+    * Each item is built by the optional `c:list_item/3` callback, whose
+      result's `id` is replaced by the stream's DOM id. The result is
+      checked against `:widgets` and rendered with
+      `LiveViewNative.UI.HTMLRenderer.render_list_item/3`.
+    * Widgets inside a stream item can't have events, because events are
+      decoded against the tree of `c:widget_tree/1`, which does not hold
+      stream items. Bind `on_select` on the `ListView`: its value is the
+      selected item's DOM id. Treat it as untrusted input.
+    * `LiveViewNative.UI.App.RenderError` is raised, with a message that
+      names the list's `id`, when the stream is not in `assigns.streams`
+      (`:unknown_stream`), when the module defines no `c:list_item/3`
+      (`:missing_list_item`), when `c:list_item/3` returns something that
+      is not a valid widget (`:invalid_list_item`, followed by the item's
+      errors), and when the module is a `LiveViewNative.UI.ScreenHost`
+      (`:stream_in_screen`): screens don't support streams yet, so give
+      their `ListView`s static children.
 
   ## Events
 
@@ -294,6 +346,13 @@ defmodule LiveViewNative.UI.App do
       what a screen reader announces matches what the app does.
     * **Page titled (2.4.2).** `:title` gives every page a `:page_title`,
       which the root layout shows in `<title>`.
+    * **Stream lists (1.3.1, 2.1.1, 2.4.3, 4.1.2).** A stream-mode
+      `ListView` keeps the `HTMLRenderer` semantics: a
+      `<ul role="list" aria-label="<label>">` with one `<li>` per item, and
+      with `on_select` one native `<button>` per item, named by the item's
+      text. DOM order, and so tab order, is stream order, including after
+      `stream_insert(..., at: 0)`. Items can't hold their own controls, so
+      no hotkey can point at a control that the server tree doesn't hold.
     * **Focus visible, contrast, resize and reflow (2.4.7, 1.4.3, 1.4.11,
       1.4.4, 1.4.10).** `stylesheet/1` links the `HTMLRenderer` stylesheet
       unchanged. The wrapper has no `style` attribute and this module adds no
@@ -307,7 +366,11 @@ defmodule LiveViewNative.UI.App do
       Announcing a triggered action: no roadmap item covers this yet.
     * **Status messages (4.1.3)** are not applicable to a plain App: it
       renders no live region. `LiveViewNative.UI.ScreenHost` adds one
-      that announces screen switches.
+      that announces screen switches. Stream inserts and deletes are not
+      announced; apps use a status widget (R-031).
+    * Streams in the screens of `LiveViewNative.UI.ScreenHost`, and focus
+      when the focused stream item is deleted or the stream is reset: no
+      roadmap item covers these yet.
     * Keeping focus when the focused element moves, is disabled or is
       removed inside one screen: no roadmap item covers this yet. Focus on
       a screen switch is handled by `LiveViewNative.UI.ScreenHost`.
@@ -352,7 +415,19 @@ defmodule LiveViewNative.UI.App do
   """
   @callback keymap(assigns :: map()) :: Keymap.t() | nil
 
-  @optional_callbacks keymap: 1
+  @doc """
+  Builds the widget for one item of the stream `stream_name`.
+
+  Optional; needed only when the tree has a `ListView` with `stream` set
+  (see "Streams" in the module documentation). `stream_name` is the
+  `ListView`'s `stream` prop, `item` is one item as given to
+  `Phoenix.LiveView.stream/4` or `stream_insert/4`, and `assigns` are the
+  LiveView's assigns. Return a `%LiveViewNative.UI.Widget{}`. Its `id` is
+  replaced by the stream's DOM id. Widgets inside it can't have events.
+  """
+  @callback list_item(stream_name :: String.t(), item :: term(), assigns :: map()) :: Widget.t()
+
+  @optional_callbacks keymap: 1, list_item: 3
 
   @doc """
   Turns a LiveView into a UI App. See the module documentation for `opts`.
@@ -412,6 +487,7 @@ defmodule LiveViewNative.UI.App do
     # Only a public `def` counts: a private `defp keymap/1` cannot be called
     # as `module.keymap/1` and is not the callback.
     keymap? = Module.defines?(env.module, {:keymap, 1}, :def)
+    list_item? = Module.defines?(env.module, {:list_item, 3}, :def)
 
     # Internal extension point (docs/adr/R-063.md, Decision 3): a module
     # such as `LiveViewNative.UI.ScreenHost` sets `@lvn_ui_inner_wrap` to
@@ -432,6 +508,9 @@ defmodule LiveViewNative.UI.App do
 
       @doc false
       Kernel.def(__lvn_ui_has_keymap__(), do: unquote(keymap?))
+
+      @doc false
+      Kernel.def(__lvn_ui_has_list_item__(), do: unquote(list_item?))
 
       @doc false
       Kernel.def(__lvn_ui_inner_wrap__(), do: unquote(Macro.escape(inner_wrap)))
@@ -553,9 +632,136 @@ defmodule LiveViewNative.UI.App do
     {filled, keymap} = current_tree!(module, assigns)
 
     case HTMLRenderer.render(filled, keymap: keymap) do
-      {:ok, state} -> state |> HTMLRenderer.html() |> inner_wrap(module, assigns) |> wrap(keymap)
-      {:error, errors} -> raise RenderError, module: module, errors: errors
+      {:ok, state} ->
+        case HTMLRenderer.__segments__(state) do
+          # No stream-mode ListView: exactly the output before R-022.
+          [html] -> html |> inner_wrap(module, assigns) |> wrap(keymap)
+          segments -> segments |> stream_segments(module, assigns, keymap) |> stream_wrap(keymap)
+        end
+
+      {:error, errors} ->
+        raise RenderError, module: module, errors: errors
     end
+  end
+
+  # Streams (docs/adr/R-022.md, D4). Each `{:stream, info}` segment becomes
+  # `%{attrs: attrs, stream: live_stream, render: fun}` for `lvn_segments/1`.
+  defp stream_segments(segments, module, assigns, keymap) do
+    if module.__lvn_ui_inner_wrap__() do
+      [{:stream, info} | _] = Enum.filter(segments, &match?({:stream, _}, &1))
+
+      stream_error!(module, :stream_in_screen, info, [
+        "ListView #{inspect(info.id)} reads stream #{inspect(info.stream)}, but streams are " <>
+          "not supported in screens yet (R-022); give the ListView static children"
+      ])
+    end
+
+    Enum.map(segments, fn
+      {:stream, info} ->
+        stream = fetch_stream!(module, assigns, info)
+
+        unless module.__lvn_ui_has_list_item__() do
+          stream_error!(module, :missing_list_item, info, [
+            "ListView #{inspect(info.id)} reads stream #{inspect(info.stream)}, but " <>
+              "#{inspect(module)} defines no list_item/3; define list_item/3 in " <>
+              "#{inspect(module)} to build each item of stream #{inspect(info.stream)}"
+          ])
+        end
+
+        %{
+          attrs: info.attrs,
+          stream: stream,
+          render: &render_list_item(module, assigns, keymap, info, &1, &2)
+        }
+
+      html ->
+        html
+    end)
+  end
+
+  # The stream named by the `stream` prop. Existing keys are compared as
+  # strings, so no atom is created from the prop; LiveView's own keys
+  # (`__changed__`, `__configured__`, `__ref__`) never match.
+  defp fetch_stream!(module, assigns, info) do
+    streams =
+      case Map.get(assigns, :streams) do
+        streams when is_map(streams) -> streams
+        _none -> %{}
+      end
+
+    found =
+      Enum.find_value(streams, fn {key, value} ->
+        name = if is_atom(key), do: Atom.to_string(key)
+
+        if name == info.stream and not String.starts_with?(name, "__") and
+             is_struct(value, Phoenix.LiveView.LiveStream),
+           do: value
+      end)
+
+    found ||
+      stream_error!(module, :unknown_stream, info, [
+        "ListView #{inspect(info.id)} reads stream #{inspect(info.stream)}, but " <>
+          "assigns.streams has no such stream; call stream(socket, :#{info.stream}, items) " <>
+          "in mount/3"
+      ])
+  end
+
+  # One stream item: built by `list_item/3`, keyed by the stream's DOM id,
+  # checked against the app's `:widgets`, rendered by `HTMLRenderer`.
+  defp render_list_item(module, assigns, keymap, info, dom_id, item) do
+    %{widgets: widgets} = module.__lvn_ui_app__()
+
+    result =
+      case module.list_item(info.stream, item, assigns) do
+        %Widget{} = widget ->
+          with {:ok, filled} <- WidgetDef.validate_tree(%{widget | id: dom_id}, widgets) do
+            HTMLRenderer.render_list_item(info.list, filled, keymap: keymap)
+          end
+
+        other ->
+          {:error,
+           [
+             %{
+               path: [],
+               field: :type,
+               reason: :not_a_widget,
+               message: "expected a %LiveViewNative.UI.Widget{}, got: #{inspect(other)}"
+             }
+           ]}
+      end
+
+    case result do
+      {:ok, html} ->
+        Phoenix.HTML.raw(html)
+
+      {:error, errors} ->
+        stream_error!(
+          module,
+          :invalid_list_item,
+          info,
+          [
+            "ListView #{inspect(info.id)}: #{inspect(module)}.list_item/3 returned an invalid " <>
+              "widget for the item #{inspect(dom_id)} of stream #{inspect(info.stream)}; " <>
+              "fix the errors below"
+          ],
+          errors
+        )
+    end
+  end
+
+  # Raises `RenderError` with one error that names the list's `id`,
+  # followed by the `inner` errors of an invalid item.
+  defp stream_error!(module, reason, info, message_parts, inner \\ []) do
+    error = %{
+      path: nil,
+      field: :props,
+      reason: reason,
+      prop: :stream,
+      id: info.id,
+      message: Enum.join(message_parts)
+    }
+
+    raise RenderError, module: module, errors: [error | inner]
   end
 
   defp inner_wrap(html, module, assigns) do
@@ -687,6 +893,39 @@ defmodule LiveViewNative.UI.App do
     assigns = %{__changed__: nil, html: Phoenix.HTML.raw(html)}
 
     ~H|<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys">{@html}</div>|
+  end
+
+  # The same two wrappers for a tree with stream lists (docs/adr/R-022.md,
+  # D4). The widget HTML is split into segments, and each stream-mode
+  # `ListView` is a real `phx-update="stream"` container, so LiveView sends
+  # only stream inserts, deletes and resets.
+  defp stream_wrap(segments, nil) do
+    assigns = %{__changed__: nil, segments: segments}
+
+    ~H|<div class="lvn-app"><.lvn_segments segments={@segments} /></div>|
+  end
+
+  defp stream_wrap(segments, %Keymap{}) do
+    assigns = %{__changed__: nil, segments: segments}
+
+    ~H|<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys"><.lvn_segments segments={@segments} /></div>|
+  end
+
+  # One text segment, the stream list after it (if any), then the rest,
+  # recursively, so each level is a `Rendered` and the stream comprehension
+  # is never nested in another comprehension. The text segments are raw
+  # and may hold an unclosed tag; LiveView joins statics and dynamics into
+  # one string before it parses them.
+  defp lvn_segments(%{segments: [html | rest]}) do
+    {list, rest} =
+      case rest do
+        [list | rest] -> {list, rest}
+        [] -> {nil, []}
+      end
+
+    assigns = %{__changed__: nil, html: Phoenix.HTML.raw(html), list: list, rest: rest}
+
+    ~H|{@html}<ul :if={@list} {@list.attrs}><li :for={{dom_id, item} <- @list.stream} id={dom_id} class="lvn-list-view__item">{@list.render.(dom_id, item)}</li></ul><.lvn_segments :if={@rest != []} segments={@rest} />|
   end
 
   # Compile-time option checks
