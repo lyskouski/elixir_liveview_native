@@ -81,3 +81,44 @@
   border-style: dashed;
   cursor: not-allowed;
 }
+
+/*
+ * Screen switches (docs/adr/R-063.md). The live region of
+ * LiveViewNative.UI.ScreenHost is hidden with the clip pattern, not with
+ * `display: none` or `visibility: hidden`, so screen readers still read it.
+ */
+.lvn-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/*
+ * The screen container is focused by script after a switch. It is not a
+ * control, so it shows no outline; every control keeps its own.
+ */
+.lvn-screen:focus {
+  outline: none;
+}
+
+/*
+ * Reduced motion: no animation or transition anywhere in an App. Screen
+ * transitions (R-016) must be styled under `.lvn-app` so that this rule
+ * turns them off.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .lvn-app,
+  .lvn-app *,
+  .lvn-app *::before,
+  .lvn-app *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -96,8 +96,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `:update` or `:move`, and its element sits at the node's new position.
       `LiveViewNative.UI.App` delivers the HTML through LiveView, whose DOM
       patching matches elements by `id`, so the same DOM element, and so
-      keyboard focus, is kept when it is updated. Focus after a move or a
-      removal is focus management (R-063).
+      keyboard focus, is kept when it is updated. Focus after a screen
+      switch is handled by `LiveViewNative.UI.ScreenHost`. Focus after a
+      move or a removal inside one screen is not covered by a roadmap item
+      yet.
     * **(c) Accessibility.** Each widget maps to the native HTML element for
       its declared role (`docs/adr/R-059.md`, "Web"), so the browser exposes
       role, name and state with no ARIA. See "Accessibility" below.
@@ -157,10 +159,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * Hotkeys on platforms other than `:web`, and avoiding OS and screen
       reader shortcuts: R-064 and R-065. Conflict checks:
       `LiveViewNative.UI.Test.assert_accessible/1`.
-    * **Status messages (4.1.3)** are not applicable: there are no live
-      regions. Announcements come in R-063.
+    * **Status messages (4.1.3)** are not applicable: this module emits no
+      live region. `LiveViewNative.UI.ScreenHost` adds one that announces
+      screen switches.
     * Keeping focus on a moved element in the live DOM, and moving focus
-      after the focused element is removed: R-063. `LiveViewNative.UI.App`
+      after the focused element is removed: no roadmap item covers this
+      yet. Screen switches are handled by `LiveViewNative.UI.ScreenHost`.
+      `LiveViewNative.UI.App`
       delivers the HTML through LiveView's DOM patching, which matches
       elements by `id`.
     * Decorative widgets (`aria-hidden`): R-020 to R-034. None of the four

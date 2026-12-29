@@ -1,12 +1,23 @@
-// Web hotkeys for LiveViewNative.UI.App (docs/adr/R-061.md).
+// Browser hooks for LiveViewNative.UI.App: web hotkeys (`LvnHotkeys`,
+// docs/adr/R-061.md) and focus on screen switches (`LvnScreen`,
+// docs/adr/R-063.md).
 //
-// An ES module with no imports and no dependencies. Register the hook in
+// An ES module with no imports and no dependencies. Register both hooks in
 // your LiveSocket:
 //
 //   import {Hooks as LvnUiHooks} from "../../deps/live_view_native/priv/static/live_view_native_ui.js"
 //   let liveSocket = new LiveSocket("/live", Socket, {hooks: {...LvnUiHooks}})
 //
-// The server renders `aria-keyshortcuts` on every Button bound to an action.
+// LvnScreen: LiveViewNative.UI.ScreenHost renders the current screen in
+// `#lvn-screen` with a navigation counter in `data-lvn-nav`, and after a
+// "back" the id of the widget that opened the screen in `data-lvn-focus`.
+// When the counter changes, the hook focuses that widget, or the container
+// when the widget is missing or disabled. It does nothing on page load, on
+// renders that do not navigate, and on the first update after a reconnect.
+// It moves focus at once and never waits for an animation, so it works the
+// same with `prefers-reduced-motion`.
+//
+// LvnHotkeys: the server renders `aria-keyshortcuts` on every Button bound to an action.
 // On each key press the hook builds the WAI-ARIA string of the key, finds the
 // first enabled element in its root whose `aria-keyshortcuts` holds it, and
 // pushes the same message a click on that element sends, plus `lvn_hotkey`.
@@ -203,4 +214,61 @@ export const LvnHotkeys = {
   }
 }
 
-export const Hooks = {LvnHotkeys}
+/**
+ * Returns true when the user asked the system for reduced motion. `win` is
+ * a Window-like object; a missing `matchMedia` counts as no preference.
+ * Screen transitions (R-016) use it; focus never depends on it.
+ */
+export function prefersReducedMotion(win) {
+  return !!(
+    win &&
+    typeof win.matchMedia === "function" &&
+    win.matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+}
+
+/**
+ * Returns the element to focus after a screen switch: the element named by
+ * the container's `data-lvn-focus` when it exists inside the container and
+ * is not disabled, otherwise the container itself (WCAG 2.4.3).
+ */
+export function focusTarget(container) {
+  const id = container.getAttribute("data-lvn-focus")
+  if (id) {
+    const doc = container.ownerDocument || globalThis.document
+    const el = doc && typeof doc.getElementById === "function" ? doc.getElementById(id) : null
+    if (el && el !== container && container.contains(el) && !isDisabled(el)) return el
+  }
+  return container
+}
+
+export const LvnScreen = {
+  mounted() {
+    // Record the counter only: focus is not taken on page load.
+    this.nav = this.el.getAttribute("data-lvn-nav")
+  },
+  disconnected() {
+    // A rejoin renders the counter from 0 again; that is not a navigation.
+    this.resync = true
+  },
+  reconnected() {
+    // LiveView calls this after the join patch. The join patch may not have
+    // changed the counter (or the element), so `updated()` may not have
+    // cleared the flag; clear it here, or the next real navigation would
+    // be skipped and focus would fall to <body>.
+    this.nav = this.el.getAttribute("data-lvn-nav")
+    this.resync = false
+  },
+  updated() {
+    const nav = this.el.getAttribute("data-lvn-nav")
+    if (nav === this.nav) return
+    this.nav = nav
+    if (this.resync) {
+      this.resync = false
+      return
+    }
+    focusTarget(this.el).focus()
+  }
+}
+
+export const Hooks = {LvnHotkeys, LvnScreen}

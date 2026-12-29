@@ -118,10 +118,12 @@ defmodule LiveViewNative.UI.Screen do
   Kivy calls `on_pre_enter` on the new screen before `on_pre_leave` on the
   old one, and `on_enter` before `on_leave`. Here the leaving screen goes
   first in each phase. The old screen has then finished each phase before
-  the new one starts, and `to.on_enter` is always the last callback, which
-  is where focus can move to the new screen and its title can be
-  announced (R-063). Kivy code that relies on `on_enter` of the new screen
-  running before `on_leave` of the old one behaves differently.
+  the new one starts, and `to.on_enter` is always the last callback.
+  Callbacks run on the server before the new HTML exists, so they do not
+  move focus; `LiveViewNative.UI.ScreenHost` moves focus and announces the
+  title in the browser after the page is patched. Kivy code that relies on
+  `on_enter` of the new screen running before `on_leave` of the old one
+  behaves differently.
 
   Callbacks return only `{:ok, screen}`. A screen cannot cancel a switch.
 
@@ -143,9 +145,10 @@ defmodule LiveViewNative.UI.Screen do
       widget definitions declare reach the renderer unchanged
       (WCAG 1.3.1, 4.1.2), and the keyboard behavior of the rendered
       elements is the renderer's (WCAG 2.1.1, 2.1.2, 2.4.3).
-    * Moving focus and announcing the title when the screen changes are
-      R-063. Hotkeys and keymaps belong to the host (R-014). A `Button`'s
-      `action` prop passes through `tree/2` unchanged.
+    * Moving focus and announcing the title when the screen changes
+      belong to the host (`LiveViewNative.UI.ScreenHost`, "Focus and
+      announcements"). Hotkeys and keymaps belong to the host (R-014). A
+      `Button`'s `action` prop passes through `tree/2` unchanged.
   """
 
   alias LiveViewNative.UI.{Event, Template, Widget, WidgetDef, Widgets}

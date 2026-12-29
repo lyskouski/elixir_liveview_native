@@ -65,7 +65,6 @@ A counter app with a text label and two buttons runs in the browser through Phoe
 
 An app can hold several named screens, switch between them with transitions, keep a back history and run lifecycle callbacks. This works on the Web.
 
-- [ ] **R-063** Focus and announcements between screens: switching screens moves focus to the new screen, announces its title, and restores focus on back, and transitions are skipped when the user prefers reduced motion, with tests
 - [ ] **R-015** Screen state retention: each screen's assigns are kept or discarded according to a `retain: true | false` option, and screens can be mounted lazily on first entry, tested both ways
 - [ ] **R-016** Transitions: `NoTransition`, `FadeTransition`, `SlideTransition` (left/right/up/down) and `SwapTransition` are described in the tree with a duration, and the HTML renderer emits matching CSS classes, verified by tests
 - [ ] **R-017** Web routing: screen names map to URL paths via `push_patch`, so deep links open the right screen and the browser back button pops history, tested with `Phoenix.LiveViewTest`
@@ -221,7 +220,7 @@ Link it before `</head>` in `lib/my_app_web/components/layouts/root.html.heex`:
 <LiveViewNative.UI.App.stylesheet />
 ```
 
-Register the hotkey hook in `assets/js/app.js`. Add the import, and add `hooks` to the existing `LiveSocket` options:
+Register the browser hooks in `assets/js/app.js`. `LvnUiHooks` holds two: `LvnHotkeys` for hotkeys and `LvnScreen`, which moves focus when screens switch. Add the import, and add `hooks` to the existing `LiveSocket` options:
 
 ```javascript
 import {Hooks as LvnUiHooks} from "../../deps/live_view_native/priv/static/live_view_native_ui.js"

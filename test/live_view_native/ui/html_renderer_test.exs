@@ -1177,7 +1177,13 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
 
       assert String.to_float(if(width =~ ".", do: width, else: width <> ".0")) >= 2
       assert body =~ ~r/outline-offset:/
-      refute css =~ ~r/outline:\s*(none|0)\b/
+
+      # The only rule allowed to remove an outline is the screen container's
+      # (docs/adr/R-063.md): it is focused by script and is not a control.
+      # Every other rule, and so every control, keeps its outline.
+      assert rule(css, ".lvn-screen:focus") =~ ~r/^\s*outline:\s*none;\s*$/
+      without_container = String.replace(css, ~r/\n\.lvn-screen:focus\s*\{[^}]*\}/, "")
+      refute without_container =~ ~r/outline:\s*(none|0)\b/
     end
 
     test "disabled is not shown by color alone (1.4.1)", %{css: css} do

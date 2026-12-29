@@ -52,13 +52,46 @@ defmodule LiveViewNative.UI.ScreenHostTest do
     node
   end
 
+  # The ids of the current screen's widgets in document (pre-)order. They
+  # live inside the focus container `#lvn-screen` (docs/adr/R-063.md).
   defp ids(view) do
     view
     |> render()
-    |> app_node()
+    |> screen_node()
     |> Floki.children()
     |> Floki.find("[id]")
     |> Enum.flat_map(&Floki.attribute(&1, "id"))
+  end
+
+  defp screen_node(html) do
+    assert [node] = html |> app_node() |> Floki.find("#lvn-screen")
+    node
+  end
+
+  defp announcer_node(html) do
+    assert [node] = html |> app_node() |> Floki.find("#lvn-announcer")
+    node
+  end
+
+  defp attr(node, name) do
+    case Floki.attribute(node, name) do
+      [value] -> value
+      [] -> nil
+    end
+  end
+
+  defp nav(view), do: view |> render() |> screen_node() |> attr("data-lvn-nav")
+  defp screen_name(view), do: view |> render() |> screen_node() |> attr("data-lvn-screen")
+  defp focus_attr(view), do: view |> render() |> screen_node() |> attr("data-lvn-focus")
+  defp announced(view), do: view |> render() |> announcer_node() |> Floki.text()
+
+  # Inside .lvn-app, `tabindex` appears only on #lvn-screen, with -1, so the
+  # container is a script focus target and never a Tab stop.
+  defp only_container_tabindex?(html) do
+    case html |> app_node() |> Floki.find("[tabindex]") do
+      [node] -> attr(node, "id") == "lvn-screen" and attr(node, "tabindex") == "-1"
+      _ -> false
+    end
   end
 
   defp button(html, id) do
@@ -422,13 +455,13 @@ defmodule LiveViewNative.UI.ScreenHostTest do
       refute List.keymember?(attrs, "inert", 0)
     end
 
-    test "native buttons and no tabindex, so Tab reaches every control (2.1.1, 2.1.2)",
+    test "native buttons, and only the screen container has a tabindex (-1), so Tab reaches every control (2.1.1, 2.1.2)",
          %{conn: conn} do
       view = mount_view(conn)
       html = render(view)
       {attrs, _} = button(html, "open")
       assert {"type", "button"} in attrs
-      assert html |> app_node() |> Floki.find("[tabindex]") == []
+      assert only_container_tabindex?(html)
 
       tap(view, "open")
       html = render(view)
@@ -438,7 +471,10 @@ defmodule LiveViewNative.UI.ScreenHostTest do
         assert {"type", "button"} in attrs
       end
 
-      assert html |> app_node() |> Floki.find("[tabindex]") == []
+      assert only_container_tabindex?(html)
+
+      tap(view, "back")
+      assert only_container_tabindex?(render(view))
     end
 
     test "focus order is the tree pre-order on each screen (2.4.3)", %{conn: conn} do
@@ -510,14 +546,225 @@ defmodule LiveViewNative.UI.ScreenHostTest do
       assert view |> render() |> app_node() |> Floki.find("[style]") == []
     end
 
-    test "the known focus and announcement gap is documented (2.4.3, 4.1.3)" do
+    test "the R-014 focus and announcement gap is closed and documented (2.4.3, 4.1.3)" do
       {:docs_v1, _, _, _, %{"en" => moduledoc}, _, _} = Code.fetch_docs(ScreenHost)
-      assert moduledoc =~ "focus is not moved"
-      assert moduledoc =~ "R-063"
+      refute moduledoc =~ "Known gap"
+      refute moduledoc =~ "focus is not moved"
+      assert moduledoc =~ "## Focus and announcements"
+      assert moduledoc =~ "LvnScreen"
+      assert moduledoc =~ ~s(id="lvn-announcer")
+      assert moduledoc =~ "prefers-reduced-motion"
+      assert moduledoc =~ "distinct titles"
 
+      # R-014's ADR keeps its record of the gap; R-063's ADR closes it.
       adr = File.read!(Path.expand("../../../docs/adr/R-014.md", __DIR__))
       assert adr =~ "Known gap: focus and announcement on a switch (2.4.3, 4.1.3)"
-      assert adr =~ "R-063"
+      assert File.exists?(Path.expand("../../../docs/adr/R-063.md", __DIR__))
+    end
+  end
+
+  describe "focus and announcements (R-063)" do
+    test "mount: one focus container and one empty live region (1.3.1, 4.1.2, 4.1.3)",
+         %{conn: conn} do
+      html = conn |> mount_view() |> render()
+      app = app_node(html)
+
+      assert [screen] =
+               Floki.find(
+                 app,
+                 ~s(#lvn-screen.lvn-screen[phx-hook="LvnScreen"][tabindex="-1"]) <>
+                   ~s([data-lvn-screen="home"][data-lvn-nav="0"])
+               )
+
+      assert Floki.find(app, ".lvn-screen") == [screen]
+      assert attr(screen, "data-lvn-focus") == nil
+      assert attr(screen, "role") == nil
+      assert attr(screen, "aria-label") == nil
+      assert attr(screen, "phx-update") == nil
+
+      assert [announcer] =
+               Floki.find(
+                 app,
+                 ~s(#lvn-announcer.lvn-visually-hidden[role="status"][aria-live="polite"]) <>
+                   ~s([aria-atomic="true"])
+               )
+
+      assert Floki.text(announcer) == ""
+      assert attr(announcer, "phx-update") == nil
+      assert attr(announcer, "style") == nil
+    end
+
+    test "every widget is inside #lvn-screen and #lvn-announcer is outside it (4.1.3)",
+         %{conn: conn} do
+      view = mount_view(conn)
+
+      for {expected, step} <- [{@home_ids, & &1}, {@details_ids, &tap(&1, "open")}] do
+        step.(view)
+        html = render(view)
+        screen = screen_node(html)
+
+        for id <- expected do
+          assert [_] = Floki.find(screen, "##{id}"), "#{id} is not inside #lvn-screen"
+        end
+
+        assert Floki.find(screen, "#lvn-announcer") == []
+
+        # The container and the announcer are siblings, direct children of
+        # .lvn-app, so the announcer is not replaced with the screen.
+        assert {"div", _, [{"div", _, _} = first, {"div", _, _} = second]} = app_node(html)
+
+        assert attr(first, "id") == "lvn-screen"
+        assert attr(second, "id") == "lvn-announcer"
+      end
+    end
+
+    test "push: the counter goes up, no return focus, the title is announced (2.4.3, 4.1.3)",
+         %{conn: conn} do
+      view = conn |> mount_view() |> tap("open")
+
+      assert screen_name(view) == "details"
+      assert nav(view) == "1"
+      assert focus_attr(view) == nil
+      assert announced(view) == "Details"
+    end
+
+    test "an event that does not navigate changes neither the counter nor the announcement (2.4.3, 4.1.3)",
+         %{conn: conn} do
+      view = conn |> mount_view() |> tap("open")
+      before = {nav(view), announced(view), focus_attr(view)}
+
+      tap(view, "details-inc")
+      assert_widget(view, id: "details-count", text: "Count: 1")
+      assert {nav(view), announced(view), focus_attr(view)} == before
+    end
+
+    test "back: return focus names the opener and the title is announced (2.4.3, 4.1.3)",
+         %{conn: conn} do
+      view = conn |> mount_view() |> tap("open") |> tap("back")
+
+      assert screen_name(view) == "home"
+      assert nav(view) == "2"
+      assert focus_attr(view) == "open"
+      assert announced(view) == "Home"
+
+      # The next push clears the return focus again.
+      tap(view, "open")
+      assert nav(view) == "3"
+      assert focus_attr(view) == nil
+      assert announced(view) == "Details"
+    end
+
+    test "back by hotkey gives the same result as a click (2.1.1, 2.1.4, 2.4.3)",
+         %{conn: conn} do
+      clicked = conn |> mount_view() |> tap("open") |> tap("back")
+      keyed = conn |> mount_view() |> tap("open")
+      render_hook(keyed, "back", hotkey_params("Alt+Shift+ArrowLeft"))
+
+      for view <- [clicked, keyed] do
+        assert screen_name(view) == "home"
+        assert nav(view) == "2"
+        assert focus_attr(view) == "open"
+        assert announced(view) == "Home"
+      end
+    end
+
+    test "push_screen/2, switch_screen/2 and pop_screen/1 each count and announce", %{conn: conn} do
+      view = mount_view(conn)
+
+      send(view.pid, {:push_screen, :details})
+      assert nav(view) == "1"
+      assert announced(view) == "Details"
+      assert focus_attr(view) == nil
+
+      # push_screen/2 records no return focus, so the pop focuses the container.
+      send(view.pid, {:pop_screen, self()})
+      assert_receive {:popped, false}
+      assert nav(view) == "2"
+      assert announced(view) == "Home"
+      assert focus_attr(view) == nil
+
+      send(view.pid, {:push_screen, :details})
+      send(view.pid, {:switch_screen, :home})
+      assert nav(view) == "4"
+      assert announced(view) == "Home"
+      assert focus_attr(view) == nil
+    end
+
+    test "pop_screen/1 on the first screen changes neither the counter nor the announcement",
+         %{conn: conn} do
+      view = mount_view(conn)
+
+      send(view.pid, {:pop_screen, self()})
+      assert_receive {:popped, true}
+      assert nav(view) == "0"
+      assert announced(view) == ""
+
+      view |> tap("open") |> tap("back")
+      send(view.pid, {:pop_screen, self()})
+      assert_receive {:popped, true}
+      assert nav(view) == "2"
+      assert announced(view) == "Home"
+      assert focus_attr(view) == "open"
+    end
+
+    test "accessible on :home, :details and :home after back, with no style attribute (2.1.1, 2.1.2, 2.4.3)",
+         %{conn: conn} do
+      view = mount_view(conn)
+
+      for step <- [& &1, &tap(&1, "open"), &tap(&1, "back")] do
+        step.(view)
+        assert_accessible(view)
+        html = render(view)
+        assert only_container_tabindex?(html)
+        assert html |> app_node() |> Floki.find("[style]") == []
+      end
+    end
+
+    test "a plain App renders no screen container and no live region, byte for byte as before",
+         %{conn: conn} do
+      counter = LiveViewNativeTest.UI.CounterAppLive
+      {:ok, view, _html} = live(conn, "/ui/counter")
+      {:ok, doc} = view |> render() |> Floki.parse_document()
+
+      assert Floki.find(doc, ".lvn-screen") == []
+      assert Floki.find(doc, "#lvn-announcer") == []
+      assert Floki.find(doc, ~s([phx-hook="LvnScreen"])) == []
+      assert counter.__lvn_ui_inner_wrap__() == nil
+
+      # The disconnected render is the server's HTML as sent, so it can be
+      # compared byte for byte with the literal wrapper around the renderer.
+      {:ok, inner} =
+        LiveViewNative.UI.HTMLRenderer.render_to_string(
+          counter.widget_tree(%{count: 0, disabled: MapSet.new()})
+        )
+
+      body = conn |> get("/ui/counter") |> html_response(200)
+      assert body =~ ~s(<div class="lvn-app">) <> inner <> "</div>"
+    end
+
+    test "the host module names its wrapper" do
+      assert ScreenHostLive.__lvn_ui_inner_wrap__() == {ScreenHost, :__wrap_screen__}
+    end
+
+    test "titles and screen names are HTML-escaped" do
+      {:ok, screen} = LiveViewNative.UI.Screen.new(LiveViewNativeTest.UI.Screens.Home)
+      {:ok, details} = LiveViewNative.UI.Screen.new(LiveViewNativeTest.UI.Screens.Details)
+
+      manager =
+        ScreenManager.new()
+        |> ScreenManager.add(screen)
+        |> ScreenManager.add(details)
+        |> ScreenManager.push(:details, return_focus: ~s(a"b))
+        |> ScreenManager.pop()
+        |> elem(1)
+
+      html =
+        %{lvn_screen_manager: manager}
+        |> then(&ScreenHost.__wrap_screen__("<p>x</p>", &1))
+        |> IO.iodata_to_binary()
+
+      assert html =~ ~s(data-lvn-focus="a&quot;b")
+      assert html =~ "<p>x</p>"
     end
   end
 end
