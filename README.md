@@ -65,7 +65,6 @@ A counter app with a text label and two buttons runs in the browser through Phoe
 
 An app can hold several named screens, switch between them with transitions, keep a back history and run lifecycle callbacks. This works on the Web.
 
-- [ ] **R-014** ScreenManager in an app: one LiveView hosts a ScreenManager, renders only the current screen and routes events to it, tested by navigating between two screens
 - [ ] **R-063** Focus and announcements between screens: switching screens moves focus to the new screen, announces its title, and restores focus on back, and transitions are skipped when the user prefers reduced motion, with tests
 - [ ] **R-015** Screen state retention: each screen's assigns are kept or discarded according to a `retain: true | false` option, and screens can be mounted lazily on first entry, tested both ways
 - [ ] **R-016** Transitions: `NoTransition`, `FadeTransition`, `SlideTransition` (left/right/up/down) and `SwapTransition` are described in the tree with a duration, and the HTML renderer emits matching CSS classes, verified by tests
