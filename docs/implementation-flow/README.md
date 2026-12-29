@@ -10,6 +10,7 @@
 - [R-010: `LiveViewNative.UI.Test`, widget-level test helpers `find/2`, `tap/2`, `enter_text/3` and `assert_widget/2`](R-010.md)
 - [R-011: `examples/counter`, a runnable Phoenix counter app tested from the main suite](R-011.md)
 - [R-012: `LiveViewNative.UI.Screen`, named screens with mount, render, events and lifecycle hooks](R-012.md)
+- [R-013: `LiveViewNative.UI.ScreenManager`, a pure module for named screens and back history](R-013.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
 - [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)
