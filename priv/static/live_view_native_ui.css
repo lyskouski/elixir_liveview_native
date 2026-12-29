@@ -1,0 +1,70 @@
+/*
+ * Styles for the HTML emitted by LiveViewNative.UI.HTMLRenderer.
+ *
+ * The class names and custom properties below are a stable public contract
+ * (docs/adr/R-007.md). Override the colors by redefining the --lvn-color-*
+ * properties. Keep each color on its own line as a 6-digit hex value: the
+ * contrast tests read them from this file.
+ */
+
+:root {
+  --lvn-color-text: #1f1f1f;
+  --lvn-color-background: #ffffff;
+  --lvn-color-primary: #0b57d0;
+  --lvn-color-on-primary: #ffffff;
+  --lvn-color-border: #767676;
+  --lvn-color-focus: #0b57d0;
+}
+
+.lvn-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lvn-spacing, 0);
+}
+
+.lvn-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--lvn-spacing, 0);
+}
+
+.lvn-text {
+  color: var(--lvn-color-text);
+}
+
+.lvn-button {
+  box-sizing: border-box;
+  max-width: 100%;
+  font-family: inherit;
+  font-size: max(1rem, 1em);
+  line-height: 1.5;
+  padding: 0.5em 1em;
+  border-width: 2px;
+  border-style: solid;
+  border-radius: 0.25em;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.lvn-button--filled {
+  color: var(--lvn-color-on-primary);
+  background-color: var(--lvn-color-primary);
+  border-color: var(--lvn-color-primary);
+}
+
+.lvn-button--outlined {
+  color: var(--lvn-color-primary);
+  background-color: var(--lvn-color-background);
+  border-color: var(--lvn-color-border);
+}
+
+.lvn-button:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}
+
+.lvn-button:disabled {
+  border-style: dashed;
+  cursor: not-allowed;
+}
