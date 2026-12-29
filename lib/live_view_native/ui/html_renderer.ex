@@ -48,6 +48,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * **A `Button` must have no children.** Its visible text is its `label`,
       which is also its accessible name. A `Button` with any child is
       rejected with `:children_not_allowed`.
+    * **A `Button` must have a non-blank `label`.** An empty or
+      whitespace-only `label` would give a button with no accessible name
+      (WCAG 4.1.2), so it is rejected with `:blank_label`.
 
   The styles for these classes are in
   `priv/static/live_view_native_ui.css`; `stylesheet_path/0` returns its
@@ -86,7 +89,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       place. `Column` and `Row` are `<div>` with no role of their own. No
       `role` and no `aria-label` attribute is emitted.
     * **Label in name (2.5.3).** A `Button`'s visible text is exactly its
-      `label`, which is its accessible name.
+      `label`, which is its accessible name. A blank `label` is rejected,
+      so no button is rendered without a name (4.1.2).
     * **Keyboard (2.1.1, 2.1.2).** Every enabled `Button` is a native
       `<button type="button">`: it is in the tab order and activates with
       Enter and Space without script. No `tabindex` and no key handlers are
@@ -131,8 +135,18 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           message: String.t()
         }
 
+  @typedoc "Returned for a `Button` whose `label` is empty or only whitespace."
+  @type blank_label_error :: %{
+          path: Widget.path(),
+          field: :props,
+          reason: :blank_label,
+          prop: :label,
+          message: String.t()
+        }
+
   @typedoc "A `render/2` error."
-  @type render_error :: Widget.error() | WidgetDef.error() | children_error()
+  @type render_error ::
+          Widget.error() | WidgetDef.error() | blank_label_error() | children_error()
 
   @typedoc "Returned by `apply_ops/2` when the ops apply but leave an invalid tree."
   @type invalid_tree_error :: %{
@@ -154,13 +168,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `opts` must be `[]`; this renderer takes no options. The tree is checked
   with `LiveViewNative.UI.WidgetDef.validate_tree/2` against
   `LiveViewNative.UI.Widgets.core/0`, then every `Button` is checked for
-  children.
+  a blank `label` and for children.
 
   Returns `{:ok, state}`, whose tree is `tree` as given, or
-  `{:error, errors}`: the `validate_tree/2` errors unchanged, or one
-  `%{path: path, field: :children, reason: :children_not_allowed, message:
-  message}` per `Button` with children, in pre-order. Raises
-  `ArgumentError` for any `opts` other than `[]`.
+  `{:error, errors}`: the `validate_tree/2` errors unchanged, or the
+  `Button` errors in pre-order: `%{path: path, field: :props, reason:
+  :blank_label, prop: :label, message: message}` for a `label` that is
+  empty or only whitespace, then `%{path: path, field: :children, reason:
+  :children_not_allowed, message: message}` for a `Button` with children.
+  Raises `ArgumentError` for any `opts` other than `[]`.
   """
   @impl LiveViewNative.UI.Renderer
   @spec render(Widget.t(), keyword()) :: {:ok, t()} | {:error, [render_error(), ...]}
@@ -234,34 +250,58 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp validate(tree) do
     with {:ok, filled} <- WidgetDef.validate_tree(tree, Widgets.core()) do
-      case filled |> button_children_errors([], []) |> Enum.reverse() do
+      case filled |> button_errors([], []) |> Enum.reverse() do
         [] -> {:ok, filled}
         errors -> {:error, errors}
       end
     end
   end
 
-  # Collects one error per `Button` with children, prepended to `acc`.
-  defp button_children_errors(%Widget{type: "Button", children: [_ | _]}, path, acc) do
-    error = %{
-      path: path,
-      field: :children,
-      reason: :children_not_allowed,
-      message:
-        "a Button must have no children, its visible text comes from its :label prop; " <>
-          "remove the children and set :label instead"
-    }
+  # Collects the errors of every `Button`, prepended to `acc`: a blank
+  # label (no accessible name, WCAG 4.1.2) and then children (WCAG 2.5.3).
+  defp button_errors(%Widget{type: "Button", props: props, children: children}, path, acc) do
+    acc =
+      if String.trim(props.label) == "" do
+        error = %{
+          path: path,
+          field: :props,
+          reason: :blank_label,
+          prop: :label,
+          message:
+            "a Button's :label is its visible text and its accessible name, so it cannot be " <>
+              "empty or only whitespace; set :label to text that says what the button does"
+        }
 
-    [error | acc]
+        [error | acc]
+      else
+        acc
+      end
+
+    case children do
+      [] ->
+        acc
+
+      [_ | _] ->
+        error = %{
+          path: path,
+          field: :children,
+          reason: :children_not_allowed,
+          message:
+            "a Button must have no children, its visible text comes from its :label prop; " <>
+              "remove the children and set :label instead"
+        }
+
+        [error | acc]
+    end
   end
 
-  defp button_children_errors(%Widget{children: children}, path, acc) do
+  defp button_errors(%Widget{children: children}, path, acc) do
     children
     |> Enum.with_index()
-    |> Enum.reduce(acc, fn {child, i}, acc -> button_children_errors(child, path ++ [i], acc) end)
+    |> Enum.reduce(acc, fn {child, i}, acc -> button_errors(child, path ++ [i], acc) end)
   end
 
-  defp button_children_errors(_text, _path, acc), do: acc
+  defp button_errors(_text, _path, acc), do: acc
 
   defp invalid_tree([first | _] = errors) do
     %{

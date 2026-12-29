@@ -108,6 +108,45 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                HTMLRenderer.render(nested, [])
     end
 
+    test "a Button with a blank label is :blank_label, so no button lacks a name (4.1.2)" do
+      for label <- ["", " ", "\n\t "] do
+        assert {:error, [error]} = HTMLRenderer.render(Widget.new("Button", label: label), [])
+        assert %{path: [], field: :props, reason: :blank_label, prop: :label} = error
+        assert error.message =~ ":label"
+      end
+
+      tree = Widget.new("Row", [], [Widget.new("Button", [label: ""], ["x"])])
+
+      assert {:error,
+              [
+                %{reason: :blank_label, path: [0]},
+                %{reason: :children_not_allowed, path: [0]}
+              ]} = HTMLRenderer.render(tree, [])
+
+      assert {:ok, _} = HTMLRenderer.render(Widget.new("Button", label: " ok "), [])
+    end
+
+    test "duplicate widget ids are rejected, so id attributes stay unique (4.1.1)" do
+      tree =
+        Widget.new("Column", [], [
+          Widget.new("Text", [id: "a"], ["x"]),
+          Widget.new("Button", id: "a", label: "y")
+        ])
+
+      assert {:error, [%{reason: :duplicate_id}]} = HTMLRenderer.render(tree, [])
+    end
+
+    test "ops that blank a Button's label are :invalid_tree and keep the state" do
+      state = render!(Widget.new("Column", [], [Widget.new("Button", label: "Go")]))
+      before = HTMLRenderer.html(state)
+      ops = [{:update, [0], %{props: %{set: %{label: "  "}, unset: []}}}]
+
+      assert {:error, %{reason: :invalid_tree, errors: [%{reason: :blank_label, path: [0]}]}} =
+               HTMLRenderer.apply_ops(state, ops)
+
+      assert HTMLRenderer.html(state) == before
+    end
+
     test "a Button that lacks label and has children reports only the missing label" do
       assert {:error, [%{reason: :missing_required_prop}]} =
                HTMLRenderer.render(Widget.new("Button", [], ["x"]), [])
