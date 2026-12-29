@@ -163,6 +163,59 @@ defmodule LiveViewNative.UI.ScreenManager do
   the assigns `handle_event/3` set. On an empty history the returned
   manager still holds those assigns.
 
+  ## Nested managers
+
+  A screen that declares `children: [:tabs]` (see
+  `LiveViewNative.UI.Screen`) holds a child manager in `assigns.tabs`
+  and is called its *parent*. See `docs/adr/R-018.md`.
+
+    * **Active chain.** `active_chain/1` returns the current screen, then
+      the current screen of its first declared child manager that has
+      one, and so on, outermost first. Only one child manager per parent
+      is on the chain: with several `children:` keys, the first started
+      one wins, and events reach only that one.
+    * **Rendering.** `render/1` returns the current screen's tree as a
+      `%LiveViewNative.UI.Widget{}`. A parent's `render/1` calls it on its
+      child manager and places the result in its own tree, so it works
+      at any depth. A parent must therefore return a `%Widget{}` tree. A
+      `~LVN` screen inside a child manager is converted against the core
+      widgets (`LiveViewNative.UI.Widgets.core/0`) only.
+    * **Routing by ownership.** `dispatch_event/3` sends the event to the
+      innermost screen of the active chain whose own tree (its tree
+      without the embedded tree of the next screen) contains
+      `event.widget_id`. If that screen is inside a child manager, the
+      child manager handles the event and is stored back in the parent's
+      assigns; the parent's `handle_event/3` is not called. Otherwise the
+      current screen handles it as on a flat manager. A screen does not
+      need to know how deep it sits.
+    * **Unique ids.** A widget id rendered by two screens of the active
+      chain makes `dispatch_event/3` raise `ArgumentError` naming the id
+      and both screens.
+    * **Independent history.** `{:push, …}`, `{:switch_to, …}` and
+      `{:pop, …}` returned by a screen in a child manager change only
+      that child manager. The parent's `history/1`, `navigations/1`,
+      `transition/1`, `last_navigation/1` and `return_focus/1` stay as
+      they were. `{:pop, screen}` on an empty child history stores the
+      screen's new assigns and returns `{:ok, manager}`; it does not pop
+      the parent (no bubbling).
+    * **Counter and focus.** `nested_navigations/1` goes up by one for
+      every navigation a child manager makes during `dispatch_event/3`, at
+      any depth, whether a child screen asked for it or the parent's own
+      `handle_event/3` called `switch_to/3` on its child (a tab button in
+      the parent). `last_navigation_scope/1` becomes `:nested` and
+      `nested_focus/1` names the widget to focus: after a nested pop the
+      child's `return_focus/1`; after a nested push or switch the pressed
+      widget when it is still in `render/1`'s tree, else `nil`.
+      Navigations made on a child manager outside `dispatch_event/3` are
+      not counted.
+    * **Callbacks.** Entering or leaving a parent runs no callback on the
+      screens of its child managers, as in Kivy. Only navigations inside
+      a child manager run child callbacks, in the order below. A child
+      manager's first screen is entered when the parent builds the
+      manager with `add/2`, normally in the parent's `mount/2`: once at
+      host mount for an eager, retained parent, and on every (re)entry
+      for a `lazy: true` or `retain: false` parent.
+
   ## Callbacks
 
   Every switch goes through `LiveViewNative.UI.Screen.switch/2`, so the
@@ -217,7 +270,9 @@ defmodule LiveViewNative.UI.ScreenManager do
 
   ## Accessibility
 
-  The manager renders nothing and handles no keyboard input. It keeps
+  The manager handles no keyboard input, and `render/1` returns the
+  current screen's own tree unchanged, adding no widget, role or key
+  handler (screens that are not current are never rendered). It keeps
   each screen's title unchanged, so the host can use it as the page title
   and announce it (WCAG 2.4.2, 4.1.3). It records, for each step back,
   the widget that should get focus again (`return_focus/1`), and counts
@@ -234,7 +289,7 @@ defmodule LiveViewNative.UI.ScreenManager do
   2.4.3, 4.1.3).
   """
 
-  alias LiveViewNative.UI.{Event, Screen, Transition}
+  alias LiveViewNative.UI.{Event, Screen, Template, Transition, Widget, Widgets}
   alias LiveViewNative.UI.Transition.NoTransition
 
   @new_opts [:transition, :start]
@@ -251,11 +306,16 @@ defmodule LiveViewNative.UI.ScreenManager do
             default_transition: %NoTransition{},
             transition: nil,
             autostart: true,
-            last_navigation: nil
+            last_navigation: nil,
+            nested_navigations: 0,
+            last_scope: nil,
+            nested_focus: nil
 
   # `history` is kept newest first as `{name, return_focus, transition}`
   # entries, where `transition` is the one the push of that step played;
-  # `history/1` returns the names oldest first.
+  # `history/1` returns the names oldest first. `nested_navigations`,
+  # `last_scope` and `nested_focus` describe navigations of child managers
+  # (docs/adr/R-018.md, Decision 2).
   @typedoc "A screen manager. Use the functions of this module to read it."
   @opaque t :: %__MODULE__{
             screens: %{atom() => Screen.t()},
@@ -267,7 +327,10 @@ defmodule LiveViewNative.UI.ScreenManager do
             default_transition: Transition.t(),
             transition: Transition.t() | nil,
             autostart: boolean(),
-            last_navigation: :push | :switch_to | :pop | nil
+            last_navigation: :push | :switch_to | :pop | nil,
+            nested_navigations: non_neg_integer(),
+            last_scope: :self | :nested | nil,
+            nested_focus: String.t() | nil
           }
 
   @doc """
@@ -364,7 +427,9 @@ defmodule LiveViewNative.UI.ScreenManager do
       | order: manager.order ++ [name],
         return_focus: nil,
         transition: nil,
-        last_navigation: nil
+        last_navigation: nil,
+        last_scope: nil,
+        nested_focus: nil
     }
 
     if manager.current == nil and manager.autostart do
@@ -415,7 +480,9 @@ defmodule LiveViewNative.UI.ScreenManager do
         history: [],
         return_focus: nil,
         transition: nil,
-        last_navigation: nil
+        last_navigation: nil,
+        last_scope: nil,
+        nested_focus: nil
     }
   end
 
@@ -584,6 +651,12 @@ defmodule LiveViewNative.UI.ScreenManager do
   `manager` holds the screen's new assigns and the current screen is
   unchanged. See "Events" in the module documentation.
 
+  When the current screen declares `children:`, the event goes to the
+  screen of the active chain that renders `event.widget_id`, and a
+  navigation inside a child manager changes only that manager; a pop on
+  an empty child history returns `{:ok, manager}`. See "Nested managers"
+  in the module documentation.
+
       event = %LiveViewNative.UI.Event{event: :on_press, widget_id: "open", widget_type: "Button"}
       {:ok, manager} = LiveViewNative.UI.ScreenManager.dispatch_event(manager, "open", event)
 
@@ -591,7 +664,10 @@ defmodule LiveViewNative.UI.ScreenManager do
   screen, or was built with `new(start: :manual)` and not started, and in
   every case where `LiveViewNative.UI.Screen.dispatch_event/3`,
   `push/3` or `switch_to/3` raise (a wrong `handle_event/3` return, an
-  unknown screen name, a switch to the current screen). The manager the
+  unknown screen name, a switch to the current screen). With nested
+  managers it also raises when a `children:` key names a missing assign
+  or one that is not a manager, when two screens of the active chain
+  render the same widget id, and when `render/1` raises. The manager the
   caller holds is unchanged in every error case.
   """
   @spec dispatch_event(t(), String.t(), Event.t()) :: {:ok, t()} | {:error, :empty_history, t()}
@@ -605,27 +681,125 @@ defmodule LiveViewNative.UI.ScreenManager do
   end
 
   def dispatch_event(%__MODULE__{} = manager, handler, event) do
-    case Screen.dispatch_event(current(manager), handler, event) do
-      %Screen{} = screen ->
-        {:ok, store(manager, screen)}
+    current = current(manager)
 
-      {:push, name, screen} ->
-        {:ok, manager |> store(screen) |> push(name, return_focus: event.widget_id)}
-
-      {:switch_to, name, screen} ->
-        {:ok, manager |> store(screen) |> switch_to(name)}
-
-      {:pop, screen} ->
-        manager = store(manager, screen)
-
-        case pop(manager) do
-          {:ok, manager} -> {:ok, manager}
-          {:error, :empty_history} -> {:error, :empty_history, manager}
-        end
+    if children(current) == [] do
+      # A flat screen: exactly the R-014 behaviour, with no render.
+      {_screen, result} = dispatch_own(manager, handler, event)
+      result
+    else
+      dispatch_nested(manager, current, handler, event)
     end
   end
 
   def dispatch_event(manager, _handler, _event), do: raise_manager!(:dispatch_event, 3, manager)
+
+  @doc """
+  Returns the current screens of the active chain, outermost first.
+
+  The chain starts at the manager's current screen. For each key the
+  current screen declares in `children:` (see
+  `LiveViewNative.UI.Screen`), in order, the first child manager with a
+  current screen continues the chain. It ends at a screen with no
+  `children:`, or whose child managers have no current screen. Returns
+  `[]` when the manager has no current screen.
+
+      iex> LiveViewNative.UI.ScreenManager.active_chain(LiveViewNative.UI.ScreenManager.new())
+      []
+
+  Raises `ArgumentError` when `manager` is not a manager, and when a key
+  in `children:` of a screen on the chain names an assign that is missing
+  or is not a manager (the message names the screen and the key).
+  """
+  @spec active_chain(t()) :: [Screen.t()]
+  def active_chain(%__MODULE__{} = manager), do: chain(manager, "active_chain/1")
+  def active_chain(manager), do: raise_manager!(:active_chain, 1, manager)
+
+  @doc """
+  Renders the current screen and returns its tree as a
+  `%LiveViewNative.UI.Widget{}`, so that a parent screen's `render/1` can
+  place a child manager in its own tree.
+
+  A `%LiveViewNative.UI.Widget{}` result is returned unchanged; the host
+  validates the composed tree. A `~LVN` result is converted with
+  `LiveViewNative.UI.Template.to_widget/2` against
+  `LiveViewNative.UI.Widgets.core/0`. The function does not follow the
+  active chain itself: a parent's `render/1` calls it on its child
+  manager, whose current screen does the same for its own children, so it
+  works at any depth. No callback runs.
+
+      def render(assigns) do
+        Widget.new("Column", [], [
+          Widget.new("Text", [id: "settings-title"], ["Settings"]),
+          LiveViewNative.UI.ScreenManager.render(assigns.tabs)
+        ])
+      end
+
+  Raises `ArgumentError` when `manager` is not a manager, when it has no
+  current screen (`new/0`, or `new(start: :manual)` before `start/2`),
+  when a `~LVN` result is not a valid core widget tree (the message lists
+  the errors), and when `render/1` returns anything else.
+  """
+  @spec render(t()) :: Widget.t()
+  def render(%__MODULE__{current: nil}) do
+    raise ArgumentError,
+          "render/1 expects a manager with a current screen, add a screen with add/2 or " <>
+            "call start/2 first"
+  end
+
+  def render(%__MODULE__{} = manager), do: render_screen(current(manager))
+  def render(manager), do: raise_manager!(:render, 1, manager)
+
+  @doc """
+  Returns how many successful navigations child managers made through
+  `dispatch_event/3`, at any depth.
+
+  A child navigation leaves `navigations/1` of this manager unchanged and
+  adds one here. `LiveViewNative.UI.ScreenHost` renders the sum of both
+  counters, so focus moves after nested navigations too. The counter
+  never goes down: `add/2` and `start/2` keep it.
+
+      iex> LiveViewNative.UI.ScreenManager.nested_navigations(LiveViewNative.UI.ScreenManager.new())
+      0
+
+  """
+  @spec nested_navigations(t()) :: non_neg_integer()
+  def nested_navigations(%__MODULE__{nested_navigations: count}), do: count
+  def nested_navigations(manager), do: raise_manager!(:nested_navigations, 1, manager)
+
+  @doc """
+  Returns which level made the last navigation: `:self` after this
+  manager's own `push/3`, `switch_to/3` or successful `pop/2`, `:nested`
+  after `dispatch_event/3` counted a navigation of a child manager while
+  this manager did not navigate, or `nil` after `new/1`, `add/2` and
+  `start/2`.
+
+      iex> LiveViewNative.UI.ScreenManager.last_navigation_scope(LiveViewNative.UI.ScreenManager.new())
+      nil
+
+  """
+  @spec last_navigation_scope(t()) :: :self | :nested | nil
+  def last_navigation_scope(%__MODULE__{last_scope: scope}), do: scope
+  def last_navigation_scope(manager), do: raise_manager!(:last_navigation_scope, 1, manager)
+
+  @doc """
+  Returns the id of the widget to focus after the last nested navigation,
+  or `nil`.
+
+  It is set only when `last_navigation_scope/1` becomes `:nested`. After
+  a nested pop it is the child manager's `return_focus/1`, the widget that
+  opened the step. After a nested push or switch it is the event's
+  `widget_id` when that widget is still in `render/1`'s tree (for
+  example a tab button), and `nil` otherwise. See "Nested managers" in the
+  module documentation.
+
+      iex> LiveViewNative.UI.ScreenManager.nested_focus(LiveViewNative.UI.ScreenManager.new())
+      nil
+
+  """
+  @spec nested_focus(t()) :: String.t() | nil
+  def nested_focus(%__MODULE__{nested_focus: id}), do: id
+  def nested_focus(manager), do: raise_manager!(:nested_focus, 1, manager)
 
   @doc """
   Returns the current screen with its latest assigns, or `nil` when no
@@ -868,9 +1042,280 @@ defmodule LiveViewNative.UI.ScreenManager do
       | screens: screens,
         current: to.name,
         return_focus: nil,
-        navigations: manager.navigations + 1
+        navigations: manager.navigations + 1,
+        last_scope: :self,
+        nested_focus: nil
     }
   end
+
+  # Events and nested managers (docs/adr/R-018.md, Decision 2)
+
+  # Runs the current screen's `handle_event/3` and applies its request,
+  # exactly as before R-018. Returns the screen the handler returned, as
+  # stored before any navigation, together with the result.
+  defp dispatch_own(manager, handler, event) do
+    case Screen.dispatch_event(current(manager), handler, event) do
+      %Screen{} = screen ->
+        {screen, {:ok, store(manager, screen)}}
+
+      {:push, name, screen} ->
+        {screen, {:ok, manager |> store(screen) |> push(name, return_focus: event.widget_id)}}
+
+      {:switch_to, name, screen} ->
+        {screen, {:ok, manager |> store(screen) |> switch_to(name)}}
+
+      {:pop, screen} ->
+        manager = store(manager, screen)
+
+        case pop(manager) do
+          {:ok, manager} -> {screen, {:ok, manager}}
+          {:error, :empty_history} -> {screen, {:error, :empty_history, manager}}
+        end
+    end
+  end
+
+  # The current screen declares `children:`. Finds the screen of the
+  # active chain that owns the event's widget and lets it handle the
+  # event (steps 2 to 6 of Decision 2).
+  defp dispatch_nested(manager, current, handler, event) do
+    chain = chain(manager, "dispatch_event/3")
+    owner = if match?([_, _ | _], chain), do: owner!(chain, event.widget_id), else: 0
+
+    if owner == 0 do
+      dispatch_parent(manager, current, handler, event)
+    else
+      dispatch_child(manager, current, handler, event)
+    end
+  end
+
+  # The current screen owns the widget: it handles the event itself.
+  # Navigations it makes on its own child managers (for example a tab
+  # button that calls `switch_to/3` on them) are counted.
+  defp dispatch_parent(manager, current, handler, event) do
+    before = child_totals(current)
+    {screen, result} = dispatch_own(manager, handler, event)
+    delta = child_delta(before, child_totals(screen))
+
+    case result do
+      {:ok, new} ->
+        {:ok, count_nested(manager, new, delta, event)}
+
+      {:error, :empty_history, new} ->
+        {:error, :empty_history, count_nested(manager, new, delta, event)}
+    end
+  end
+
+  # A screen inside the active child manager owns the widget. The child
+  # manager handles the event, and the parent stores it back without
+  # calling its own `handle_event/3`. A pop on the child's empty history
+  # does not bubble (Option 4A).
+  defp dispatch_child(manager, current, handler, event) do
+    {key, child} = active_child(current, "dispatch_event/3")
+
+    new_child =
+      case dispatch_event(child, handler, event) do
+        {:ok, new_child} -> new_child
+        {:error, :empty_history, new_child} -> new_child
+      end
+
+    new = store(manager, %{current | assigns: Map.put(current.assigns, key, new_child)})
+    delta = max(total(new_child) - total(child), 0)
+    {:ok, count_nested(manager, new, delta, event)}
+  end
+
+  defp count_nested(_old, new, 0, _event), do: new
+
+  defp count_nested(old, new, delta, event) do
+    new = %{new | nested_navigations: new.nested_navigations + delta}
+
+    if new.navigations == old.navigations do
+      %{new | last_scope: :nested, nested_focus: focus_after(old, new, event)}
+    else
+      new
+    end
+  end
+
+  # The focus rule of Decision 2: after a nested pop, the child's return
+  # focus; after a nested push or switch, the pressed widget if it is
+  # still shown.
+  defp focus_after(old, new, event) do
+    case innermost_navigating(old, new) do
+      nil ->
+        nil
+
+      %__MODULE__{last_navigation: :pop, return_focus: id} ->
+        id
+
+      %__MODULE__{} ->
+        id = event.widget_id
+        if is_binary(id) and id in widget_ids(render(new)), do: id
+    end
+  end
+
+  # The deepest child manager on `new`'s active chain whose own
+  # `navigations` differs from the manager at the same key path in `old`.
+  defp innermost_navigating(old, new) do
+    with %Screen{} = new_current <- current(new),
+         {key, new_child} <- find_active_child(new_current),
+         %__MODULE__{} = old_child <- same_child(old, new_current.name, key) do
+      innermost_navigating(old_child, new_child) ||
+        if(old_child.navigations != new_child.navigations, do: new_child)
+    else
+      _ -> nil
+    end
+  end
+
+  defp same_child(old, name, key) do
+    case current(old) do
+      %Screen{name: ^name, assigns: %{^key => %__MODULE__{} = child}} -> child
+      _ -> nil
+    end
+  end
+
+  defp total(%__MODULE__{} = manager), do: manager.navigations + manager.nested_navigations
+
+  # `navigations + nested_navigations` of every declared child manager.
+  # Assigns that are not managers are skipped; `chain/2` reports them.
+  defp child_totals(%Screen{assigns: assigns} = screen) do
+    for key <- children(screen),
+        %__MODULE__{} = child <- [Map.get(assigns, key)],
+        into: %{},
+        do: {key, total(child)}
+  end
+
+  # A key missing before counts as 0; a child rebuilt with a lower counter
+  # adds nothing.
+  defp child_delta(before, after_totals) do
+    Enum.reduce(after_totals, 0, fn {key, count}, sum ->
+      sum + max(count - Map.get(before, key, 0), 0)
+    end)
+  end
+
+  # Returns the index of the screen in `chain` that owns `id`: the last
+  # one whose own ids (its ids minus those of the next screen) contain it,
+  # or 0. Raises when two screens own the same id.
+  defp owner!(chain, id) do
+    all = Enum.map(chain, &widget_ids(render_screen(&1)))
+    own = Enum.zip_with(all, tl(all) ++ [[]], fn ids, next -> ids -- next end)
+
+    chain
+    |> Enum.zip(own)
+    |> Enum.reduce(%{}, fn {screen, ids}, seen ->
+      ids
+      |> Enum.uniq()
+      |> Enum.reduce(seen, fn widget_id, seen ->
+        case seen do
+          %{^widget_id => first} ->
+            raise ArgumentError,
+                  "dispatch_event/3: widget id #{inspect(widget_id)} is rendered by both " <>
+                    "#{inspect(first)} and #{inspect(screen.name)} in the active chain, ids " <>
+                    "must be unique across nested screens"
+
+          _ ->
+            Map.put(seen, widget_id, screen.name)
+        end
+      end)
+    end)
+
+    own
+    |> Enum.with_index()
+    |> Enum.reduce(0, fn {ids, index}, owner -> if id in ids, do: index, else: owner end)
+  end
+
+  # The keys a screen declares in `children:`. A hand-built struct whose
+  # module is not a screen has none.
+  defp children(%Screen{module: module}) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :__screen__, 0) do
+      Map.get(module.__screen__(), :children, [])
+    else
+      []
+    end
+  end
+
+  defp chain(manager, fun_arity) do
+    case current(manager) do
+      nil ->
+        []
+
+      screen ->
+        case active_child(screen, fun_arity) do
+          nil -> [screen]
+          {_key, child} -> [screen | chain(child, fun_arity)]
+        end
+    end
+  end
+
+  # The first declared child manager with a current screen, as
+  # `{key, manager}`, or `nil`. Raises for a key whose assign is missing
+  # or is not a manager.
+  defp active_child(%Screen{assigns: assigns} = screen, fun_arity) do
+    screen
+    |> children()
+    |> Enum.find_value(fn key ->
+      case Map.fetch(assigns, key) do
+        {:ok, %__MODULE__{current: nil}} ->
+          nil
+
+        {:ok, %__MODULE__{} = child} ->
+          {key, child}
+
+        {:ok, other} ->
+          raise ArgumentError,
+                "#{fun_arity}: screen #{inspect(screen.name)} (#{inspect(screen.module)}) " <>
+                  "declares #{inspect(key)} in :children, but assigns.#{key} is not a " <>
+                  "%LiveViewNative.UI.ScreenManager{}, got: #{inspect(other)}"
+
+        :error ->
+          raise ArgumentError,
+                "#{fun_arity}: screen #{inspect(screen.name)} (#{inspect(screen.module)}) " <>
+                  "declares #{inspect(key)} in :children, but assigns.#{key} is missing"
+      end
+    end)
+  end
+
+  # Like `active_child/2`, but never raises: used on the result of a
+  # navigation, which `chain/2` checks on the next event.
+  defp find_active_child(%Screen{assigns: assigns} = screen) do
+    screen
+    |> children()
+    |> Enum.find_value(fn key ->
+      case Map.get(assigns, key) do
+        %__MODULE__{current: current} = child when current != nil -> {key, child}
+        _ -> nil
+      end
+    end)
+  end
+
+  defp render_screen(%Screen{module: module, assigns: assigns}) do
+    case module.render(assigns) do
+      %Widget{} = widget ->
+        widget
+
+      %Phoenix.LiveView.Rendered{} = rendered ->
+        case Template.to_widget(rendered, widgets: Widgets.core()) do
+          {:ok, widget} ->
+            widget
+
+          {:error, errors} ->
+            raise ArgumentError,
+                  "render/1: #{inspect(module)}.render/1 returned a ~LVN template that is not " <>
+                    "a valid core widget tree: #{inspect(errors)}"
+        end
+
+      other ->
+        raise ArgumentError,
+              "#{inspect(module)}.render/1 must return a %LiveViewNative.UI.Widget{} or " <>
+                "a ~LVN template, got: #{inspect(other)}"
+    end
+  end
+
+  # The ids of a widget tree in pre-order, repeats included.
+  defp widget_ids(%Widget{id: id, children: children}) do
+    own = if is_binary(id), do: [id], else: []
+    own ++ Enum.flat_map(children, &widget_ids/1)
+  end
+
+  defp widget_ids(_text), do: []
 
   defp raise_manager!(fun, arity, value) do
     raise ArgumentError,

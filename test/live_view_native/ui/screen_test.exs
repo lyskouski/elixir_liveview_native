@@ -56,7 +56,7 @@ defmodule LiveViewNative.UI.ScreenTest do
   describe "use LiveViewNative.UI.Screen" do
     test "defines __screen__/0 with the name and the title" do
       assert Screens.Login.__screen__() ==
-               %{name: :login, title: "Log in", retain: true, lazy: false}
+               %{name: :login, title: "Log in", retain: true, lazy: false, children: []}
     end
 
     test "sets the behaviour" do
@@ -66,7 +66,9 @@ defmodule LiveViewNative.UI.ScreenTest do
 
     test "a valid definition compiles" do
       assert [{module, _binary}] = compile(screen_source(~s(, name: :ok, title: "OK"))).()
-      assert module.__screen__() == %{name: :ok, title: "OK", retain: true, lazy: false}
+
+      assert module.__screen__() ==
+               %{name: :ok, title: "OK", retain: true, lazy: false, children: []}
     end
 
     test "a missing :name raises ArgumentError" do
@@ -110,7 +112,7 @@ defmodule LiveViewNative.UI.ScreenTest do
 
     test "an unknown option raises ArgumentError" do
       assert_raise ArgumentError,
-                   ~r/got the unknown option :foo, allowed options are: \[:name, :title, :retain, :lazy\]/,
+                   ~r/got the unknown option :foo, allowed options are: \[:name, :title, :retain, :lazy, :children\]/,
                    compile(screen_source(~s(, name: :t, title: "T", foo: 1)))
     end
 
@@ -507,16 +509,26 @@ defmodule LiveViewNative.UI.ScreenTest do
   describe "retain: and lazy: options (R-015)" do
     test "the defaults are retain: true and lazy: false" do
       assert [{module, _binary}] = compile(screen_source(~s(, name: :a, title: "A"))).()
-      assert module.__screen__() == %{name: :a, title: "A", retain: true, lazy: false}
+
+      assert module.__screen__() ==
+               %{name: :a, title: "A", retain: true, lazy: false, children: []}
     end
 
     test "__screen__/0 reflects both options" do
       source = screen_source(~s(, name: :a, title: "A", retain: false, lazy: true))
       assert [{module, _binary}] = compile(source).()
-      assert module.__screen__() == %{name: :a, title: "A", retain: false, lazy: true}
+
+      assert module.__screen__() ==
+               %{name: :a, title: "A", retain: false, lazy: true, children: []}
 
       assert Screens.LazyForget.__screen__() ==
-               %{name: :lazy_forget, title: "Lazy forget", retain: false, lazy: true}
+               %{
+                 name: :lazy_forget,
+                 title: "Lazy forget",
+                 retain: false,
+                 lazy: true,
+                 children: []
+               }
     end
 
     test "a value that is not a literal true or false raises ArgumentError" do
