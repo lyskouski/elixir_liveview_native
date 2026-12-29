@@ -9,7 +9,7 @@ defmodule LiveViewNative.UI.ScreenHostTest do
   import Phoenix.ConnTest
   import Phoenix.LiveViewTest
 
-  alias LiveViewNative.UI.{ScreenHost, ScreenManager}
+  alias LiveViewNative.UI.{Screen, ScreenHost, ScreenManager}
   alias LiveViewNative.UI.Action.{Hotkey, Keymap}
   alias LiveViewNativeTest.UI.ScreenHostLive
 
@@ -344,8 +344,8 @@ defmodule LiveViewNative.UI.ScreenHostTest do
 
     test "an unknown option such as :title raises ArgumentError" do
       assert_raise ArgumentError,
-                   # R-016 added :transition to the allowed options.
-                   ~r/got the unknown option :title, allowed options are: \[:screens, :widgets, :transition\]/,
+                   # R-016 added :transition and R-017 added :path to the allowed options.
+                   ~r/got the unknown option :title, allowed options are: \[:screens, :widgets, :transition, :path\]/,
                    compile(
                      host_source(~s(, screens: [LiveViewNativeTest.UI.Screens.Home], title: "x"))
                    )
@@ -1283,6 +1283,612 @@ defmodule LiveViewNative.UI.ScreenHostTest do
       view = conn |> mount_transition() |> tap("open") |> tap("back")
       assert focus_attr(view) == "open"
       assert nav(view) == "2"
+      assert announced(view) == "Home"
+    end
+  end
+
+  # R-017: routed hosts. `RoutedHostLive` is at /ui/routed and
+  # /ui/routed/:screen, `RoutedLazyHostLive` at /ui/routed-lazy and
+  # /ui/routed-lazy/:screen. See docs/adr/R-017.md.
+
+  @routed "/ui/routed"
+  @routed_lazy "/ui/routed-lazy"
+
+  defp mount_routed(conn, path \\ @routed) do
+    {:ok, view, _html} = live(conn, path)
+    view
+  end
+
+  # A stored screen that is not current. The manager is opaque; tests read
+  # it the way `screen_manager_test.exs` does.
+  defp stored_screen(view, name),
+    do: view |> manager() |> Map.fetch!(:screens) |> Map.fetch!(name)
+
+  # Receives the next patch the view pushed to `to` and returns its kind
+  # (`:push` adds a browser history entry, `:replace` does not).
+  defp patch_kind(view, to) do
+    {ref, topic, _} = view.proxy
+    assert_receive {^ref, {:patch, ^topic, %{to: ^to} = opts}}
+    opts[:kind]
+  end
+
+  # Note: `render_patch/2` itself reports a patch to its own path, so call
+  # `assert_patched/2` for that one first.
+  defp refute_patch(view) do
+    {ref, _topic, _} = view.proxy
+    refute_receive {^ref, {:patch, _, _}}, 100
+  end
+
+  defp app_attrs(html), do: html |> app_node() |> elem(1) |> Enum.sort()
+  defp screen_attrs(html), do: html |> screen_node() |> elem(1) |> Enum.sort()
+
+  # Every role, aria-*, hidden and inert attribute in the document, with
+  # its element and value, in document order.
+  defp semantic_attrs(html) do
+    {:ok, doc} = Floki.parse_document(html)
+
+    doc
+    |> Floki.find("*")
+    |> Enum.flat_map(fn {tag, attrs, _} ->
+      for {name, value} <- attrs,
+          name in ["role", "hidden", "inert"] or String.starts_with?(name, "aria-"),
+          do: {tag, name, value}
+    end)
+  end
+
+  defp key_attr_names(html) do
+    {:ok, doc} = Floki.parse_document(html)
+
+    doc
+    |> Floki.find("*")
+    |> Enum.flat_map(fn {_tag, attrs, _} -> for {name, _} <- attrs, do: name end)
+    |> Enum.filter(&Regex.match?(~r/^phx-(window-)?key/, &1))
+    |> Enum.uniq()
+  end
+
+  defp routed_source(opts, screens \\ "LiveViewNativeTest.UI.Screens.Home") do
+    host_source(", screens: [#{screens}]#{opts}")
+  end
+
+  describe "routing (R-017): use LiveViewNative.UI.ScreenHost, path:" do
+    test "path: \"/ui/routed\" compiles and builds the routing map" do
+      assert [{module, _binary}] =
+               compile(
+                 routed_source(
+                   ~s(, path: "/ui/routed"),
+                   "LiveViewNativeTest.UI.Screens.Home, LiveViewNativeTest.UI.Screens.Details"
+                 )
+               ).()
+
+      assert module.__lvn_ui_screen_routing__() == %{
+               base: "/ui/routed",
+               base_segments: ["ui", "routed"],
+               first: :home,
+               paths: %{home: "/ui/routed", details: "/ui/routed/details"},
+               segments: %{"details" => :details}
+             }
+
+      assert function_exported?(module, :handle_params, 3)
+    end
+
+    test "path: \"/\" puts the other screens at /name" do
+      assert [{module, _binary}] =
+               compile(
+                 routed_source(
+                   ~s(, path: "/"),
+                   "LiveViewNativeTest.UI.Screens.Home, LiveViewNativeTest.UI.Screens.Details"
+                 )
+               ).()
+
+      assert module.__lvn_ui_screen_routing__().paths == %{home: "/", details: "/details"}
+      assert module.__lvn_ui_screen_routing__().base_segments == []
+    end
+
+    test "path: \"ui\" (no leading /) raises ArgumentError" do
+      assert_raise ArgumentError,
+                   ~r/expects :path to start with "\/", got: "ui"/,
+                   compile(routed_source(~s(, path: "ui")))
+    end
+
+    test "path: \"/ui/\" (trailing /) raises ArgumentError" do
+      assert_raise ArgumentError,
+                   ~r/expects :path to have no trailing "\/", got: "\/ui\/"/,
+                   compile(routed_source(~s(, path: "/ui/")))
+    end
+
+    test "path: some_var (not a literal) raises ArgumentError" do
+      assert_raise ArgumentError,
+                   ~r/expects :path to be a literal string such as "\/app", got: some_var/,
+                   compile(routed_source(", path: some_var"))
+    end
+
+    test "path: :ui (not a string) raises ArgumentError" do
+      assert_raise ArgumentError,
+                   ~r/expects :path to be a literal string such as "\/app", got: :ui/,
+                   compile(routed_source(", path: :ui"))
+    end
+
+    test "a path with //, a query or an unusual character raises ArgumentError" do
+      for path <- ["/ui//x", "/ui?x=1", "/ui#x", "/ui x"] do
+        assert_raise ArgumentError,
+                     ~r/expects :path to be a plain path/,
+                     compile(routed_source(", path: #{inspect(path)}"))
+      end
+    end
+
+    for {name, shown} <- [{":Details", ":Details"}, {~s(:"two words"), ~s(:"two words")}] do
+      test "a screen named #{name} with :path raises ArgumentError" do
+        source = """
+        defmodule MODULEScreen do
+          use LiveViewNative.UI.Screen, name: #{unquote(name)}, title: "Bad"
+          def render(_assigns), do: LiveViewNative.UI.Widget.new("Text", [], ["x"])
+        end
+
+        defmodule MODULE do
+          use Phoenix.LiveView
+          use LiveViewNative.UI.ScreenHost,
+            screens: [LiveViewNativeTest.UI.Screens.Home, MODULEScreen],
+            path: "/ui"
+        end
+        """
+
+        error = assert_raise ArgumentError, compile(source)
+        assert error.message =~ "with :path, every screen name must be a URL segment"
+        assert error.message =~ "got #{unquote(shown)}"
+      end
+    end
+
+    test "the same screen names compile without :path" do
+      source = """
+      defmodule MODULEScreen do
+        use LiveViewNative.UI.Screen, name: :Details, title: "Fine"
+        def render(_assigns), do: LiveViewNative.UI.Widget.new("Text", [], ["x"])
+      end
+
+      defmodule MODULE do
+        use Phoenix.LiveView
+        use LiveViewNative.UI.ScreenHost, screens: [MODULEScreen]
+      end
+      """
+
+      modules = for {module, _binary} <- compile(source).(), do: module
+      module = Enum.find(modules, &function_exported?(&1, :__lvn_ui_screen_routing__, 0))
+      assert module.__lvn_ui_screen_routing__() == nil
+      refute function_exported?(module, :handle_params, 3)
+    end
+
+    test "a host without :path has no routing and no handle_params/3" do
+      for host <- [
+            ScreenHostLive,
+            LiveViewNativeTest.UI.RetainHostLive,
+            LiveViewNativeTest.UI.TransitionHostLive
+          ] do
+        assert host.__lvn_ui_screen_routing__() == nil
+        refute function_exported?(host, :handle_params, 3)
+      end
+    end
+
+    test "a routed host mounted outside the router raises", %{conn: conn} do
+      assert_raise ArgumentError, ~r/uses :path, so it must be mounted with live\/3/, fn ->
+        live_isolated(conn, LiveViewNativeTest.UI.RoutedHostLive)
+      end
+    end
+  end
+
+  describe "routing (R-017): hosts without :path" do
+    test "a navigation on /ui/screens pushes no patch", %{conn: conn} do
+      view = conn |> mount_view() |> tap("open")
+      assert current(view).name == :details
+      refute_patch(view)
+
+      tap(view, "back")
+      send(view.pid, {:switch_screen, :details})
+      assert render(view) =~ "details-title"
+      refute_patch(view)
+    end
+  end
+
+  describe "routing (R-017): deep links" do
+    test "the base path shows the first screen", %{conn: conn} do
+      view = mount_routed(conn)
+
+      assert screen_name(view) == "home"
+      assert ScreenManager.history(manager(view)) == []
+      assert nav(view) == "0"
+    end
+
+    test "/ui/routed/details shows :details as a page load, not a navigation", %{conn: conn} do
+      {:ok, view, _html} = live(with_layout(conn), @routed <> "/details")
+      html = render(view)
+
+      assert screen_name(view) == "details"
+      assert ScreenManager.history(manager(view)) == []
+      assert ScreenManager.navigations(manager(view)) == 0
+      assert ScreenManager.transition(manager(view)) == nil
+      assert nav(view) == "0"
+      assert screen_node(html) |> attr("class") == "lvn-screen"
+      assert screen_node(html) |> attr("style") == nil
+      assert focus_attr(view) == nil
+      assert announced(view) == ""
+      assert page_title(view) == "Details"
+      assert assigns(view).page_title == "Details"
+    end
+
+    test "the deep-linked screen gets its enter callbacks and the first screen does not",
+         %{conn: conn} do
+      view = mount_routed(conn, @routed <> "/details")
+
+      assert current(view).assigns.trail == [:on_pre_enter, :on_enter]
+      assert stored_screen(view, :home).assigns.trail == []
+    end
+
+    test "a lazy first screen stays unmounted on a deep link to another screen", %{conn: conn} do
+      view = mount_routed(conn, @routed_lazy <> "/details")
+
+      assert current(view).name == :details
+      refute ScreenManager.mounted?(manager(view), :lazy_home)
+
+      base = mount_routed(conn, @routed_lazy)
+      assert ScreenManager.mounted?(manager(base), :lazy_home)
+      assert current(base).assigns.trail == [:on_pre_enter, :on_enter]
+    end
+
+    test "the disconnected render already shows the linked screen and its title (2.4.2)",
+         %{conn: conn} do
+      body = conn |> with_layout() |> get(@routed <> "/details") |> html_response(200)
+
+      assert body =~ ~s(data-lvn-screen="details")
+      assert body =~ ~s(data-lvn-nav="0")
+      assert body =~ "<title>Details</title>"
+    end
+
+    test "an unknown screen redirects to the base path and shows the first screen",
+         %{conn: conn} do
+      # The first request is a disconnected render, so the patch becomes an
+      # HTTP redirect to the base path (docs/adr/R-017.md, assumption 5).
+      for path <- [@routed <> "/nope", @routed <> "/home", @routed <> "/%E0%A4%A"] do
+        assert {:error, {kind, %{to: "/ui/routed"}}} = result = live(conn, path)
+        assert kind in [:live_redirect, :redirect]
+
+        {:ok, view, _html} = follow_redirect(result, conn)
+        assert screen_name(view) == "home"
+        assert ScreenManager.history(manager(view)) == []
+      end
+    end
+
+    test "an unknown screen after mount shows the first screen and replaces the URL",
+         %{conn: conn} do
+      view = mount_routed(conn) |> tap("open")
+      assert_patch(view, @routed <> "/details")
+
+      render_patch(view, @routed <> "/nope")
+      assert patch_kind(view, @routed) == :replace
+      assert current(view).name == :home
+      assert ScreenManager.history(manager(view)) == []
+    end
+
+    test "random path segments never become atoms", %{conn: conn} do
+      segments =
+        for _ <- 1..20,
+            do: "lvn_r017_" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
+
+      for segment <- segments do
+        assert {:error, {_, %{to: "/ui/routed"}}} = live(conn, @routed <> "/" <> segment)
+      end
+
+      view = mount_routed(conn)
+
+      for segment <- Enum.take(segments, 5) do
+        render_patch(view, @routed <> "/" <> segment)
+      end
+
+      for segment <- segments do
+        assert_raise ArgumentError, fn -> String.to_existing_atom(segment) end
+      end
+    end
+  end
+
+  describe "routing (R-017): screen to URL" do
+    test "Button#open pushes a patch to /ui/routed/details", %{conn: conn} do
+      view = conn |> mount_routed() |> tap("open")
+      assert_patch(view, @routed <> "/details")
+      assert current(view).name == :details
+      # The host's own patch is the current screen's URL, so it changes nothing.
+      assert nav(view) == "1"
+    end
+
+    test "push and switch add a history entry", %{conn: conn} do
+      view = conn |> mount_routed() |> tap("open")
+      assert patch_kind(view, @routed <> "/details") == :push
+
+      send(view.pid, {:switch_screen, :other})
+      assert_patch(view, @routed <> "/other")
+      assert current(view).name == :other
+
+      send(view.pid, {:push_screen, :home})
+      assert patch_kind(view, @routed) == :push
+    end
+
+    test "switch_screen pushes a patch to /ui/routed/other", %{conn: conn} do
+      view = mount_routed(conn)
+      send(view.pid, {:switch_screen, :other})
+      assert patch_kind(view, @routed <> "/other") == :push
+    end
+
+    test "Button#back replaces the URL with /ui/routed", %{conn: conn} do
+      view = conn |> mount_routed() |> tap("open")
+      assert_patch(view, @routed <> "/details")
+
+      tap(view, "back")
+      assert patch_kind(view, @routed) == :replace
+      assert current(view).name == :home
+    end
+
+    test "the back hotkey replaces the URL too (2.1.1, 2.1.4)", %{conn: conn} do
+      view = conn |> mount_routed() |> tap("open")
+      assert_patch(view, @routed <> "/details")
+
+      render_hook(view, "back", hotkey_params("Alt+Shift+ArrowLeft"))
+      assert patch_kind(view, @routed) == :replace
+      assert current(view).name == :home
+      assert focus_attr(view) == "open"
+    end
+
+    test "pop_screen/1 after a push replaces the URL", %{conn: conn} do
+      view = mount_routed(conn)
+      send(view.pid, {:push_screen, :details})
+      assert_patch(view, @routed <> "/details")
+
+      send(view.pid, {:pop_screen, self()})
+      assert_receive {:popped, false}
+      assert patch_kind(view, @routed) == :replace
+    end
+
+    test "a pop on the first screen pushes no patch", %{conn: conn} do
+      view = mount_routed(conn)
+      send(view.pid, {:pop_screen, self()})
+      assert_receive {:popped, true}
+      refute_patch(view)
+      assert current(view).name == :home
+    end
+
+    test "Button#back on a deep-linked screen does nothing and pushes no patch", %{conn: conn} do
+      view = conn |> mount_routed(@routed <> "/details") |> tap("back")
+      refute_patch(view)
+      assert current(view).name == :details
+      assert nav(view) == "0"
+    end
+
+    test "__patch__/3 decides the path and whether to replace" do
+      routing = LiveViewNativeTest.UI.RoutedHostLive.__lvn_ui_screen_routing__()
+
+      start =
+        ScreenManager.new(start: :manual)
+        |> ScreenManager.add(elem(Screen.new(LiveViewNativeTest.UI.Screens.Home), 1))
+        |> ScreenManager.add(elem(Screen.new(LiveViewNativeTest.UI.Screens.Details), 1))
+        |> ScreenManager.add(elem(Screen.new(LiveViewNativeTest.UI.Screens.Other), 1))
+        |> ScreenManager.start(:home)
+
+      pushed = ScreenManager.push(start, :details)
+      {:ok, popped} = ScreenManager.pop(pushed)
+      switched = ScreenManager.switch_to(start, :other)
+
+      assert ScreenHost.__patch__(routing, start, pushed) ==
+               {"/ui/routed/details", replace: false}
+
+      assert ScreenHost.__patch__(routing, pushed, popped) == {"/ui/routed", replace: true}
+
+      assert ScreenHost.__patch__(routing, start, switched) ==
+               {"/ui/routed/other", replace: false}
+
+      assert ScreenHost.__patch__(routing, start, start) == nil
+      assert ScreenHost.__patch__(nil, start, pushed) == nil
+    end
+
+    test "the navigation helpers raise before the URL is read" do
+      manager =
+        Enum.reduce(
+          [
+            LiveViewNativeTest.UI.Screens.Home,
+            LiveViewNativeTest.UI.Screens.Details,
+            LiveViewNativeTest.UI.Screens.Other
+          ],
+          ScreenManager.new(start: :manual),
+          fn module, manager ->
+            {:ok, screen} = Screen.new(module)
+            ScreenManager.add(manager, screen)
+          end
+        )
+
+      socket = %Phoenix.LiveView.Socket{
+        view: LiveViewNativeTest.UI.RoutedHostLive,
+        assigns: %{__changed__: %{}, lvn_screen_manager: manager}
+      }
+
+      for {fun_arity, fun} <- [
+            {"push_screen/3", fn -> ScreenHost.push_screen(socket, :details) end},
+            {"switch_screen/3", fn -> ScreenHost.switch_screen(socket, :details) end},
+            {"pop_screen/2", fn -> ScreenHost.pop_screen(socket) end}
+          ] do
+        error = assert_raise ArgumentError, fun
+        assert error.message =~ "#{fun_arity} cannot navigate before the screen host has read"
+        assert error.message =~ "handle_params/3"
+      end
+
+      assert ScreenHost.current_screen(socket) == nil
+    end
+  end
+
+  describe "routing (R-017): browser history" do
+    test "back to /ui/routed pops :details like in-app Back (2.4.3, 4.1.3)", %{conn: conn} do
+      {:ok, view, _html} = live(with_layout(conn), @routed)
+      tap(view, "open")
+      assert_patch(view, @routed <> "/details")
+
+      render_patch(view, @routed)
+      # render_patch/2 reports its own patch; the host pushes none, because
+      # the URL is already right.
+      assert_patched(view, @routed)
+      refute_patch(view)
+
+      assert current(view).name == :home
+      assert ScreenManager.history(manager(view)) == []
+      assert nav(view) == "2"
+      assert focus_attr(view) == "open"
+      assert announced(view) == "Home"
+      assert page_title(view) == "Home"
+
+      trail = stored_screen(view, :details).assigns.trail
+      assert trail == [:on_pre_enter, :on_enter, :on_pre_leave, :on_leave]
+    end
+
+    test "forward to /ui/routed/details pushes :details again", %{conn: conn} do
+      {:ok, view, _html} = live(with_layout(conn), @routed)
+      tap(view, "open")
+      assert_patch(view, @routed <> "/details")
+      render_patch(view, @routed)
+
+      render_patch(view, @routed <> "/details")
+      assert current(view).name == :details
+      assert ScreenManager.history(manager(view)) == [:home]
+      assert announced(view) == "Details"
+      assert page_title(view) == "Details"
+      assert nav(view) == "3"
+      # A push records no widget, so focus goes to the container (2.4.3).
+      assert focus_attr(view) == nil
+    end
+
+    test "a patch to the current screen's own path changes nothing", %{conn: conn} do
+      view = conn |> mount_routed() |> tap("open")
+      assert_patch(view, @routed <> "/details")
+      before = manager(view)
+
+      render_patch(view, @routed <> "/details")
+      assert manager(view) == before
+      assert nav(view) == "1"
+    end
+
+    test "after a switch, a patch to an older screen is a push and does not raise",
+         %{conn: conn} do
+      view = conn |> mount_routed() |> tap("open")
+      assert_patch(view, @routed <> "/details")
+      send(view.pid, {:switch_screen, :other})
+      assert_patch(view, @routed <> "/other")
+      assert ScreenManager.history(manager(view)) == []
+
+      render_patch(view, @routed <> "/details")
+      assert Process.alive?(view.pid)
+      assert current(view).name == :details
+      assert ScreenManager.history(manager(view)) == [:other]
+      assert ScreenManager.last_navigation(manager(view)) == :push
+    end
+
+    test "browser back plays the reversed transition (2.3.3)", %{conn: conn} do
+      view = conn |> mount_routed(@routed_lazy) |> tap("open")
+      assert_patch(view, @routed_lazy <> "/details")
+      assert screen_class(view) == "lvn-screen lvn-transition lvn-transition--slide-left"
+
+      render_patch(view, @routed_lazy)
+      assert current(view).name == :lazy_home
+      assert screen_class(view) == "lvn-screen lvn-transition lvn-transition--slide-right"
+    end
+
+    test "a LiveView with its own handle_params/3 still receives every call", %{conn: conn} do
+      view = mount_routed(conn, @routed_lazy)
+      # The connected mount calls handle_params/3 once.
+      assert assigns(view).params_calls == 1
+
+      tap(view, "open")
+      assert_patch(view, @routed_lazy <> "/details")
+      # The host's own push_patch calls it again.
+      assert assigns(view).params_calls == 2
+
+      render_patch(view, @routed_lazy)
+      render_patch(view, @routed_lazy)
+      assert assigns(view).params_calls == 4
+      assert current(view).name == :lazy_home
+    end
+  end
+
+  describe "routing (R-017): accessibility" do
+    test "routing adds no element, role, aria-*, hidden or inert (1.3.1, 4.1.2)",
+         %{conn: conn} do
+      routed = conn |> mount_routed() |> tap("open")
+      assert_patch(routed, @routed <> "/details")
+      routed_details = render(routed)
+      render_patch(routed, @routed)
+      routed_home = render(routed)
+
+      plain = conn |> mount_view() |> tap("open")
+      plain_details = render(plain)
+      tap(plain, "back")
+      plain_home = render(plain)
+
+      for {routed_html, plain_html} <- [
+            {routed_details, plain_details},
+            {routed_home, plain_home}
+          ] do
+        assert app_attrs(routed_html) == app_attrs(plain_html)
+        assert screen_attrs(routed_html) == screen_attrs(plain_html)
+        assert announcer_node(routed_html) == announcer_node(plain_html)
+        assert semantic_attrs(routed_html) == semantic_attrs(plain_html)
+        assert screen_node(routed_html) == screen_node(plain_html)
+      end
+    end
+
+    test "a deep link renders like an unrouted page load of that screen (1.3.1, 2.4.3)",
+         %{conn: conn} do
+      html = conn |> mount_routed(@routed <> "/details") |> render()
+      attrs = screen_attrs(html)
+
+      assert {"data-lvn-nav", "0"} in attrs
+      refute List.keymember?(attrs, "data-lvn-focus", 0)
+      refute List.keymember?(attrs, "style", 0)
+      assert Floki.text(announcer_node(html)) == ""
+      assert attr(announcer_node(html), "role") == "status"
+      assert attr(announcer_node(html), "aria-live") == "polite"
+      assert only_container_tabindex?(html)
+    end
+
+    test "routing registers no key handler: browser keys stay free (2.1.1, 2.1.2, 2.1.4)",
+         %{conn: conn} do
+      routed = mount_routed(conn)
+      plain = mount_view(conn)
+      assert key_attr_names(render(routed)) == key_attr_names(render(plain))
+
+      tap(routed, "open")
+      tap(plain, "open")
+      assert key_attr_names(render(routed)) == key_attr_names(render(plain))
+
+      {attrs, _} = routed |> render() |> button("back")
+      assert {"aria-keyshortcuts", "Alt+Shift+ArrowLeft"} in attrs
+    end
+
+    test "the tree is accessible on deep links and after browser back and forward",
+         %{conn: conn} do
+      conn |> mount_routed(@routed <> "/details") |> assert_accessible()
+      conn |> mount_routed(@routed <> "/other") |> assert_accessible()
+
+      view = conn |> mount_routed() |> tap("open")
+      assert_patch(view, @routed <> "/details")
+      render_patch(view, @routed)
+      assert_accessible(view)
+      render_patch(view, @routed <> "/details")
+      assert_accessible(view)
+    end
+
+    test "the page title follows every URL change (2.4.2)", %{conn: conn} do
+      {:ok, view, _html} = live(with_layout(conn), @routed <> "/other")
+      assert page_title(view) == "Other"
+
+      render_patch(view, @routed)
+      assert page_title(view) == "Home"
+
+      render_patch(view, @routed <> "/details")
+      assert page_title(view) == "Details"
+
+      render_patch(view, @routed)
+      assert page_title(view) == "Home"
       assert announced(view) == "Home"
     end
   end

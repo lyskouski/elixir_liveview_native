@@ -496,4 +496,28 @@ defmodule LiveViewNativeTest.UI.Screens do
     use LiveViewNative.UI.Screen, name: :other, title: "Other"
     use LiveViewNativeTest.UI.Screens.BackBody, title_id: "other-title"
   end
+
+  defmodule LazyHome do
+    @moduledoc false
+    # The lazy first screen of `LiveViewNativeTest.UI.RoutedLazyHostLive`
+    # (R-017): a deep link to another screen must leave it unmounted.
+    use LiveViewNative.UI.Screen, name: :lazy_home, title: "Lazy home", lazy: true
+    use LiveViewNativeTest.UI.Screens.Trail
+
+    alias LiveViewNative.UI.Widget
+
+    @impl true
+    def mount(_params, screen), do: {:ok, assign(screen, trail: [])}
+
+    @impl true
+    def render(_assigns) do
+      Widget.new("Column", [], [
+        Widget.new("Text", [id: "lazy-home-title"], ["Lazy home"]),
+        Widget.new("Button", id: "open", label: "Open details", events: [on_press: "open"])
+      ])
+    end
+
+    @impl true
+    def handle_event("open", _event, screen), do: {:push, :details, screen}
+  end
 end

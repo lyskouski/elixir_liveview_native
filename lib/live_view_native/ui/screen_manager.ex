@@ -42,6 +42,37 @@ defmodule LiveViewNative.UI.ScreenManager do
       removes it from the history. On an empty history it returns
       `{:error, :empty_history}` and changes nothing.
 
+  `last_navigation/1` tells which of the three made the last successful
+  navigation (`:push`, `:switch_to` or `:pop`), or `nil` before the first
+  one. It tells a `pop/1` from a `switch_to/3` even when both end with an
+  empty history (docs/adr/R-017.md).
+
+  ### Starting at a given screen
+
+  By default the first screen added becomes current. A manager built with
+  `new(start: :manual)` only stores the screens that `add/2` gets: no
+  screen is current and no callback runs until `start/2` names the screen
+  to start at. `LiveViewNative.UI.ScreenHost` uses this to open the screen
+  a URL names (docs/adr/R-017.md).
+
+      manager =
+        ScreenManager.new(start: :manual)
+        |> ScreenManager.add(login)
+        |> ScreenManager.add(list)
+        |> ScreenManager.start(:list)
+
+      ScreenManager.current(manager).name
+      #=> :list
+      ScreenManager.navigations(manager)
+      #=> 0
+
+  `start/2` is not a navigation: the history stays empty, `navigations/1`
+  stays `0` and `transition/1` stays `nil`. Only the started screen gets
+  its callbacks, so `login` above never runs `on_enter/1`, and a lazy
+  screen that is not started stays unmounted. Until `start/2` is called,
+  `push/3`, `switch_to/3` and `dispatch_event/3` raise `ArgumentError`, and
+  `pop/1` returns `{:error, :empty_history}`.
+
   ### Transitions
 
   Every navigation has a transition, a `LiveViewNative.UI.Transition`
@@ -111,7 +142,8 @@ defmodule LiveViewNative.UI.ScreenManager do
   so there is no step to come back to.
 
   `navigations/1` counts successful `push/3`, `switch_to/3` and `pop/1`
-  calls. It is `0` after `new/0` and `add/2`.
+  calls. It is `0` after `new/0`, `add/2` and `start/2`.
+  `last_navigation/1` returns which of the three made the last one.
   `LiveViewNative.UI.ScreenHost` renders both values so that the browser
   can move focus after a switch (docs/adr/R-063.md).
 
@@ -137,6 +169,7 @@ defmodule LiveViewNative.UI.ScreenManager do
   callbacks run in this order:
 
       add/2 (first screen only):  [to.mount], to.on_pre_enter, to.on_enter
+      start/2:                    [to.mount], to.on_pre_enter, to.on_enter
       switch_to/3, push/3, pop/1: [to.mount], from.on_pre_leave, to.on_pre_enter,
                                   from.on_leave, to.on_enter, [drop from]
 
@@ -148,7 +181,8 @@ defmodule LiveViewNative.UI.ScreenManager do
   (`LiveViewNative.UI.Screen.unmount/1`). No callback runs for the drop,
   so `from.on_pre_leave/1` and `from.on_leave/1` still see the assigns.
 
-  `add/2` of any later screen runs no callback, so a lazy screen stays
+  `add/2` of any later screen, and every `add/2` on a manager built with
+  `new(start: :manual)`, runs no callback, so a lazy screen stays
   unmounted. The structs returned by the callbacks are stored, so assigns
   they change are kept for both the old and the new screen, unless the
   old one is dropped.
@@ -203,7 +237,7 @@ defmodule LiveViewNative.UI.ScreenManager do
   alias LiveViewNative.UI.{Event, Screen, Transition}
   alias LiveViewNative.UI.Transition.NoTransition
 
-  @new_opts [:transition]
+  @new_opts [:transition, :start]
   @push_opts [:return_focus, :transition]
   @switch_to_opts [:transition]
   @pop_opts [:transition]
@@ -215,7 +249,9 @@ defmodule LiveViewNative.UI.ScreenManager do
             return_focus: nil,
             navigations: 0,
             default_transition: %NoTransition{},
-            transition: nil
+            transition: nil,
+            autostart: true,
+            last_navigation: nil
 
   # `history` is kept newest first as `{name, return_focus, transition}`
   # entries, where `transition` is the one the push of that step played;
@@ -229,7 +265,9 @@ defmodule LiveViewNative.UI.ScreenManager do
             return_focus: String.t() | nil,
             navigations: non_neg_integer(),
             default_transition: Transition.t(),
-            transition: Transition.t() | nil
+            transition: Transition.t() | nil,
+            autostart: boolean(),
+            last_navigation: :push | :switch_to | :pop | nil
           }
 
   @doc """
@@ -246,20 +284,41 @@ defmodule LiveViewNative.UI.ScreenManager do
     * `:transition` - the default transition of `push/3` and
       `switch_to/3`, a `LiveViewNative.UI.Transition` struct. Defaults to
       `%LiveViewNative.UI.Transition.NoTransition{}`.
+    * `:start` - `:first` (the default) makes the first screen given to
+      `add/2` current. `:manual` makes `add/2` only store screens; call
+      `start/2` to choose the screen to start at (see "Starting at a given
+      screen").
 
-  Raises `ArgumentError` for an unknown option and for a `:transition`
-  that is not a valid transition struct.
+  Raises `ArgumentError` for an unknown option, for a `:transition` that
+  is not a valid transition struct, and for a `:start` other than
+  `:first` or `:manual`.
   """
   @spec new(keyword()) :: t()
   def new(opts \\ []) do
     check_opts!("new/1", opts, @new_opts)
 
+    autostart =
+      case Keyword.get(opts, :start, :first) do
+        :first ->
+          true
+
+        :manual ->
+          false
+
+        other ->
+          raise ArgumentError,
+                "new/1 expects :start to be :first or :manual, got: #{inspect(other)}"
+      end
+
     case Keyword.fetch(opts, :transition) do
       {:ok, transition} ->
-        %__MODULE__{default_transition: check_transition!("new/1", transition)}
+        %__MODULE__{
+          default_transition: check_transition!("new/1", transition),
+          autostart: autostart
+        }
 
       :error ->
-        %__MODULE__{}
+        %__MODULE__{autostart: autostart}
     end
   end
 
@@ -269,7 +328,9 @@ defmodule LiveViewNative.UI.ScreenManager do
   The first screen added becomes current: it is mounted if it is not
   (a `lazy: true` screen), then its `on_pre_enter/1` and `on_enter/1`
   run. Later screens are only stored; the current screen does not change,
-  no callback runs, and a lazy screen stays unmounted.
+  no callback runs, and a lazy screen stays unmounted. On a manager built
+  with `new(start: :manual)` every screen is only stored, and `start/2`
+  chooses the current one.
 
       {:ok, login} = LiveViewNative.UI.Screen.new(MyApp.Screens.Login)
       manager = LiveViewNative.UI.ScreenManager.add(LiveViewNative.UI.ScreenManager.new(), login)
@@ -298,9 +359,15 @@ defmodule LiveViewNative.UI.ScreenManager do
 
     # Adding a screen is not a navigation: the counter stays, and the
     # return focus of an earlier pop is dropped (docs/adr/R-063.md).
-    manager = %{manager | order: manager.order ++ [name], return_focus: nil, transition: nil}
+    manager = %{
+      manager
+      | order: manager.order ++ [name],
+        return_focus: nil,
+        transition: nil,
+        last_navigation: nil
+    }
 
-    if manager.current == nil do
+    if manager.current == nil and manager.autostart do
       {nil, screen} = Screen.switch(nil, Screen.ensure_mounted(screen))
       %{manager | screens: Map.put(manager.screens, name, screen), current: name}
     else
@@ -315,6 +382,50 @@ defmodule LiveViewNative.UI.ScreenManager do
   end
 
   def add(manager, _screen), do: raise_manager!(:add, 2, manager)
+
+  @doc """
+  Makes the screen named `name` current on a manager that has no current
+  screen, such as one built with `new(start: :manual)`.
+
+  The screen is mounted if it is not (a `lazy: true` screen), then its
+  `on_pre_enter/1` and `on_enter/1` run, exactly as for the first screen
+  of `add/2`. No other screen gets a callback. It is not a navigation:
+  `navigations/1` stays `0`, `history/1` stays `[]`, and
+  `return_focus/1`, `transition/1` and `last_navigation/1` are `nil`.
+
+      manager =
+        LiveViewNative.UI.ScreenManager.new(start: :manual)
+        |> LiveViewNative.UI.ScreenManager.add(login)
+        |> LiveViewNative.UI.ScreenManager.add(list)
+        |> LiveViewNative.UI.ScreenManager.start(:list)
+
+  Raises `ArgumentError` when `manager` is not a manager, when a screen is
+  already current, and for an unknown screen name (the message lists the
+  added screens). Errors raised by screen callbacks propagate unchanged.
+  """
+  @spec start(t(), atom()) :: t()
+  def start(%__MODULE__{current: nil} = manager, name) do
+    screen = fetch_screen!(manager, "start/2", name)
+    {nil, screen} = Screen.switch(nil, Screen.ensure_mounted(screen))
+
+    %{
+      manager
+      | screens: Map.put(manager.screens, screen.name, screen),
+        current: screen.name,
+        history: [],
+        return_focus: nil,
+        transition: nil,
+        last_navigation: nil
+    }
+  end
+
+  def start(%__MODULE__{current: current}, _name) do
+    raise ArgumentError,
+          "start/2 expects a manager with no current screen, " <>
+            "#{inspect(current)} is already current"
+  end
+
+  def start(manager, _name), do: raise_manager!(:start, 2, manager)
 
   @doc """
   Makes the screen named `name` current and clears the history.
@@ -332,7 +443,8 @@ defmodule LiveViewNative.UI.ScreenManager do
 
   Raises `ArgumentError` for an unknown screen name (the message lists the
   added screens), for a switch to the current screen, for an unknown
-  option and for an invalid `:transition`. Errors raised by screen
+  option, for an invalid `:transition`, and on a manager built with
+  `new(start: :manual)` before `start/2`. Errors raised by screen
   callbacks propagate unchanged.
   """
   @spec switch_to(t(), atom(), keyword()) :: t()
@@ -341,8 +453,15 @@ defmodule LiveViewNative.UI.ScreenManager do
   def switch_to(%__MODULE__{} = manager, name, opts) do
     check_opts!("switch_to/3", opts, @switch_to_opts)
     transition = effective_transition!("switch_to/3", opts, manager.default_transition)
+    check_started!(manager, "switch_to/3")
     target = fetch_screen!(manager, "switch_to/3", name)
-    %{navigate(manager, target) | history: [], transition: transition}
+
+    %{
+      navigate(manager, target)
+      | history: [],
+        transition: transition,
+        last_navigation: :switch_to
+    }
   end
 
   def switch_to(manager, _name, _opts), do: raise_manager!(:switch_to, 3, manager)
@@ -383,6 +502,7 @@ defmodule LiveViewNative.UI.ScreenManager do
     end
 
     transition = effective_transition!("push/3", opts, manager.default_transition)
+    check_started!(manager, "push/3")
     target = fetch_screen!(manager, "push/3", name)
     previous = manager.current
     manager = navigate(manager, target)
@@ -390,7 +510,8 @@ defmodule LiveViewNative.UI.ScreenManager do
     %{
       manager
       | history: [{previous, return_focus, transition} | manager.history],
-        transition: transition
+        transition: transition,
+        last_navigation: :push
     }
   end
 
@@ -446,7 +567,8 @@ defmodule LiveViewNative.UI.ScreenManager do
            navigate(manager, target)
            | history: rest,
              return_focus: return_focus,
-             transition: transition
+             transition: transition,
+             last_navigation: :pop
          }}
     end
   end
@@ -465,16 +587,21 @@ defmodule LiveViewNative.UI.ScreenManager do
       event = %LiveViewNative.UI.Event{event: :on_press, widget_id: "open", widget_type: "Button"}
       {:ok, manager} = LiveViewNative.UI.ScreenManager.dispatch_event(manager, "open", event)
 
-  Raises `ArgumentError` when `manager` is not a manager or holds no
-  screen, and in every case where `LiveViewNative.UI.Screen.dispatch_event/3`,
+  Raises `ArgumentError` when `manager` is not a manager, holds no
+  screen, or was built with `new(start: :manual)` and not started, and in
+  every case where `LiveViewNative.UI.Screen.dispatch_event/3`,
   `push/3` or `switch_to/3` raise (a wrong `handle_event/3` return, an
   unknown screen name, a switch to the current screen). The manager the
   caller holds is unchanged in every error case.
   """
   @spec dispatch_event(t(), String.t(), Event.t()) :: {:ok, t()} | {:error, :empty_history, t()}
-  def dispatch_event(%__MODULE__{current: nil}, _handler, _event) do
+  def dispatch_event(%__MODULE__{current: nil, order: []}, _handler, _event) do
     raise ArgumentError,
           "dispatch_event/3 expects a manager with at least one screen, add one with add/2 first"
+  end
+
+  def dispatch_event(%__MODULE__{current: nil}, _handler, _event) do
+    raise ArgumentError, "dispatch_event/3 expects a started manager, call start/2 first"
   end
 
   def dispatch_event(%__MODULE__{} = manager, handler, event) do
@@ -620,6 +747,26 @@ defmodule LiveViewNative.UI.ScreenManager do
   def transition(manager), do: raise_manager!(:transition, 1, manager)
 
   @doc """
+  Returns the kind of the last successful navigation: `:push`,
+  `:switch_to` or `:pop`, or `nil` when there was none.
+
+  It is `nil` after `new/1`, `add/2` and `start/2`. `push/3`,
+  `switch_to/3` and a successful `pop/2` set it, also when
+  `dispatch_event/3` calls them, and a pop on an empty history leaves it
+  unchanged. A pop and a `switch_to/3` from a one-step history both end
+  with an empty history; this function tells them apart.
+  `LiveViewNative.UI.ScreenHost` uses it to replace the browser history
+  entry after a pop instead of adding one (docs/adr/R-017.md).
+
+      iex> LiveViewNative.UI.ScreenManager.last_navigation(LiveViewNative.UI.ScreenManager.new())
+      nil
+
+  """
+  @spec last_navigation(t()) :: :push | :switch_to | :pop | nil
+  def last_navigation(%__MODULE__{last_navigation: kind}), do: kind
+  def last_navigation(manager), do: raise_manager!(:last_navigation, 1, manager)
+
+  @doc """
   Returns the manager's default transition, the one `push/3` and
   `switch_to/3` use when they get no `:transition` option.
 
@@ -668,6 +815,15 @@ defmodule LiveViewNative.UI.ScreenManager do
               "fields, got: #{inspect(transition)}"
     end
   end
+
+  # A manager built with `new(start: :manual)` has screens but no current
+  # one until `start/2` (docs/adr/R-017.md). An empty manager keeps the
+  # unknown-screen message of `fetch_screen!/3`.
+  defp check_started!(%__MODULE__{current: nil, order: [_ | _]}, fun_arity) do
+    raise ArgumentError, "#{fun_arity} expects a started manager, call start/2 first"
+  end
+
+  defp check_started!(_manager, _fun_arity), do: :ok
 
   # `fun_arity` is a string such as "push/3", used in the message.
   defp fetch_screen!(manager, fun_arity, name) do

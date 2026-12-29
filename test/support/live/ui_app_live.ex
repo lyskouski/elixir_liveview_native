@@ -505,6 +505,72 @@ defmodule LiveViewNativeTest.UI.TransitionHostLive do
   end
 end
 
+defmodule LiveViewNativeTest.UI.RoutedHostLive do
+  @moduledoc false
+  # Routed at /ui/routed and /ui/routed/:screen (R-017). The screens of
+  # `LiveViewNativeTest.UI.ScreenHostLive` plus :other, with `path:`, so
+  # each screen has a URL. It defines no handle_params/3, so it uses the
+  # generated pass-through. See docs/adr/R-017.md.
+  use Phoenix.LiveView
+
+  use LiveViewNative.UI.ScreenHost,
+    screens: [
+      LiveViewNativeTest.UI.Screens.Home,
+      LiveViewNativeTest.UI.Screens.Details,
+      LiveViewNativeTest.UI.Screens.Other
+    ],
+    path: "/ui/routed"
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket) do
+    {:ok, assign(socket, keymap: LiveViewNativeTest.UI.ScreenHostLive.default_keymap())}
+  end
+
+  @impl LiveViewNative.UI.App
+  def keymap(assigns), do: assigns.keymap
+
+  @impl Phoenix.LiveView
+  def handle_info({:push_screen, name}, socket), do: {:noreply, push_screen(socket, name)}
+
+  def handle_info({:switch_screen, name}, socket), do: {:noreply, switch_screen(socket, name)}
+
+  def handle_info({:pop_screen, pid}, socket) do
+    popped = pop_screen(socket)
+    send(pid, {:popped, popped === socket})
+    {:noreply, popped}
+  end
+end
+
+defmodule LiveViewNativeTest.UI.RoutedLazyHostLive do
+  @moduledoc false
+  # Routed at /ui/routed-lazy and /ui/routed-lazy/:screen (R-017). A lazy
+  # first screen and a slide to the left, and its own handle_params/3,
+  # which counts every call. See docs/adr/R-017.md.
+  use Phoenix.LiveView
+
+  use LiveViewNative.UI.ScreenHost,
+    screens: [LiveViewNativeTest.UI.Screens.LazyHome, LiveViewNativeTest.UI.Screens.Details],
+    transition: LiveViewNative.UI.Transition.SlideTransition.new(direction: :left, duration: 300),
+    path: "/ui/routed-lazy"
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket) do
+    {:ok,
+     assign(socket,
+       keymap: LiveViewNativeTest.UI.ScreenHostLive.default_keymap(),
+       params_calls: 0
+     )}
+  end
+
+  @impl Phoenix.LiveView
+  def handle_params(_params, _uri, socket) do
+    {:noreply, assign(socket, :params_calls, socket.assigns.params_calls + 1)}
+  end
+
+  @impl LiveViewNative.UI.App
+  def keymap(assigns), do: assigns.keymap
+end
+
 defmodule LiveViewNativeTest.UI.Layouts do
   @moduledoc false
   # A root layout with a <title>, because the shared test router sets none.
