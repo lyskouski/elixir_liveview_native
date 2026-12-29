@@ -77,9 +77,14 @@ defmodule LiveViewNative.UI.Screen do
       `new/2` does not call `c:mount/2`; the screen is mounted on its
       first entry, just before `c:on_pre_enter/1`.
 
-  The two options are independent: `retain: false, lazy: true` mounts the
-  screen on every entry and keeps no state while it is hidden. See
-  `docs/adr/R-015.md`.
+    * `:children` - a literal list of unique atoms, default `[]`. Each
+      atom names the assign that holds a child
+      `LiveViewNative.UI.ScreenManager` and makes this screen a parent
+      (see "Nested managers" below and `docs/adr/R-018.md`).
+
+  `:retain` and `:lazy` are independent: `retain: false, lazy: true`
+  mounts the screen on every entry and keeps no state while it is
+  hidden. See `docs/adr/R-015.md`.
 
       defmodule MyApp.Screens.Checkout do
         use LiveViewNative.UI.Screen, name: :checkout, title: "Checkout", retain: false
@@ -88,6 +93,61 @@ defmodule LiveViewNative.UI.Screen do
 
   A module that does not define a public `render/1` fails to compile with
   `CompileError`.
+
+  ## Nested managers
+
+  A screen can hold its own `LiveViewNative.UI.ScreenManager`, as a Kivy
+  `Screen` can hold a `ScreenManager`: tabs, a wizard inside a settings
+  page, or a drill-down list inside one tab. Declare the assign that
+  holds it with `:children`, build the manager in `c:mount/2`, and place
+  its current screen in your own tree with
+  `LiveViewNative.UI.ScreenManager.render/1`:
+
+      defmodule MyApp.Screens.Settings do
+        use LiveViewNative.UI.Screen, name: :settings, title: "Settings", children: [:tabs]
+
+        alias LiveViewNative.UI.{Screen, ScreenManager, Widget}
+
+        @impl LiveViewNative.UI.Screen
+        def mount(params, screen) do
+          {:ok, profile} = Screen.new(MyApp.Screens.Profile, params)
+          {:ok, security} = Screen.new(MyApp.Screens.Security, params)
+          tabs = ScreenManager.new() |> ScreenManager.add(profile) |> ScreenManager.add(security)
+          {:ok, assign(screen, :tabs, tabs)}
+        end
+
+        @impl LiveViewNative.UI.Screen
+        def render(assigns) do
+          Widget.new("Column", [], [
+            Widget.new("Button", id: "tab-security", label: "Security", events: [on_press: "tab"]),
+            ScreenManager.render(assigns.tabs)
+          ])
+        end
+
+        @impl LiveViewNative.UI.Screen
+        def handle_event("tab", _event, screen) do
+          {:noreply, update(screen, :tabs, &ScreenManager.switch_to(&1, :security))}
+        end
+      end
+
+  Rules:
+
+    * The child manager is a plain value in `assigns`, so callbacks still
+      change only `assigns`.
+    * A parent must return a `%LiveViewNative.UI.Widget{}` tree from
+      `c:render/1`, because a widget cannot be placed inside a `~LVN`
+      template.
+    * The child manager's first screen is entered (`on_pre_enter/1`,
+      `on_enter/1`) when the parent builds the manager, normally in the
+      parent's `c:mount/2`. Entering or leaving the parent runs no
+      callback on the child's screens, as in Kivy.
+    * `retain: false` on a parent drops its assigns, including the child
+      manager, after the parent is left. The next `c:mount/2` builds the
+      child manager again, with an empty history.
+    * Widget ids must be unique across every level that is shown.
+
+  `LiveViewNative.UI.ScreenManager` ("Nested managers") routes events to
+  the screen that owns the widget and keeps each history independent.
 
   ## Callbacks
 
@@ -193,7 +253,7 @@ defmodule LiveViewNative.UI.Screen do
 
   alias LiveViewNative.UI.{Event, Template, Widget, WidgetDef, Widgets}
 
-  @allowed_opts [:name, :title, :retain, :lazy]
+  @allowed_opts [:name, :title, :retain, :lazy, :children]
 
   # The defaults make a hand-built struct retained, eager and mounted, as
   # before R-015 (docs/adr/R-015.md, Decision 2).
@@ -282,8 +342,9 @@ defmodule LiveViewNative.UI.Screen do
   Turns a module into a screen. See the module documentation for `opts`.
 
   Raises `ArgumentError` at compile time for an unknown option, for a
-  missing or invalid `:name` or `:title`, or for a `:retain` or `:lazy`
-  that is not a literal `true` or `false`.
+  missing or invalid `:name` or `:title`, for a `:retain` or `:lazy`
+  that is not a literal `true` or `false`, or for a `:children` that is
+  not a literal list of unique atoms.
   """
   @spec __using__(keyword()) :: Macro.t()
   defmacro __using__(opts) do
@@ -788,8 +849,37 @@ defmodule LiveViewNative.UI.Screen do
       name: name,
       title: check_title!(Keyword.fetch!(opts, :title)),
       retain: check_flag!(:retain, Keyword.get(opts, :retain, true)),
-      lazy: check_flag!(:lazy, Keyword.get(opts, :lazy, false))
+      lazy: check_flag!(:lazy, Keyword.get(opts, :lazy, false)),
+      children: check_children!(Keyword.get(opts, :children, []))
     }
+  end
+
+  # A literal list of unique atoms other than `nil`, `true` and `false`,
+  # each naming the assign that holds a child manager (docs/adr/R-018.md,
+  # Decision 1).
+  defp check_children!(children) when is_list(children) do
+    children
+    |> Enum.reduce([], fn child, seen ->
+      unless is_atom(child) and not is_nil(child) and not is_boolean(child) do
+        raise ArgumentError,
+              "use LiveViewNative.UI.Screen expects every item of :children to be an atom " <>
+                "naming an assign, got: #{Macro.to_string(child)}"
+      end
+
+      if child in seen do
+        raise ArgumentError,
+              "use LiveViewNative.UI.Screen got #{inspect(child)} more than once in :children"
+      end
+
+      [child | seen]
+    end)
+    |> Enum.reverse()
+  end
+
+  defp check_children!(children) do
+    raise ArgumentError,
+          "use LiveViewNative.UI.Screen expects :children to be a literal list of atoms such " <>
+            "as [:tabs], got: #{Macro.to_string(children)}"
   end
 
   # Only the literal atoms `true` and `false`: `nil`, `"no"`, `1` and a

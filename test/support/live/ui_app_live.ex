@@ -571,6 +571,54 @@ defmodule LiveViewNativeTest.UI.RoutedLazyHostLive do
   def keymap(assigns), do: assigns.keymap
 end
 
+defmodule LiveViewNativeTest.UI.NestedHostLive do
+  @moduledoc false
+  # Routed at /ui/nested (R-018). Hosts :home and :settings, where
+  # :settings holds the :tabs child manager and its :security screen the
+  # :flow child manager. Binds :back (Alt+Shift+ArrowLeft) like
+  # `LiveViewNativeTest.UI.ScreenHostLive`. See docs/adr/R-018.md.
+  use Phoenix.LiveView
+
+  use LiveViewNative.UI.ScreenHost,
+    screens: [
+      LiveViewNativeTest.UI.NestedScreens.Home,
+      LiveViewNativeTest.UI.NestedScreens.Settings
+    ]
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket) do
+    {:ok, assign(socket, keymap: LiveViewNativeTest.UI.ScreenHostLive.default_keymap())}
+  end
+
+  @impl LiveViewNative.UI.App
+  def keymap(assigns), do: assigns.keymap
+end
+
+defmodule LiveViewNativeTest.UI.NestedRoutedHostLive do
+  @moduledoc false
+  # Routed at /ui/nested-routed and /ui/nested-routed/:screen (R-018). The
+  # screens of `LiveViewNativeTest.UI.NestedHostLive` with `path:` and a
+  # fade, so an outer navigation renders transition classes and a nested
+  # one must not. See docs/adr/R-018.md.
+  use Phoenix.LiveView
+
+  use LiveViewNative.UI.ScreenHost,
+    screens: [
+      LiveViewNativeTest.UI.NestedScreens.Home,
+      LiveViewNativeTest.UI.NestedScreens.Settings
+    ],
+    transition: LiveViewNative.UI.Transition.FadeTransition.new(duration: 200),
+    path: "/ui/nested-routed"
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket) do
+    {:ok, assign(socket, keymap: LiveViewNativeTest.UI.ScreenHostLive.default_keymap())}
+  end
+
+  @impl LiveViewNative.UI.App
+  def keymap(assigns), do: assigns.keymap
+end
+
 defmodule LiveViewNativeTest.UI.Layouts do
   @moduledoc false
   # A root layout with a <title>, because the shared test router sets none.

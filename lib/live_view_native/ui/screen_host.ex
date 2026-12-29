@@ -213,7 +213,52 @@ defmodule LiveViewNative.UI.ScreenHost do
   every switch. A layout that renders `<.live_title>` or
   `<title>{assigns[:page_title]}</title>` shows it (WCAG 2.4.2). A
   `mount/3` that assigns its own `:page_title` wins only until the first
-  switch.
+  switch. With nested managers it lists the titles of the whole active
+  chain, innermost first (see "Nested managers").
+
+  ## Nested managers
+
+  A screen can hold child managers (`children:` in
+  `LiveViewNative.UI.Screen`, "Nested managers" in
+  `LiveViewNative.UI.ScreenManager`, and `docs/adr/R-018.md`). The host
+  needs no option for it: the current screen's `render/1` embeds its
+  child manager's current screen, and `ScreenManager.dispatch_event/3`
+  routes each widget event to the screen that renders the widget. On top
+  of that the host:
+
+    * sets `data-lvn-nav` to `ScreenManager.navigations/1` plus
+      `ScreenManager.nested_navigations/1` of its manager, so it goes up
+      by one after every navigation, outer or nested, and the `LvnScreen`
+      hook moves focus;
+    * after a nested push or switch caused by a widget event, sets
+      `data-lvn-focus` to the pressed widget when it is still shown (a
+      tab button keeps focus). Otherwise there is no `data-lvn-focus` and
+      the hook focuses `#lvn-screen`. After a nested pop it is the
+      widget that opened the step (the child's
+      `ScreenManager.return_focus/1`);
+    * puts the title of the innermost screen of the active chain in the
+      live region after every navigation, outer or nested;
+    * sets `:page_title` to the titles of the active chain, innermost
+      first, joined with `" – "`, for example
+      `"Password – Security – Settings"`, on mount and after every
+      navigation;
+    * pushes no patch on a host with `:path` after a nested navigation
+      (nested screens have no URL), and adds no transition class or style
+      to `#lvn-screen`: a child manager records its transition as data
+      only.
+
+  `data-lvn-screen` stays the name of the host-level screen. "Back" on an
+  empty child history does nothing and does not bubble to the host's
+  history. Only the screens of the active chain are rendered; other
+  screens, at any depth, are not in the DOM. Tab order is the pre-order
+  of the composed tree, so a parent that places its own controls before
+  the embedded child tree is read "outer controls, then the child
+  screen". Two buttons shown at the same time must not use the same
+  `action`, so an outer and a nested "back" button need different
+  actions. A tab made of plain `Button`s has no selected state: show the
+  current section by visible text such as a heading, not by styling
+  alone. A host whose screens declare no `children:` renders exactly as
+  before.
 
   ## Hotkeys
 
@@ -279,21 +324,24 @@ defmodule LiveViewNative.UI.ScreenHost do
              aria-live="polite" aria-atomic="true">Home</div>
       </div>
 
-    * `data-lvn-nav` is `LiveViewNative.UI.ScreenManager.navigations/1`.
+    * `data-lvn-nav` is `LiveViewNative.UI.ScreenManager.navigations/1`
+      plus `LiveViewNative.UI.ScreenManager.nested_navigations/1`.
       It is `0` on mount and goes up by one after every successful push,
       switch and pop, whether a screen event or `push_screen/2`,
-      `switch_screen/2` or `pop_screen/1` caused it. No other render
-      changes it.
-    * `data-lvn-focus` is present only after a pop, and names the widget
-      that opened the screen just left
+      `switch_screen/2` or `pop_screen/1` caused it, and after every
+      navigation of a nested manager. No other render changes it.
+    * Without nested managers, `data-lvn-focus` is present only after a
+      pop, and names the widget that opened the screen just left
       (`LiveViewNative.UI.ScreenManager.return_focus/1`). A push from
       `push_screen/2` records no widget, so its pop has no
-      `data-lvn-focus`.
-    * The live region is empty after mount, and holds the current screen's
-      title after each navigation. It stays the same element across
-      switches, so screen readers announce the new text politely
-      (WCAG 4.1.3). Give consecutive screens distinct titles: a title that
-      does not change is not announced again.
+      `data-lvn-focus`. After a nested navigation it follows the rules
+      of "Nested managers".
+    * The live region is empty after mount, and holds the title of the
+      innermost screen of the active chain (the current screen on a host
+      without nested managers) after each navigation. It stays the same
+      element across switches, so screen readers announce the new text
+      politely (WCAG 4.1.3). Give consecutive screens distinct titles: a
+      title that does not change is not announced again.
 
   The `LvnScreen` hook in `priv/static/live_view_native_ui.js` moves focus
   when `data-lvn-nav` changes: to the element named by `data-lvn-focus`
@@ -606,18 +654,29 @@ defmodule LiveViewNative.UI.ScreenHost do
   @spec __wrap_screen__(iodata(), map()) :: iodata()
   def __wrap_screen__(html, assigns) do
     manager = manager!(assigns, :render)
-    %Screen{name: name, title: title} = ScreenManager.current(manager)
-    navigations = ScreenManager.navigations(manager)
+    %Screen{name: name} = ScreenManager.current(manager)
+    # Nested navigations count too, so focus moves after them
+    # (docs/adr/R-018.md, Decision 3).
+    navigations =
+      ScreenManager.navigations(manager) + ScreenManager.nested_navigations(manager)
+
+    nested? = ScreenManager.last_navigation_scope(manager) == :nested
+
+    focus_id =
+      if nested?,
+        do: ScreenManager.nested_focus(manager),
+        else: ScreenManager.return_focus(manager)
 
     focus =
-      case ScreenManager.return_focus(manager) do
+      case focus_id do
         id when is_binary(id) and id != "" -> [{"data-lvn-focus", id}]
         _ -> []
       end
 
     # No transition on page load or after a reconnect (navigations == 0),
     # so nothing animates until the user navigates (docs/adr/R-016.md).
-    transition = if navigations > 0, do: ScreenManager.transition(manager)
+    # A child manager records its transition as data only (R-018).
+    transition = if navigations > 0 and not nested?, do: ScreenManager.transition(manager)
     classes = if transition, do: HTMLRenderer.transition_classes(transition), else: []
     style = if transition, do: HTMLRenderer.transition_style(transition)
 
@@ -636,7 +695,10 @@ defmodule LiveViewNative.UI.ScreenHost do
           ] ++ focus
       )
 
-    announcement = if navigations == 0, do: "", else: title
+    # The innermost screen of the active chain, after outer and nested
+    # navigations alike (docs/adr/R-018.md, Decision 3).
+    announcement =
+      if navigations == 0, do: "", else: List.last(ScreenManager.active_chain(manager)).title
 
     [
       "<div",
@@ -819,13 +881,16 @@ defmodule LiveViewNative.UI.ScreenHost do
   end
 
   # On a routed host before the first handle_params no screen is current,
-  # so there is no title yet (docs/adr/R-017.md).
+  # so there is no title yet (docs/adr/R-017.md). The title lists the
+  # active chain, innermost first (docs/adr/R-018.md, Decision 3); for a
+  # flat host it is the current screen's title.
   defp put_manager(socket, manager) do
-    case ScreenManager.current(manager) do
-      nil ->
+    case ScreenManager.active_chain(manager) do
+      [] ->
         Phoenix.Component.assign(socket, lvn_screen_manager: manager)
 
-      %Screen{title: title} ->
+      chain ->
+        title = chain |> Enum.reverse() |> Enum.map_join(" – ", & &1.title)
         Phoenix.Component.assign(socket, lvn_screen_manager: manager, page_title: title)
     end
   end

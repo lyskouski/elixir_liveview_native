@@ -65,7 +65,6 @@ A counter app with a text label and two buttons runs in the browser through Phoe
 
 An app can hold several named screens, switch between them with transitions, keep a back history and run lifecycle callbacks. This works on the Web.
 
-- [ ] **R-018** Nested screen managers: a screen can contain its own ScreenManager (for example for tabs) with independent history, tested with two levels of nesting
 - [ ] **R-019** Screens example: `examples/screens` shows a login, list and detail flow with transitions, and an integration test walks through the flow and back
 
 ### Phase 4: Component library (Flutter-like)

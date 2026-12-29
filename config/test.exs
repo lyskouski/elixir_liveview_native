@@ -45,6 +45,9 @@ config :live_view_native_test_endpoint,
     %{path: "/ui/routed/:screen", module: LiveViewNativeTest.UI.RoutedHostLive},
     %{path: "/ui/routed-lazy", module: LiveViewNativeTest.UI.RoutedLazyHostLive},
     %{path: "/ui/routed-lazy/:screen", module: LiveViewNativeTest.UI.RoutedLazyHostLive},
+    %{path: "/ui/nested", module: LiveViewNativeTest.UI.NestedHostLive},
+    %{path: "/ui/nested-routed", module: LiveViewNativeTest.UI.NestedRoutedHostLive},
+    %{path: "/ui/nested-routed/:screen", module: LiveViewNativeTest.UI.NestedRoutedHostLive},
     %{path: "/examples/counter", module: CounterWeb.CounterLive}
   ]
 
