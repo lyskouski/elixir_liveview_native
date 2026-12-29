@@ -1,0 +1,329 @@
+defmodule LiveViewNative.UI.ScreenManager do
+  @moduledoc """
+  Holds named screens, knows which one is current and remembers where
+  "back" goes, in the style of Kivy's `ScreenManager`. See
+  `docs/adr/R-013.md`.
+
+  A manager is a plain struct. Every function is a pure call that returns
+  a new manager: no process, LiveView or endpoint is involved. The caller
+  must keep the returned value. Hosting a manager in a LiveView is R-014.
+
+  ## Usage
+
+      alias LiveViewNative.UI.{Screen, ScreenManager}
+
+      {:ok, login} = Screen.new(MyApp.Screens.Login)
+      {:ok, list} = Screen.new(MyApp.Screens.List)
+
+      manager =
+        ScreenManager.new()
+        |> ScreenManager.add(login)
+        |> ScreenManager.add(list)
+
+      ScreenManager.current(manager).name
+      #=> :login
+
+      manager = ScreenManager.push(manager, :list)
+      ScreenManager.history(manager)
+      #=> [:login]
+
+      {:ok, manager} = ScreenManager.pop(manager)
+      ScreenManager.current(manager).name
+      #=> :login
+
+  ## Navigation
+
+    * `switch_to/3` makes a screen current and **clears the history**. It
+      is top-level navigation, like Kivy's `switch_to`.
+    * `push/3` records the current screen in the history, then switches.
+    * `pop/1` switches back to the newest screen in the history and
+      removes it from the history. On an empty history it returns
+      `{:error, :empty_history}` and changes nothing.
+
+  A name may appear more than once in the history (a → b → a). Each pop
+  goes back exactly one step. There is one state per screen name: a screen
+  visited twice shares its assigns between the visits.
+
+  ## Callbacks
+
+  Every switch goes through `LiveViewNative.UI.Screen.switch/2`, so the
+  callbacks run in this order:
+
+      add/2 (first screen only):  to.on_pre_enter, to.on_enter
+      switch_to/3, push/3, pop/1: from.on_pre_leave, to.on_pre_enter, from.on_leave, to.on_enter
+
+  `add/2` of any later screen runs no callback. The structs returned by
+  the callbacks are stored, so assigns they change are kept for both the
+  old and the new screen.
+
+  ## Errors
+
+  Programming mistakes raise `ArgumentError` with a message that names the
+  problem: a value that is not a manager or not a screen, a duplicate
+  screen name, an unknown screen name (the message lists the added
+  names), a switch to the current screen, an unknown option, and a
+  non-atom name given to `has_screen?/2`. An exception raised by a screen
+  callback propagates unchanged. Because the module is pure, the manager
+  the caller holds is unchanged in every error case.
+
+  "Back" on the first screen is a normal runtime situation, so `pop/1`
+  returns `{:error, :empty_history}` instead of raising.
+
+  ## Differences from Kivy
+
+  The callback order is `LiveViewNative.UI.Screen`'s, where the leaving
+  screen goes first in each phase. Kivy's `ScreenManager` keeps no
+  history; `push/3` and `pop/1` are an addition.
+
+  ## Accessibility
+
+  The manager renders nothing and handles no keyboard input. It keeps
+  each screen's title unchanged, so the host can use it as the page title
+  and announce it (WCAG 2.4.2). `to.on_enter/1` is always the last
+  callback of a switch, which is where focus can move (R-063). Hotkeys
+  such as "back" are bound by the host (R-014); because `pop/1` does not
+  raise on an empty history, such a hotkey pressed on the first screen
+  cannot crash the host.
+  """
+
+  alias LiveViewNative.UI.Screen
+
+  @allowed_opts []
+
+  defstruct screens: %{}, order: [], current: nil, history: []
+
+  # `history` is kept newest first; `history/1` returns it oldest first.
+  @typedoc "A screen manager. Use the functions of this module to read it."
+  @opaque t :: %__MODULE__{
+            screens: %{atom() => Screen.t()},
+            order: [atom()],
+            current: atom() | nil,
+            history: [atom()]
+          }
+
+  @doc """
+  Returns an empty manager: no screens, no current screen, no history.
+
+      iex> manager = LiveViewNative.UI.ScreenManager.new()
+      iex> LiveViewNative.UI.ScreenManager.current(manager)
+      nil
+      iex> LiveViewNative.UI.ScreenManager.history(manager)
+      []
+
+  """
+  @spec new() :: t()
+  def new, do: %__MODULE__{}
+
+  @doc """
+  Adds a screen built with `LiveViewNative.UI.Screen.new/2`.
+
+  The first screen added becomes current, and its `on_pre_enter/1` and
+  then `on_enter/1` run. Later screens are only stored; the current screen
+  does not change and no callback runs.
+
+      {:ok, login} = LiveViewNative.UI.Screen.new(MyApp.Screens.Login)
+      manager = LiveViewNative.UI.ScreenManager.add(LiveViewNative.UI.ScreenManager.new(), login)
+
+  Raises `ArgumentError` when `screen` is not a
+  `%LiveViewNative.UI.Screen{}`, when its name is not an atom other than
+  `nil`, `true` or `false` (possible only for a hand-built struct), or when
+  a screen with the same name was already added.
+  """
+  @spec add(t(), Screen.t()) :: t()
+  def add(%__MODULE__{} = manager, %Screen{name: name} = screen) do
+    # `use LiveViewNative.UI.Screen` already rejects these names; a
+    # hand-built struct could still carry one. A `nil` name would make the
+    # manager look empty while it holds a screen.
+    unless is_atom(name) and not is_nil(name) and not is_boolean(name) do
+      raise ArgumentError,
+            "add/2 expects a screen whose name is an atom other than nil, true or false, " <>
+              "got: #{inspect(name)} (#{inspect(screen.module)})"
+    end
+
+    if Map.has_key?(manager.screens, name) do
+      raise ArgumentError,
+            "add/2 got a second screen named #{inspect(name)} (#{inspect(screen.module)}), " <>
+              "screen names must be unique, added screens: #{inspect(manager.order)}"
+    end
+
+    manager = %{manager | order: manager.order ++ [name]}
+
+    if manager.current == nil do
+      {nil, screen} = Screen.switch(nil, screen)
+      %{manager | screens: Map.put(manager.screens, name, screen), current: name}
+    else
+      %{manager | screens: Map.put(manager.screens, name, screen)}
+    end
+  end
+
+  def add(%__MODULE__{}, screen) do
+    raise ArgumentError,
+          "add/2 expects a %LiveViewNative.UI.Screen{} built with " <>
+            "LiveViewNative.UI.Screen.new/2, got: #{inspect(screen)}"
+  end
+
+  def add(manager, _screen), do: raise_manager!(:add, 2, manager)
+
+  @doc """
+  Makes the screen named `name` current and clears the history.
+
+  Runs `LiveViewNative.UI.Screen.switch/2` from the current screen to the
+  target and stores both returned structs. No options are accepted yet;
+  `opts` is reserved for transitions (R-016).
+
+      manager = LiveViewNative.UI.ScreenManager.switch_to(manager, :settings)
+
+  Raises `ArgumentError` for an unknown screen name (the message lists the
+  added screens), for a switch to the current screen and for an unknown
+  option. Errors raised by screen callbacks propagate unchanged.
+  """
+  @spec switch_to(t(), atom(), keyword()) :: t()
+  def switch_to(manager, name, opts \\ [])
+
+  def switch_to(%__MODULE__{} = manager, name, opts) do
+    check_opts!(:switch_to, opts)
+    target = fetch_screen!(manager, :switch_to, name)
+    %{navigate(manager, target) | history: []}
+  end
+
+  def switch_to(manager, _name, _opts), do: raise_manager!(:switch_to, 3, manager)
+
+  @doc """
+  Records the current screen in the history, then makes the screen named
+  `name` current.
+
+  Runs `LiveViewNative.UI.Screen.switch/2` the same way as `switch_to/3`.
+  `pop/1` goes back to the recorded screen.
+
+      manager = LiveViewNative.UI.ScreenManager.push(manager, :details)
+
+  Raises `ArgumentError` in the same cases as `switch_to/3`.
+  """
+  @spec push(t(), atom(), keyword()) :: t()
+  def push(manager, name, opts \\ [])
+
+  def push(%__MODULE__{} = manager, name, opts) do
+    check_opts!(:push, opts)
+    target = fetch_screen!(manager, :push, name)
+    previous = manager.current
+    manager = navigate(manager, target)
+    %{manager | history: [previous | manager.history]}
+  end
+
+  def push(manager, _name, _opts), do: raise_manager!(:push, 3, manager)
+
+  @doc """
+  Goes back one step: removes the newest name from the history and
+  switches to that screen.
+
+  Returns `{:ok, manager}`, or `{:error, :empty_history}` when there is no
+  history. In that case no callback runs.
+
+      iex> LiveViewNative.UI.ScreenManager.pop(LiveViewNative.UI.ScreenManager.new())
+      {:error, :empty_history}
+
+  Errors raised by screen callbacks propagate unchanged.
+  """
+  @spec pop(t()) :: {:ok, t()} | {:error, :empty_history}
+  def pop(%__MODULE__{history: []}), do: {:error, :empty_history}
+
+  def pop(%__MODULE__{history: [name | rest]} = manager) do
+    target = Map.fetch!(manager.screens, name)
+    {:ok, %{navigate(manager, target) | history: rest}}
+  end
+
+  def pop(manager), do: raise_manager!(:pop, 1, manager)
+
+  @doc """
+  Returns the current screen with its latest assigns, or `nil` when no
+  screen was added.
+
+      iex> LiveViewNative.UI.ScreenManager.current(LiveViewNative.UI.ScreenManager.new())
+      nil
+
+  """
+  @spec current(t()) :: Screen.t() | nil
+  def current(%__MODULE__{current: nil}), do: nil
+  def current(%__MODULE__{current: name, screens: screens}), do: Map.fetch!(screens, name)
+  def current(manager), do: raise_manager!(:current, 1, manager)
+
+  @doc """
+  Returns `true` when a screen named `name` was added, `false` otherwise.
+
+      iex> LiveViewNative.UI.ScreenManager.has_screen?(LiveViewNative.UI.ScreenManager.new(), :login)
+      false
+
+  Raises `ArgumentError` when `name` is not an atom.
+  """
+  @spec has_screen?(t(), atom()) :: boolean()
+  def has_screen?(%__MODULE__{screens: screens}, name) when is_atom(name) do
+    Map.has_key?(screens, name)
+  end
+
+  def has_screen?(%__MODULE__{}, name) do
+    raise ArgumentError,
+          "has_screen?/2 expects a screen name as an atom, got: #{inspect(name)}"
+  end
+
+  def has_screen?(manager, _name), do: raise_manager!(:has_screen?, 2, manager)
+
+  @doc """
+  Returns the back history as a list of screen names, oldest first.
+
+      iex> LiveViewNative.UI.ScreenManager.history(LiveViewNative.UI.ScreenManager.new())
+      []
+
+  """
+  @spec history(t()) :: [atom()]
+  def history(%__MODULE__{history: history}), do: Enum.reverse(history)
+  def history(manager), do: raise_manager!(:history, 1, manager)
+
+  # Private helpers
+
+  defp check_opts!(fun, opts) do
+    unless is_list(opts) and Keyword.keyword?(opts) do
+      raise ArgumentError, "#{fun}/3 expects a keyword list of options, got: #{inspect(opts)}"
+    end
+
+    case Keyword.keys(opts) -- @allowed_opts do
+      [] ->
+        :ok
+
+      [key | _] ->
+        raise ArgumentError,
+              "#{fun}/3 got the unknown option #{inspect(key)}, allowed options are: " <>
+                inspect(@allowed_opts)
+    end
+  end
+
+  defp fetch_screen!(manager, fun, name) do
+    case manager.screens do
+      %{^name => screen} ->
+        screen
+
+      _ ->
+        raise ArgumentError,
+              "#{fun}/3 got the unknown screen #{inspect(name)}, added screens: " <>
+                inspect(manager.order)
+    end
+  end
+
+  # Switches from the current screen to `target` and stores both structs.
+  # The caller sets the history.
+  defp navigate(manager, target) do
+    from = Map.fetch!(manager.screens, manager.current)
+    {from, to} = Screen.switch(from, target)
+
+    screens =
+      manager.screens
+      |> Map.put(from.name, from)
+      |> Map.put(to.name, to)
+
+    %{manager | screens: screens, current: to.name}
+  end
+
+  defp raise_manager!(fun, arity, value) do
+    raise ArgumentError,
+          "#{fun}/#{arity} expects a %LiveViewNative.UI.ScreenManager{}, got: #{inspect(value)}"
+  end
+end

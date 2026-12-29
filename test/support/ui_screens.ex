@@ -55,6 +55,21 @@ defmodule LiveViewNativeTest.UI.Screens do
     use LiveViewNativeTest.UI.Screens.Logging
   end
 
+  defmodule C do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :c, title: "Screen C"
+    use LiveViewNativeTest.UI.Screens.Logging
+  end
+
+  # Another module with the same name as `A`, for the duplicate-name
+  # check in `LiveViewNative.UI.ScreenManager.add/2`.
+  defmodule OtherA do
+    @moduledoc false
+    use LiveViewNative.UI.Screen, name: :a, title: "Other A"
+
+    def render(_assigns), do: LiveViewNative.UI.Widget.new("Text", [], ["Other A"])
+  end
+
   defmodule Login do
     @moduledoc false
     use LiveViewNative.UI.Screen, name: :login, title: "Log in"
