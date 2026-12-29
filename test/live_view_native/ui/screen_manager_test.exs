@@ -722,4 +722,254 @@ defmodule LiveViewNative.UI.ScreenManagerTest do
                    end
     end
   end
+
+  # R-015 helpers.
+
+  # The stored struct of a screen that is not current. `t()` is opaque and
+  # has no reader for this, so the test looks inside to check the drop.
+  defp stored(manager, name), do: Map.fetch!(manager.screens, name)
+
+  defp manager_of(modules, params \\ %{}) do
+    manager =
+      Enum.reduce(modules, ScreenManager.new(), fn module, manager ->
+        ScreenManager.add(manager, new!(module, params))
+      end)
+
+    callbacks()
+    manager
+  end
+
+  defp mounts(calls, name), do: Enum.count(calls, &(&1 == {name, :mount}))
+
+  describe "retain: (R-015)" do
+    test "retain: true keeps the assigns on a -> b -> a and mounts a once" do
+      manager = ScreenManager.new() |> ScreenManager.add(new!(Screens.A))
+      manager = ScreenManager.add(manager, new!(Screens.B))
+      manager = ScreenManager.push(manager, :b)
+      left = stored(manager, :a)
+      {:ok, manager} = ScreenManager.pop(manager)
+
+      assert mounts(callbacks(), :a) == 1
+      assert ScreenManager.mounted?(manager, :a)
+      # The assigns it had when it was left, plus the two enter callbacks.
+      assert ScreenManager.current(manager).assigns.trail ==
+               left.assigns.trail ++ [:on_pre_enter, :on_enter]
+
+      assert left.assigns.trail == [:on_pre_enter, :on_enter, :on_pre_leave, :on_leave]
+    end
+
+    test "retain: false drops the assigns after a push and mounts again on pop" do
+      manager = ScreenManager.new() |> ScreenManager.add(new!(Screens.Forget, %{"p" => 1}))
+      manager = ScreenManager.add(manager, new!(Screens.B))
+
+      manager = ScreenManager.push(manager, :b)
+      assert name(manager) == :b
+      assert stored(manager, :forget).assigns == %{}
+      refute ScreenManager.mounted?(manager, :forget)
+      assert stored(manager, :forget).params == %{"p" => 1}
+
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert name(manager) == :forget
+      assert ScreenManager.mounted?(manager, :forget)
+
+      assert ScreenManager.current(manager).assigns == %{
+               params: %{"p" => 1},
+               trail: [:on_pre_enter, :on_enter]
+             }
+
+      assert mounts(callbacks(), :forget) == 2
+    end
+
+    test "the leave callbacks see the assigns from before the drop, including handle_event/3's" do
+      manager = manager_of([Screens.ForgetMarker, Screens.B])
+
+      {:ok, manager} = ScreenManager.dispatch_event(manager, "go", press("go"))
+
+      assert_received {:marker, :on_pre_leave, 1}
+      assert_received {:marker, :on_leave, 1}
+      assert name(manager) == :b
+      assert stored(manager, :forget_marker).assigns == %{}
+      refute ScreenManager.mounted?(manager, :forget_marker)
+    end
+
+    test "retain: false with switch_to/3 drops the screen; switching back mounts it again" do
+      manager = manager_of([Screens.Forget, Screens.B])
+
+      manager = ScreenManager.switch_to(manager, :b)
+      assert callbacks() == switch_calls(:forget, :b)
+      assert stored(manager, :forget).assigns == %{}
+      refute ScreenManager.mounted?(manager, :forget)
+
+      manager = ScreenManager.switch_to(manager, :forget)
+      assert callbacks() == [{:forget, :mount} | switch_calls(:b, :forget)]
+      assert ScreenManager.mounted?(manager, :forget)
+      assert ScreenManager.current(manager).assigns.trail == [:on_pre_enter, :on_enter]
+    end
+
+    test "the current screen is never dropped, and a retained screen keeps its state" do
+      manager = manager_of([Screens.Forget, Screens.B, Screens.C])
+
+      manager = manager |> ScreenManager.push(:b) |> ScreenManager.push(:c)
+      assert ScreenManager.mounted?(manager, :b)
+      assert ScreenManager.mounted?(manager, :c)
+      refute ScreenManager.mounted?(manager, :forget)
+    end
+
+    test "after pop to a remounted screen return_focus/1 and history/1 are kept" do
+      manager = manager_of([Screens.Forget, Screens.B])
+
+      manager = ScreenManager.push(manager, :b, return_focus: "open")
+      assert ScreenManager.history(manager) == [:forget]
+      {:ok, manager} = ScreenManager.pop(manager)
+
+      assert name(manager) == :forget
+      assert ScreenManager.return_focus(manager) == "open"
+      assert ScreenManager.history(manager) == []
+      assert ScreenManager.navigations(manager) == 2
+    end
+
+    test "a retain: false screen twice in the history is mounted again on each pop" do
+      manager = manager_of([Screens.Forget, Screens.B])
+
+      manager =
+        manager
+        |> ScreenManager.push(:b, return_focus: "one")
+        |> ScreenManager.push(:forget)
+        |> ScreenManager.push(:b, return_focus: "two")
+
+      assert ScreenManager.history(manager) == [:forget, :b, :forget]
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert ScreenManager.return_focus(manager) == "two"
+      {:ok, manager} = ScreenManager.pop(manager)
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert name(manager) == :forget
+      assert ScreenManager.return_focus(manager) == "one"
+      assert ScreenManager.history(manager) == []
+      # The push to :forget and both pops back to it each mounted it again.
+      assert mounts(callbacks(), :forget) == 3
+    end
+  end
+
+  describe "lazy: (R-015)" do
+    test "the callback order on entry to an unmounted screen" do
+      manager = manager_of([Screens.A, Screens.LazyA])
+
+      ScreenManager.push(manager, :lazy_a)
+
+      assert callbacks() == [
+               {:lazy_a, :mount},
+               {:a, :on_pre_leave},
+               {:lazy_a, :on_pre_enter},
+               {:a, :on_leave},
+               {:lazy_a, :on_enter}
+             ]
+    end
+
+    test "adding a lazy screen that is not first calls no mount/2" do
+      manager = ScreenManager.new() |> ScreenManager.add(new!(Screens.A))
+      callbacks()
+      manager = ScreenManager.add(manager, new!(Screens.LazyA))
+
+      assert callbacks() == []
+      refute ScreenManager.mounted?(manager, :lazy_a)
+      assert ScreenManager.mounted?(manager, :a)
+    end
+
+    test "a lazy screen added first is mounted, then entered" do
+      manager = ScreenManager.add(ScreenManager.new(), new!(Screens.LazyA, %{"x" => 1}))
+
+      assert callbacks() == [
+               {:lazy_a, :mount},
+               {:lazy_a, :on_pre_enter},
+               {:lazy_a, :on_enter}
+             ]
+
+      assert ScreenManager.mounted?(manager, :lazy_a)
+      assert ScreenManager.current(manager).assigns.params == %{"x" => 1}
+    end
+
+    test "the first push mounts a lazy screen once; later visits do not mount again" do
+      manager = manager_of([Screens.A, Screens.LazyA])
+
+      manager = ScreenManager.push(manager, :lazy_a)
+      assert mounts(callbacks(), :lazy_a) == 1
+
+      {:ok, manager} = ScreenManager.pop(manager)
+      assert ScreenManager.mounted?(manager, :lazy_a)
+      manager = ScreenManager.push(manager, :lazy_a)
+
+      assert mounts(callbacks(), :lazy_a) == 0
+      assert name(manager) == :lazy_a
+    end
+
+    test "lazy: true, retain: false mounts on every entry and drops on every exit" do
+      manager = manager_of([Screens.A, Screens.LazyForget])
+      refute ScreenManager.mounted?(manager, :lazy_forget)
+
+      manager =
+        Enum.reduce(1..3, manager, fn _round, manager ->
+          manager = ScreenManager.push(manager, :lazy_forget)
+          assert mounts(callbacks(), :lazy_forget) == 1
+          assert ScreenManager.mounted?(manager, :lazy_forget)
+
+          {:ok, manager} = ScreenManager.pop(manager)
+          assert mounts(callbacks(), :lazy_forget) == 0
+          refute ScreenManager.mounted?(manager, :lazy_forget)
+          assert stored(manager, :lazy_forget).assigns == %{}
+          manager
+        end)
+
+      assert name(manager) == :a
+    end
+
+    test "a raising mount/2 of a lazy target leaves the manager unchanged" do
+      manager = manager_of([Screens.A, Screens.LazyBadMount])
+
+      assert_raise ArgumentError, ~r/LazyBadMount\.mount\/2 must return/, fn ->
+        ScreenManager.push(manager, :lazy_bad_mount)
+      end
+
+      # No callback of the current screen ran before the mount failed.
+      assert callbacks() == []
+      assert name(manager) == :a
+      assert ScreenManager.navigations(manager) == 0
+      refute ScreenManager.mounted?(manager, :lazy_bad_mount)
+    end
+  end
+
+  describe "mounted?/2 (R-015)" do
+    test "raises for an unknown name and lists the added names" do
+      manager = manager_of([Screens.A, Screens.LazyA])
+
+      assert_raise ArgumentError,
+                   ~r/mounted\?\/2 got the unknown screen :nope, added screens: \[:a, :lazy_a\]/,
+                   fn -> ScreenManager.mounted?(manager, :nope) end
+    end
+
+    test "raises for a name that is not an atom" do
+      manager = manager_of([Screens.A])
+
+      assert_raise ArgumentError,
+                   ~r/mounted\?\/2 expects a screen name as an atom, got: "a"/,
+                   fn -> ScreenManager.mounted?(manager, "a") end
+    end
+
+    test "raises for a value that is not a manager" do
+      assert_raise ArgumentError,
+                   ~r/mounted\?\/2 expects a %LiveViewNative\.UI\.ScreenManager\{\}/,
+                   fn -> ScreenManager.mounted?(:nope, :a) end
+    end
+
+    test "the error messages of push/3 and switch_to/3 keep their arity" do
+      manager = manager_of([Screens.A])
+
+      assert_raise ArgumentError, ~r/^push\/3 got the unknown screen :x/, fn ->
+        ScreenManager.push(manager, :x)
+      end
+
+      assert_raise ArgumentError, ~r/^switch_to\/3 got the unknown screen :x/, fn ->
+        ScreenManager.switch_to(manager, :x)
+      end
+    end
+  end
 end

@@ -100,11 +100,25 @@ defmodule LiveViewNative.UI.ScreenHost do
 
   ## Mounting
 
-  A LiveView mounts twice per page load (disconnected, then connected),
-  so every screen's `mount/2` and the first screen's enter callbacks run
-  once per mount, like `mount/3`. Screen `mount/2` receives the LiveView
-  params, or `%{}` when the LiveView is not mounted at the router. Every
-  screen keeps its assigns while it is not shown (R-015 may change this).
+  A LiveView mounts twice per page load (disconnected, then connected).
+  The first screen is always mounted on load, and its enter callbacks run
+  once per mount, like `mount/3`. Every other screen follows its own
+  `use LiveViewNative.UI.Screen` options (docs/adr/R-015.md):
+
+    * `lazy: false` (the default): its `mount/2` runs on both page-load
+      mounts, as for the first screen.
+    * `lazy: true`: its `mount/2` runs on neither page-load mount, only
+      on the first entry to the screen, just before `on_pre_enter/1`.
+    * `retain: true` (the default): the screen keeps its assigns while it
+      is not shown.
+    * `retain: false`: its assigns are dropped once a switch away from it
+      has finished, and its `mount/2` runs again on every later entry.
+
+  Screen `mount/2` always receives the LiveView mount params, or `%{}`
+  when the LiveView is not mounted at the router; a later mount gets the
+  same params as the first. Whatever the options, only the current
+  screen is rendered, so a screen that is not mounted never reaches the
+  DOM.
 
   ## Errors
 

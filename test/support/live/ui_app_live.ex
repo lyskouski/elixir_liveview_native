@@ -446,6 +446,31 @@ defmodule LiveViewNativeTest.UI.ScreenHostLive do
   end
 end
 
+defmodule LiveViewNativeTest.UI.RetainHostLive do
+  @moduledoc false
+  # Routed at /ui/screens/retain (R-015). Hosts :form (`retain: false`,
+  # shown first), :kept_form (`retain: true`), :lazy_details
+  # (`lazy: true`) and :other. Binds :back (Alt+Shift+ArrowLeft) like
+  # `LiveViewNativeTest.UI.ScreenHostLive`. See docs/adr/R-015.md.
+  use Phoenix.LiveView
+
+  use LiveViewNative.UI.ScreenHost,
+    screens: [
+      LiveViewNativeTest.UI.Screens.Form,
+      LiveViewNativeTest.UI.Screens.KeptForm,
+      LiveViewNativeTest.UI.Screens.LazyDetails,
+      LiveViewNativeTest.UI.Screens.Other
+    ]
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket) do
+    {:ok, assign(socket, keymap: LiveViewNativeTest.UI.ScreenHostLive.default_keymap())}
+  end
+
+  @impl LiveViewNative.UI.App
+  def keymap(assigns), do: assigns.keymap
+end
+
 defmodule LiveViewNativeTest.UI.Layouts do
   @moduledoc false
   # A root layout with a <title>, because the shared test router sets none.

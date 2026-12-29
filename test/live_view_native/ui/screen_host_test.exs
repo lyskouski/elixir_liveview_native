@@ -767,4 +767,207 @@ defmodule LiveViewNative.UI.ScreenHostTest do
       assert html =~ "<p>x</p>"
     end
   end
+
+  # R-015: `LiveViewNativeTest.UI.RetainHostLive` hosts :form
+  # (`retain: false`, first), :kept_form, :lazy_details (`lazy: true`) and
+  # :other. Every screen `mount/2` sends `{:screen_mounted, name}` to the
+  # test process, from the disconnected mount (which runs in the test
+  # process) and from the connected one (through `:"$callers"`).
+
+  @retain_path "/ui/screens/retain"
+
+  defp mount_retain(conn) do
+    {:ok, view, _html} = live(conn, @retain_path)
+    view
+  end
+
+  defp mounted_names(acc \\ []) do
+    receive do
+      {:screen_mounted, name} -> mounted_names([name | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  defp count(list, item), do: Enum.count(list, &(&1 == item))
+
+  # The children of #lvn-screen as HTML, without the container's own
+  # `data-lvn-*` attributes, to compare a screen before and after a remount.
+  defp screen_body(view) do
+    view |> render() |> screen_node() |> Floki.children() |> Floki.raw_html()
+  end
+
+  defp value_text(view),
+    do: view |> render() |> Floki.parse_document!() |> Floki.find("#form-value") |> Floki.text()
+
+  describe "retain: and lazy: (R-015)" do
+    test "a lazy screen is mounted on neither page-load mount, then once on first entry",
+         %{conn: conn} do
+      view = mount_retain(conn)
+      mounted = mounted_names()
+
+      # The probe works on both mounts: every eager screen reported twice.
+      for name <- [:form, :kept_form, :other], do: assert(count(mounted, name) == 2)
+      assert count(mounted, :lazy_details) == 0
+      refute ScreenManager.mounted?(manager(view), :lazy_details)
+
+      tap(view, "form-open-lazy")
+      assert mounted_names() |> count(:lazy_details) == 1
+      assert ScreenManager.mounted?(manager(view), :lazy_details)
+
+      # Back and in again: a retained lazy screen is not mounted again.
+      view |> tap("back") |> tap("form-open-lazy")
+      assert mounted_names() |> count(:lazy_details) == 0
+    end
+
+    test "retain: false shows the mounted defaults after back", %{conn: conn} do
+      view = mount_retain(conn)
+      mounted_names()
+
+      tap(view, "form-edit")
+      assert_widget(view, id: "form-value", text: "Value: changed")
+
+      tap(view, "form-open-other")
+      refute ScreenManager.mounted?(manager(view), :form)
+      assert mounted_names() == []
+
+      tap(view, "back")
+      assert_widget(view, id: "form-value", text: "Value: default")
+      refute render(view) =~ "Value: changed"
+      assert mounted_names() == [:form]
+      assert current(view).assigns.params == %{}
+    end
+
+    test "retain: true shows the changed value after back", %{conn: conn} do
+      view = conn |> mount_retain() |> tap("form-open-kept")
+
+      tap(view, "kept-edit")
+      assert_widget(view, id: "kept-value", text: "Value: changed")
+
+      view |> tap("kept-open-other") |> tap("back")
+      assert current(view).name == :kept_form
+      assert_widget(view, id: "kept-value", text: "Value: changed")
+      assert ScreenManager.mounted?(manager(view), :kept_form)
+    end
+
+    test "focus moves and the title is announced after a lazy mount and a remount (2.4.3, 4.1.3)",
+         %{conn: conn} do
+      view = mount_retain(conn)
+
+      tap(view, "form-open-lazy")
+      assert screen_name(view) == "lazy_details"
+      assert nav(view) == "1"
+      assert focus_attr(view) == nil
+      assert announced(view) == "Lazy details"
+
+      tap(view, "back")
+      assert screen_name(view) == "form"
+      assert nav(view) == "2"
+      assert announced(view) == "Form"
+
+      # The live region keeps its role and politeness.
+      assert [_] =
+               view
+               |> render()
+               |> app_node()
+               |> Floki.find(~s(#lvn-announcer[role="status"][aria-live="polite"]))
+    end
+
+    test "back to a remounted screen returns focus to its opener, which exists (2.4.3)",
+         %{conn: conn} do
+      view = conn |> mount_retain() |> tap("form-edit") |> tap("form-open-other")
+      tap(view, "back")
+
+      assert current(view).name == :form
+      assert focus_attr(view) == "form-open-other"
+      assert present_ids(view, ["form-open-other"]) == ["form-open-other"]
+      assert ScreenManager.return_focus(manager(view)) == "form-open-other"
+    end
+
+    test "page title follows lazy and remounted screens (2.4.2)", %{conn: conn} do
+      {:ok, view, _html} = live(with_layout(conn), @retain_path)
+      assert page_title(view) == "Form"
+
+      for {id, title} <- [
+            {"form-open-lazy", "Lazy details"},
+            {"back", "Form"},
+            {"form-open-other", "Other"},
+            {"back", "Form"}
+          ] do
+        tap(view, id)
+        assert page_title(view) == title
+        assert assigns(view).page_title == title
+      end
+    end
+
+    test "only the current screen is in the DOM, with no hidden subtree (1.3.1, 2.4.3)",
+         %{conn: conn} do
+      view = mount_retain(conn)
+
+      form_ids = [
+        "form-value",
+        "form-edit",
+        "form-open-other",
+        "form-open-kept",
+        "form-open-lazy"
+      ]
+
+      other_ids = ["lazy-title", "other-title", "kept-value", "back"]
+
+      assert present_ids(view, form_ids) == form_ids
+      assert present_ids(view, other_ids) == []
+      assert hidden_nodes(view) == []
+
+      tap(view, "form-open-lazy")
+      assert present_ids(view, ["lazy-title", "back"]) == ["lazy-title", "back"]
+      assert present_ids(view, form_ids ++ ["other-title", "kept-value"]) == []
+
+      # The only aria-hidden element is the hotkey hint of Button#back.
+      assert [{"kbd", attrs, _}] = hidden_nodes(view)
+      assert {"class", "lvn-hotkey"} in attrs
+
+      tap(view, "back")
+      assert present_ids(view, form_ids) == form_ids
+      assert present_ids(view, other_ids) == []
+      assert hidden_nodes(view) == []
+    end
+
+    test "the back hotkey returns to a remounted screen without a pointer (2.1.1, 2.1.4)",
+         %{conn: conn} do
+      view = conn |> mount_retain() |> tap("form-edit") |> tap("form-open-other")
+      mounted_names()
+
+      render_hook(view, "back", hotkey_params("Alt+Shift+ArrowLeft"))
+      assert current(view).name == :form
+      assert value_text(view) == "Value: default"
+      assert mounted_names() == [:form]
+      assert focus_attr(view) == "form-open-other"
+      assert announced(view) == "Form"
+
+      # On the first screen there is no Button#back: the hotkey event is
+      # rejected and logged, and the LiveView keeps running.
+      log =
+        capture_log([level: :warning], fn ->
+          render_hook(view, "back", hotkey_params("Alt+Shift+ArrowLeft"))
+        end)
+
+      assert log =~ "ignored a widget event"
+      assert Process.alive?(view.pid)
+      assert current(view).name == :form
+    end
+
+    test "a remounted screen renders the same roles, names, values and states (4.1.2)",
+         %{conn: conn} do
+      view = mount_retain(conn)
+      fresh = screen_body(view)
+
+      view |> tap("form-edit") |> tap("form-open-other") |> tap("back")
+      assert screen_body(view) == fresh
+
+      assert_widget(view, id: "form-value", role: :text, name: "Value: default")
+      assert_widget(view, id: "form-edit", role: :button, name: "Edit", state: [disabled: false])
+      assert_accessible(view)
+      assert only_container_tabindex?(render(view))
+    end
+  end
 end
