@@ -31,6 +31,7 @@
 - [R-030: app structure widgets `Scaffold`, `AppBar`, `TabBar`, `BottomNavigationBar` and `Drawer` that drive a `ScreenManager`](R-030.md)
 - [R-031: overlay widgets `Dialog`, `BottomSheet`, `Snackbar` and `Tooltip`, opened and closed by the server](R-031.md)
 - [R-032: display widgets `Card`, `ListTile`, `Divider`, `Chip`, `Badge`, `Avatar`, `LinearProgress` and `CircularProgress`](R-032.md)
+- [R-033: implicit animation widgets `AnimatedContainer`, `AnimatedOpacity` and `AnimatedSwitcher`](R-033.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
 - [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)
