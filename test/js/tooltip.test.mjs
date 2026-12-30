@@ -151,6 +151,30 @@ describe("automatic mode (1.4.13)", () => {
     assert.equal(tip.escape(escape("Enter"), noPush), false)
   })
 
+  test("Escape is left to an open modal when the tooltip is behind it", () => {
+    const {el} = tooltip()
+    const modal = {contains: () => false}
+    el.ownerDocument = {
+      querySelector(selector) {
+        assert.match(selector, /dialog\.lvn-dialog\[open\]/)
+        return modal
+      }
+    }
+    const tip = tooltipController(el, clockFake())
+    tip.hover("child", true)
+    assert.equal(tip.visible(), true)
+
+    const event = escape()
+    assert.equal(tip.escape(event, noPush), false)
+    assert.equal(event.prevented, false, "the dialog's cancel still fires")
+
+    // Inside the open modal, Escape hides the tooltip first.
+    modal.contains = (other) => other === el
+    const inside = escape()
+    assert.equal(tip.escape(inside, noPush), true)
+    assert.equal(inside.prevented, true)
+  })
+
   test("a long press (500 ms touch) shows it; a short one or a mouse press does not", () => {
     const clock = clockFake()
     const {el} = tooltip()

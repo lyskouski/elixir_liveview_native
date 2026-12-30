@@ -1102,6 +1102,9 @@ export function tooltipController(el, clock) {
     },
     escape(event, hook) {
       if (!event || event.key !== "Escape" || event.defaultPrevented) return false
+      // Behind an open modal the tooltip is inert: its Escape belongs to the
+      // modal, whose `cancel` must not be prevented (docs/adr/R-031.md, D8).
+      if (outsideOpenModal(el)) return false
       if (server) {
         if (!visible() || !engaged()) return false
         const handler = el.getAttribute("data-lvn-dismiss")
