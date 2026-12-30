@@ -70,13 +70,45 @@ defmodule LiveViewNative.UI.App do
        `LiveViewNative.UI.Template.to_widget/2`, or checks a `%Widget{}` with
        `LiveViewNative.UI.WidgetDef.validate_tree/2`, using `:widgets`;
     3. renders the tree with `LiveViewNative.UI.HTMLRenderer.render/2`,
-       passing the `c:keymap/1` result as `keymap:`;
+       passing the `c:keymap/1` result as `keymap:` and the
+       `:lvn_environment` assign as `environment:` (see "Screen sizes");
     4. raises `LiveViewNative.UI.App.RenderError` if step 2 or 3 failed;
     5. returns `<div class="lvn-app">…</div>` (with `id="lvn-app"
        phx-hook="LvnHotkeys"` when there is a keymap), whose content is
        exactly `LiveViewNative.UI.HTMLRenderer.html/1` of the tree, except
        that each `ListView` with `stream` set holds its stream items (see
-       "Streams").
+       "Streams"), followed by the hidden, empty
+       `<div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>`.
+
+  ## Screen sizes
+
+  One screen serves phone, tablet and desktop sizes through the
+  `"Adaptive"` and `"SafeArea"` widgets, never by asking which platform it
+  runs on. See `LiveViewNative.UI.Widgets.Adaptive` and
+  `docs/adr/R-093.md`.
+
+    * `on_mount` assigns `:lvn_environment` to
+      `LiveViewNative.UI.Environment.default/0` (360 px, `:compact`,
+      `:touch`), so the first, disconnected render shows the compact
+      layout, which works at any size.
+    * The `LvnEnvironment` hook on `#lvn-environment` pushes
+      `"lvn:environment"` with `%{"width" => n, "input" => "touch" |
+      "pointer"}` when it mounts, on reconnect and when the width class or
+      the input changes. The event is handled before any app handler: the
+      payload is checked with `LiveViewNative.UI.Environment.new/1` and
+      stored in `:lvn_environment`. When the width class and the input
+      are unchanged nothing is assigned, so nothing re-renders. An invalid
+      payload is ignored and logged without its values. `"lvn:environment"`
+      is a reserved event name: your `handle_event/3` never receives it.
+    * Screens and `c:widget_tree/1` may read `:lvn_environment`, but must
+      not set it; the next report replaces it.
+    * Events and `LiveViewNative.UI.Test` use the resolved tree, with only
+      the chosen layout of each `Adaptive`, so a click or a hotkey always
+      reaches the widget on screen.
+    * The `#lvn-environment` id is fixed, so one UI App per page.
+    * On the Web, `SafeArea` reads the insets from CSS
+      `env(safe-area-inset-*)`, which browsers report only with
+      `viewport-fit=cover` in the viewport meta of your root layout.
 
   The whole tree is rendered on every update. The widget HTML is one dynamic
   value, so LiveView sends all of it on each change, and the browser patches
@@ -175,6 +207,8 @@ defmodule LiveViewNative.UI.App do
   `handle_event/3` and never crashes the LiveView. The warning never
   contains the event's value or the pressed hotkey.
 
+  The event name `"lvn:environment"` is reserved too (see "Screen sizes").
+
   The params `"lvn_widget"`, `"lvn_event"` and `"lvn_hotkey"` are reserved. Every event
   without `"lvn_widget"`, such as one from your own `phx-click` element or
   `render_hook/3`, reaches `handle_event/3` with its raw params as usual.
@@ -245,9 +279,10 @@ defmodule LiveViewNative.UI.App do
 
       let liveSocket = new LiveSocket("/live", Socket, {hooks: {...LvnUiHooks}})
 
-  The spread registers both hooks of the file: `LvnHotkeys` and
-  `LvnScreen`, which moves focus when a `LiveViewNative.UI.ScreenHost`
-  switches screens. Apps that list hooks one by one must add both.
+  The spread registers all hooks of the file: `LvnHotkeys`, `LvnScreen`,
+  which moves focus when a `LiveViewNative.UI.ScreenHost` switches
+  screens, and `LvnEnvironment`, which reports the screen size (see
+  "Screen sizes"). Apps that list hooks one by one must add all three.
 
   Without a bundler, serve the file (see "Serving the stylesheet") and
   `import` it from an `app.js` loaded with `type="module"`. If the hook is
@@ -346,6 +381,16 @@ defmodule LiveViewNative.UI.App do
       what a screen reader announces matches what the app does.
     * **Page titled (2.4.2).** `:title` gives every page a `:page_title`,
       which the root layout shows in `<title>`.
+    * **Screen sizes (1.3.1, 1.3.4, 1.4.4, 1.4.10, 2.1.4, 2.4.3, 4.1.2).**
+      The `#lvn-environment` element is empty and `hidden`, so it is not in
+      the accessibility tree, and it is outside `.lvn-app`. Layouts that
+      are not chosen are not in the page. After a layout switch the
+      `LvnEnvironment` hook puts focus back on the element with the same
+      `id`, or on the first focusable element of the same `Adaptive`, so
+      focus is not left on `<body>`. Hotkeys are decoded against the
+      resolved tree, so they press the button on screen. Width class and
+      input are used, never orientation, and browser zoom narrows the
+      width, so zooming moves to a narrower layout.
     * **Stream lists (1.3.1, 2.1.1, 2.4.3, 4.1.2).** A stream-mode
       `ListView` keeps the `HTMLRenderer` semantics: a
       `<ul role="list" aria-label="<label>">` with one `<li>` per item, and
@@ -386,7 +431,17 @@ defmodule LiveViewNative.UI.App do
 
   require Logger
 
-  alias LiveViewNative.UI.{Event, HTMLRenderer, Template, Widget, WidgetDef, Widgets}
+  alias LiveViewNative.UI.{
+    Adaptive,
+    Environment,
+    Event,
+    HTMLRenderer,
+    Template,
+    Widget,
+    WidgetDef,
+    Widgets
+  }
+
   alias LiveViewNative.UI.Action.{Hotkey, Keymap}
   alias LiveViewNative.UI.App.RenderError
 
@@ -524,13 +579,16 @@ defmodule LiveViewNative.UI.App do
   @spec on_mount(:events | {:title, String.t()}, term(), term(), Phoenix.LiveView.Socket.t()) ::
           {:cont, Phoenix.LiveView.Socket.t()}
   def on_mount(:events, _params, _session, socket) do
-    {:cont,
-     Phoenix.LiveView.attach_hook(
-       socket,
-       :lvn_ui_events,
-       :handle_event,
-       &LiveViewNative.UI.App.__handle_event__/3
-     )}
+    socket =
+      socket
+      |> assign(:lvn_environment, Environment.default())
+      |> Phoenix.LiveView.attach_hook(
+        :lvn_ui_events,
+        :handle_event,
+        &LiveViewNative.UI.App.__handle_event__/3
+      )
+
+    {:cont, socket}
   end
 
   def on_mount({:title, title}, _params, _session, socket) do
@@ -544,11 +602,31 @@ defmodule LiveViewNative.UI.App do
           {:cont, Phoenix.LiveView.Socket.t()}
           | {:halt, Phoenix.LiveView.Socket.t()}
           | {:halt, map(), Phoenix.LiveView.Socket.t()}
+  def __handle_event__("lvn:environment", params, socket) do
+    module = socket.view
+
+    case environment_from_payload(params) do
+      {:ok, environment} ->
+        current = socket.assigns[:lvn_environment] || Environment.default()
+
+        if Environment.compare_key(environment) == Environment.compare_key(current) do
+          {:halt, %{}, socket}
+        else
+          {:halt, %{}, assign(socket, :lvn_environment, environment)}
+        end
+
+      {:error, field} ->
+        # Never the payload or any of its values (docs/adr/R-093.md, D8).
+        Logger.warning("#{inspect(module)} ignored an lvn:environment event (invalid #{field})")
+        {:halt, %{}, socket}
+    end
+  end
+
   def __handle_event__(event, params, socket)
       when is_map(params) and is_map_key(params, "lvn_widget") do
     module = socket.view
     %{widgets: widgets} = module.__lvn_ui_app__()
-    {tree, keymap} = current_tree!(module, socket.assigns)
+    {tree, keymap} = resolved_tree!(module, socket.assigns)
 
     case Event.decode(tree, widgets, params) do
       {:ok, ^event, %Event{} = payload} ->
@@ -567,6 +645,26 @@ defmodule LiveViewNative.UI.App do
   end
 
   def __handle_event__(_event, _params, socket), do: {:cont, socket}
+
+  # The `LvnEnvironment` payload, `%{"width" => n, "input" => "touch" |
+  # "pointer"}`. The input is mapped with a literal `case`, so no atom is
+  # created from client data. Other keys are ignored, for shells that may
+  # send more. Returns the invalid field on error.
+  defp environment_from_payload(%{} = params) do
+    input =
+      case params["input"] do
+        "touch" -> :touch
+        "pointer" -> :pointer
+        _other -> :invalid
+      end
+
+    case Environment.new(width: params["width"], input: input) do
+      {:ok, environment} -> {:ok, environment}
+      {:error, %{field: field}} -> {:error, field}
+    end
+  end
+
+  defp environment_from_payload(_params), do: {:error, :payload}
 
   # A message without `"lvn_hotkey"` is a click and always passes. A hotkey
   # message passes only when the hotkey it claims is the current effective
@@ -631,7 +729,7 @@ defmodule LiveViewNative.UI.App do
   def __render__(module, assigns) do
     {filled, keymap} = current_tree!(module, assigns)
 
-    case HTMLRenderer.render(filled, keymap: keymap) do
+    case HTMLRenderer.render(filled, keymap: keymap, environment: environment(assigns)) do
       {:ok, state} ->
         case HTMLRenderer.__segments__(state) do
           # No stream-mode ListView: exactly the output before R-022.
@@ -772,19 +870,35 @@ defmodule LiveViewNative.UI.App do
   end
 
   @doc false
-  # The tree `render/1` and event decoding use, without the keymap. Read by
-  # `LiveViewNative.UI.Test` (docs/adr/R-010.md).
+  # The tree event decoding uses, without the keymap: what `render/1`
+  # shows, with only the chosen layout of each `Adaptive`. Read by
+  # `LiveViewNative.UI.Test` (docs/adr/R-010.md, docs/adr/R-093.md).
   @spec __tree__(module(), map()) :: Widget.t()
   def __tree__(module, assigns) do
-    {tree, _keymap} = current_tree!(module, assigns)
+    {tree, _keymap} = resolved_tree!(module, assigns)
     tree
   end
 
   @doc false
-  # The `{tree, keymap}` render/1 uses. Read by `LiveViewNative.UI.Test`
-  # (docs/adr/R-062.md).
+  # The resolved `{tree, keymap}`. Read by `LiveViewNative.UI.Test`
+  # (docs/adr/R-062.md, docs/adr/R-093.md).
   @spec __tree_and_keymap__(module(), map()) :: {Widget.t(), Keymap.t() | nil}
-  def __tree_and_keymap__(module, assigns), do: current_tree!(module, assigns)
+  def __tree_and_keymap__(module, assigns), do: resolved_tree!(module, assigns)
+
+  # The environment of the last `"lvn:environment"` report, or the default
+  # for assigns built by hand (docs/adr/R-093.md, D8).
+  defp environment(assigns), do: assigns[:lvn_environment] || Environment.default()
+
+  # `current_tree!/2` with only the chosen layout of each `Adaptive`, so a
+  # click or a hotkey always targets the widget on screen.
+  defp resolved_tree!(module, assigns) do
+    {tree, keymap} = current_tree!(module, assigns)
+
+    case Adaptive.resolve(tree, environment(assigns)) do
+      {:ok, resolved} -> {resolved, keymap}
+      {:error, errors} -> raise RenderError, module: module, errors: errors
+    end
+  end
 
   # The validated, default-filled tree for `assigns` and the app's keymap.
   # Shared by rendering and event decoding, so both see the same tree. A
@@ -882,17 +996,20 @@ defmodule LiveViewNative.UI.App do
 
   # Two literal templates, so each keeps a stable fingerprint. The hook
   # needs an `id`, and listens on `window`, so there is one fixed id
-  # (docs/adr/R-061.md, A5).
+  # (docs/adr/R-061.md, A5). Every wrapper is followed by the hidden,
+  # empty `#lvn-environment` element of the `LvnEnvironment` hook, a
+  # sibling of `.lvn-app` and not part of the widget output
+  # (docs/adr/R-093.md, D8). It has a fixed id, so one UI App per page.
   defp wrap(html, nil) do
     assigns = %{__changed__: nil, html: Phoenix.HTML.raw(html)}
 
-    ~H|<div class="lvn-app">{@html}</div>|
+    ~H|<div class="lvn-app">{@html}</div><div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>|
   end
 
   defp wrap(html, %Keymap{}) do
     assigns = %{__changed__: nil, html: Phoenix.HTML.raw(html)}
 
-    ~H|<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys">{@html}</div>|
+    ~H|<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys">{@html}</div><div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>|
   end
 
   # The same two wrappers for a tree with stream lists (docs/adr/R-022.md,
@@ -902,13 +1019,13 @@ defmodule LiveViewNative.UI.App do
   defp stream_wrap(segments, nil) do
     assigns = %{__changed__: nil, segments: segments}
 
-    ~H|<div class="lvn-app"><.lvn_segments segments={@segments} /></div>|
+    ~H|<div class="lvn-app"><.lvn_segments segments={@segments} /></div><div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>|
   end
 
   defp stream_wrap(segments, %Keymap{}) do
     assigns = %{__changed__: nil, segments: segments}
 
-    ~H|<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys"><.lvn_segments segments={@segments} /></div>|
+    ~H|<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys"><.lvn_segments segments={@segments} /></div><div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>|
   end
 
   # One text segment, the stream list after it (if any), then the rest,

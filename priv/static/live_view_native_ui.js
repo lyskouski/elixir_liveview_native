@@ -1,9 +1,10 @@
 // Browser hooks for LiveViewNative.UI.App: web hotkeys (`LvnHotkeys`,
-// docs/adr/R-061.md) and focus on screen switches (`LvnScreen`,
+// docs/adr/R-061.md), focus on screen switches (`LvnScreen`,
 // docs/adr/R-063.md), which also replays screen transitions
-// (docs/adr/R-016.md).
+// (docs/adr/R-016.md), and the screen size report for adaptive layouts
+// (`LvnEnvironment`, docs/adr/R-093.md).
 //
-// An ES module with no imports and no dependencies. Register both hooks in
+// An ES module with no imports and no dependencies. Register all hooks in
 // your LiveSocket:
 //
 //   import {Hooks as LvnUiHooks} from "../../deps/live_view_native/priv/static/live_view_native_ui.js"
@@ -298,4 +299,149 @@ export const LvnScreen = {
   }
 }
 
-export const Hooks = {LvnHotkeys, LvnScreen}
+// LvnEnvironment (docs/adr/R-093.md): LiveViewNative.UI.App renders a hidden,
+// empty `#lvn-environment` element with this hook. It reports the width and
+// the primary input type, so the server can choose one layout of every
+// Adaptive widget. It listens only to three media queries, so it pushes on
+// mount, on reconnect and when the width class or the input type changes,
+// never on every resize and never by polling. After the reply it puts focus
+// back when the layout switch dropped it to <body>.
+
+const MEDIUM_QUERY = "(min-width: 600px)"
+const EXPANDED_QUERY = "(min-width: 840px)"
+const COARSE_QUERY = "(pointer: coarse)"
+
+/** The media queries `LvnEnvironment` listens to, in order. */
+export const ENVIRONMENT_QUERIES = [MEDIUM_QUERY, EXPANDED_QUERY, COARSE_QUERY]
+
+// Elements that can take keyboard focus, used after a layout switch.
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), ' +
+  'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+function mediaMatches(win, query) {
+  return !!(win && typeof win.matchMedia === "function" && win.matchMedia(query).matches)
+}
+
+/**
+ * Returns the payload of `"lvn:environment"`: `{width, input}`, where `width`
+ * is `win.innerWidth` in CSS pixels and `input` is `"touch"` when the primary
+ * pointer is coarse, otherwise `"pointer"`.
+ */
+export function readEnvironment(win) {
+  const width = win && typeof win.innerWidth === "number" ? win.innerWidth : 0
+  return {width, input: mediaMatches(win, COARSE_QUERY) ? "touch" : "pointer"}
+}
+
+/**
+ * Returns `"<width class>|<input>"` from the three media queries, for
+ * example `"expanded|pointer"`. The hook pushes only when it changes.
+ */
+export function environmentKey(win) {
+  const widthClass = mediaMatches(win, EXPANDED_QUERY)
+    ? "expanded"
+    : mediaMatches(win, MEDIUM_QUERY)
+      ? "medium"
+      : "compact"
+  return `${widthClass}|${readEnvironment(win).input}`
+}
+
+/**
+ * Returns what `restoreFocus` needs: the `id` of the focused element and the
+ * `id` of its closest `.lvn-adaptive`, each `null` when missing.
+ */
+export function savedFocus(doc) {
+  const el = doc ? doc.activeElement : null
+  if (!el || el === doc.body) return {id: null, adaptiveId: null}
+  const id = (typeof el.getAttribute === "function" && el.getAttribute("id")) || null
+  const adaptive = typeof el.closest === "function" ? el.closest(".lvn-adaptive") : null
+  const adaptiveId =
+    (adaptive && typeof adaptive.getAttribute === "function" && adaptive.getAttribute("id")) ||
+    null
+  return {id, adaptiveId}
+}
+
+function canTakeFocus(el) {
+  if (!el || typeof el.focus !== "function" || isDisabled(el)) return false
+  return typeof el.matches === "function" ? el.matches(FOCUSABLE) : true
+}
+
+/**
+ * Restores focus after a layout switch (WCAG 2.4.3). Does nothing unless
+ * focus is on `<body>` (or nowhere). Then focuses the element with
+ * `saved.id` when it exists, is enabled and can take focus; otherwise the
+ * first focusable element inside the element with `saved.adaptiveId`.
+ * Returns the focused element, or `null`.
+ */
+export function restoreFocus(doc, saved) {
+  if (!doc || !saved) return null
+  const active = doc.activeElement
+  if (active && active !== doc.body) return null
+  if (saved.id) {
+    const el = doc.getElementById(saved.id)
+    if (canTakeFocus(el)) {
+      el.focus()
+      return el
+    }
+  }
+  if (saved.adaptiveId) {
+    const container = doc.getElementById(saved.adaptiveId)
+    const first =
+      container && typeof container.querySelector === "function"
+        ? container.querySelector(FOCUSABLE)
+        : null
+    if (first && typeof first.focus === "function") {
+      first.focus()
+      return first
+    }
+  }
+  return null
+}
+
+export const LvnEnvironment = {
+  mounted() {
+    const win = globalThis.window
+    this.lists = []
+    this.onChange = () => {
+      if (environmentKey(globalThis.window) !== this.key) this.report()
+    }
+    if (win && typeof win.matchMedia === "function") {
+      for (const query of ENVIRONMENT_QUERIES) {
+        const list = win.matchMedia(query)
+        if (typeof list.addEventListener === "function") {
+          list.addEventListener("change", this.onChange)
+        } else if (typeof list.addListener === "function") {
+          list.addListener(this.onChange)
+        }
+        this.lists.push(list)
+      }
+    }
+    this.report()
+  },
+  reconnected() {
+    // A rejoin mounts the LiveView again with the default environment.
+    this.report()
+  },
+  destroyed() {
+    for (const list of this.lists || []) {
+      if (typeof list.removeEventListener === "function") {
+        list.removeEventListener("change", this.onChange)
+      } else if (typeof list.removeListener === "function") {
+        list.removeListener(this.onChange)
+      }
+    }
+    this.lists = []
+  },
+  report() {
+    const win = globalThis.window
+    this.key = environmentKey(win)
+    const saved = savedFocus(globalThis.document)
+    // LiveView applies the patch of the event before it calls the reply
+    // callback, so the new layout is in the page here.
+    this.pushEvent("lvn:environment", readEnvironment(win), () =>
+      restoreFocus(globalThis.document, saved)
+    )
+  }
+}
+
+export const Hooks = {LvnHotkeys, LvnScreen, LvnEnvironment}

@@ -30,16 +30,31 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   ## Validation and defaults
 
-  `render/2` takes one option, `:defs`, a list of `LiveViewNative.UI.WidgetDef`
-  modules. With no definitions the tree is checked with
-  `LiveViewNative.UI.Widget.validate/1`, otherwise with
+  `render/2` takes two options. `:defs` is a list of
+  `LiveViewNative.UI.WidgetDef` modules. With no definitions the tree is
+  checked with `LiveViewNative.UI.Widget.validate/1`, otherwise with
   `LiveViewNative.UI.WidgetDef.validate_tree/2`. `apply_ops/2` checks only the
   final tree, because an op list may briefly hold the same id twice.
 
-  Validation only checks. The state keeps the tree exactly as given or
-  patched, not the default-filled tree `validate_tree/2` returns, so the ops
-  a caller computes from its own trees patch the tree it expects. Prop
-  defaults are applied by `accessibility/1` alone.
+  Validation only checks. The state keeps the source tree exactly as given
+  or patched, not the default-filled tree `validate_tree/2` returns, so the
+  ops a caller computes from its own trees patch the tree it expects. Prop
+  defaults are applied by `accessibility/1` and `safe_area_insets/2` alone.
+
+  ## Screen sizes (`docs/adr/R-093.md`)
+
+  `:environment` is a `LiveViewNative.UI.Environment` (default
+  `LiveViewNative.UI.Environment.default/0`, a 360 px touch screen). After
+  validation the tree is passed to `LiveViewNative.UI.Adaptive.resolve/2`,
+  which keeps only the chosen layout of every `Adaptive`. `tree/1`,
+  `find/2`, `text/1`, `focus/2` and `accessibility/1` all read that
+  resolved tree, so a test sees what a platform with this environment
+  shows, and nodes of layouts that are not chosen are absent. For a tree
+  without an `Adaptive`, the resolved tree is the tree as given.
+  `apply_ops/2` patches the source tree, so callers keep diffing their own
+  trees, and resolves the result again with the same environment.
+  `environment/1` returns the environment and `safe_area_insets/2` the
+  padding of a `SafeArea`.
 
   `render/2` raises `ArgumentError` for bad options, because they are a
   programming error. `apply_ops/2` never raises for any `ops` value, because
@@ -71,23 +86,34 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   @behaviour LiveViewNative.UI.Renderer
 
-  alias LiveViewNative.UI.{Diff, Widget, WidgetDef}
+  alias LiveViewNative.UI.{Adaptive, Diff, Environment, Widget, WidgetDef}
 
-  defstruct tree: nil, log: [], defs: [], focus: nil
+  defstruct tree: nil,
+            source: nil,
+            log: [],
+            defs: [],
+            focus: nil,
+            environment: %Environment{}
+
+  @edges [:top, :right, :bottom, :left]
 
   @typedoc "One entry of the log, oldest first."
   @type log_entry ::
           {:render, Widget.t()} | {:apply_ops, [Diff.op()]} | {:focus_lost, String.t()}
 
   @typedoc """
-  The renderer state: the current tree, the log of successful calls, the
-  widget definitions given to `render/2` and the focused widget id.
+  The renderer state: the resolved tree (what a platform shows), the
+  source tree as given or patched, the log of successful calls, the widget
+  definitions given to `render/2`, the focused widget id and the
+  environment.
   """
   @type t :: %__MODULE__{
           tree: Widget.t(),
+          source: Widget.t() | nil,
           log: [log_entry()],
           defs: [module()],
-          focus: String.t() | nil
+          focus: String.t() | nil,
+          environment: Environment.t()
         }
 
   @typedoc "Returned by `apply_ops/2` when the ops apply but leave an invalid tree."
@@ -117,35 +143,52 @@ defmodule LiveViewNative.UI.TestRenderer do
   @doc """
   Renders `tree` from scratch and returns a new state.
 
-  The only option is `:defs`, a list of `LiveViewNative.UI.WidgetDef`
-  modules (default `[]`). With `[]` the tree is validated with
-  `LiveViewNative.UI.Widget.validate/1`, otherwise with
-  `LiveViewNative.UI.WidgetDef.validate_tree/2`.
+  The options are `:defs`, a list of `LiveViewNative.UI.WidgetDef`
+  modules (default `[]`), and `:environment`, a
+  `%LiveViewNative.UI.Environment{}` (default
+  `LiveViewNative.UI.Environment.default/0`). With `defs: []` the tree is
+  validated with `LiveViewNative.UI.Widget.validate/1`, otherwise with
+  `LiveViewNative.UI.WidgetDef.validate_tree/2`. Then it is resolved with
+  `LiveViewNative.UI.Adaptive.resolve/2`.
 
-  Returns `{:ok, state}` whose tree is `tree` as given and whose log is
-  `[{:render, tree}]`, or the validator's `{:error, errors}` unchanged.
-  Raises `ArgumentError` when `opts` is not a keyword list, has a key other
-  than `:defs`, or when `validate_tree/2` rejects the definitions.
+  Returns `{:ok, state}` whose tree is the resolved tree (`tree` as given
+  when it holds no `Adaptive`) and whose log is `[{:render, tree}]`, or
+  `{:error, errors}`: the validator's errors unchanged, or, when the tree
+  is valid, the `resolve/2` errors. Raises `ArgumentError` when `opts` is
+  not a keyword list, has a key other than `:defs` and `:environment`,
+  when `:environment` is not a valid `%LiveViewNative.UI.Environment{}`, or
+  when `validate_tree/2` rejects the definitions.
   """
   @impl LiveViewNative.UI.Renderer
   @spec render(Widget.t(), keyword()) ::
-          {:ok, t()} | {:error, [Widget.error() | WidgetDef.error(), ...]}
+          {:ok, t()}
+          | {:error, [Widget.error() | WidgetDef.error() | Adaptive.error(), ...]}
   def render(tree, opts) do
-    defs = parse_opts!(opts)
+    {defs, environment} = parse_opts!(opts)
 
-    case validate(tree, defs) do
-      :ok -> {:ok, %__MODULE__{tree: tree, log: [{:render, tree}], defs: defs, focus: nil}}
-      {:error, _errors} = error -> error
+    with :ok <- validate(tree, defs),
+         {:ok, resolved} <- Adaptive.resolve(tree, environment) do
+      {:ok,
+       %__MODULE__{
+         tree: resolved,
+         source: tree,
+         log: [{:render, tree}],
+         defs: defs,
+         focus: nil,
+         environment: environment
+       }}
     end
   end
 
   @doc """
   Applies `ops` in list order and returns the new state.
 
-  Uses `LiveViewNative.UI.Diff.patch/2`, then validates the final tree the
-  same way `render/2` does. On success the new tree is stored and
-  `{:apply_ops, ops}` is appended to the log. If the focused node, or one of
-  its ancestors, was removed by any op, focus becomes `nil` and
+  Uses `LiveViewNative.UI.Diff.patch/2` on the source tree (the tree as
+  given or patched), then validates the final tree the same way `render/2`
+  does and resolves it again with the state's environment. On success both
+  trees are stored and `{:apply_ops, ops}` is appended to the log. If the
+  focused node, or one of its ancestors, was removed by any op, or the
+  focused id is no longer in the resolved tree, focus becomes `nil` and
   `{:focus_lost, id}` is appended after it.
 
   Returns the `patch/2` error unchanged when an op cannot be applied, and
@@ -155,24 +198,93 @@ defmodule LiveViewNative.UI.TestRenderer do
   """
   @impl LiveViewNative.UI.Renderer
   @spec apply_ops(t(), [Diff.op()]) :: {:ok, t()} | {:error, error()}
-  def apply_ops(%__MODULE__{tree: tree, defs: defs, log: log, focus: focus} = state, ops) do
-    with {:ok, new_tree} <- Diff.patch(tree, ops),
-         :ok <- validate_final(new_tree, defs) do
-      log = log ++ [{:apply_ops, ops}]
+  def apply_ops(%__MODULE__{defs: defs, log: log, focus: focus} = state, ops) do
+    source = state.source || state.tree
 
-      if focus != nil and track_focus(tree, ops, focus) == :lost do
-        {:ok, %{state | tree: new_tree, log: log ++ [{:focus_lost, focus}], focus: nil}}
+    with {:ok, new_source} <- Diff.patch(source, ops),
+         {:ok, resolved} <- validate_final(new_source, defs, state.environment) do
+      log = log ++ [{:apply_ops, ops}]
+      state = %{state | tree: resolved, source: new_source}
+
+      if focus != nil and
+           (track_focus(source, ops, focus) == :lost or not contains_id?(resolved, focus)) do
+        {:ok, %{state | log: log ++ [{:focus_lost, focus}], focus: nil}}
       else
-        {:ok, %{state | tree: new_tree, log: log}}
+        {:ok, %{state | log: log}}
       end
     end
   end
 
   @doc """
-  Returns the current tree.
+  Returns the current tree: the tree as given or patched, resolved with
+  `LiveViewNative.UI.Adaptive.resolve/2` for the state's environment. It is
+  the tree as given when it holds no `Adaptive`.
   """
   @spec tree(t()) :: Widget.t()
   def tree(%__MODULE__{tree: tree}), do: tree
+
+  @doc """
+  Returns the environment the state was rendered with.
+
+  ## Examples
+
+      iex> alias LiveViewNative.UI.{Environment, TestRenderer, Widget}
+      iex> {:ok, state} = TestRenderer.render(Widget.new("Column"), [])
+      iex> TestRenderer.environment(state) == Environment.default()
+      true
+
+  """
+  @spec environment(t()) :: Environment.t()
+  def environment(%__MODULE__{environment: environment}), do: environment
+
+  @doc """
+  Returns the padding, in logical pixels, that the `SafeArea` with `id`
+  gets on each physical edge: `%{top: n, right: n, bottom: n, left: n}`.
+
+  For each edge it is `0` when the edge prop is `false`, otherwise the
+  larger of the environment's inset on that edge and `minimum`. When an
+  enclosing `SafeArea` already pads that edge, the inset counts as `0`
+  there, so a nested `SafeArea` pads only by its own `minimum`
+  (`docs/adr/R-093.md`, D7). Prop defaults (`true` and `0`) are applied,
+  so this works without `:defs`.
+
+  Raises `ArgumentError` when no widget in the resolved tree has `id`, or
+  when that widget is not a `SafeArea`, because that is a mistake in the
+  test.
+
+  ## Examples
+
+      iex> alias LiveViewNative.UI.{Environment, TestRenderer, Widget}
+      iex> {:ok, env} = Environment.new(width: 360, insets: %{top: 47, bottom: 34})
+      iex> tree = Widget.new("SafeArea", [id: "safe"], [Widget.new("Text", [], ["Hi"])])
+      iex> {:ok, state} = TestRenderer.render(tree, environment: env)
+      iex> TestRenderer.safe_area_insets(state, "safe")
+      %{top: 47, right: 0, bottom: 34, left: 0}
+
+  """
+  @spec safe_area_insets(t(), String.t()) :: Environment.insets()
+  def safe_area_insets(%__MODULE__{tree: tree, environment: env}, id) do
+    case find_with_safe_areas(tree, id, []) do
+      {:ok, %Widget{type: "SafeArea"} = widget, outer} ->
+        consumed =
+          Enum.reduce(outer, MapSet.new(), fn area, acc ->
+            Enum.reduce(@edges, acc, &if(edge_on?(area, &1), do: MapSet.put(&2, &1), else: &2))
+          end)
+
+        Map.new(@edges, fn edge ->
+          inset = if MapSet.member?(consumed, edge), do: 0, else: Map.fetch!(env.insets, edge)
+          {edge, if(edge_on?(widget, edge), do: max(inset, minimum(widget)), else: 0)}
+        end)
+
+      {:ok, %Widget{type: type}, _outer} ->
+        raise ArgumentError,
+              "safe_area_insets/2 expects the id of a SafeArea, but #{inspect(id)} is a " <>
+                inspect(type)
+
+      :error ->
+        raise ArgumentError, "safe_area_insets/2: no widget has id #{inspect(id)}"
+    end
+  end
 
   @doc """
   Returns every successful call, oldest first.
@@ -287,19 +399,39 @@ defmodule LiveViewNative.UI.TestRenderer do
   defp parse_opts!(opts) do
     unless is_list(opts) and Keyword.keyword?(opts) do
       raise ArgumentError,
-            "expected opts to be a keyword list with the only allowed option :defs, " <>
-              "got: #{inspect(opts)}"
+            "expected opts to be a keyword list with the allowed options :defs and " <>
+              ":environment, got: #{inspect(opts)}"
     end
 
-    case Keyword.keys(opts) -- [:defs] do
+    case Keyword.keys(opts) -- [:defs, :environment] do
       [] ->
-        Keyword.get(opts, :defs, [])
+        {Keyword.get(opts, :defs, []),
+         check_environment!(Keyword.get(opts, :environment, Environment.default()))}
 
       [key | _] ->
         raise ArgumentError,
               "unknown option #{inspect(key)} for #{inspect(__MODULE__)}.render/2, " <>
-                "the only allowed option is :defs"
+                "the allowed options are :defs and :environment"
     end
+  end
+
+  # A struct whose fields `Environment.new/1` would reject (for example a
+  # negative width, or a width class that does not match the width) is as
+  # wrong as any other value.
+  defp check_environment!(%Environment{width: width, input: input, insets: insets} = environment) do
+    case Environment.new(width: width, input: input, insets: insets) do
+      {:ok, ^environment} -> environment
+      _invalid -> raise_environment!(environment)
+    end
+  end
+
+  defp check_environment!(other), do: raise_environment!(other)
+
+  defp raise_environment!(value) do
+    raise ArgumentError,
+          "expected :environment for #{inspect(__MODULE__)}.render/2 to be a valid " <>
+            "%LiveViewNative.UI.Environment{} built with Environment.new/1, got: " <>
+            inspect(value)
   end
 
   defp validate(tree, []) do
@@ -316,11 +448,11 @@ defmodule LiveViewNative.UI.TestRenderer do
     end
   end
 
-  defp validate_final(tree, defs) do
-    case validate(tree, defs) do
-      :ok ->
-        :ok
-
+  defp validate_final(tree, defs, environment) do
+    with :ok <- validate(tree, defs),
+         {:ok, _resolved} = ok <- Adaptive.resolve(tree, environment) do
+      ok
+    else
       {:error, [first | _] = errors} ->
         {:error,
          %{
@@ -396,6 +528,36 @@ defmodule LiveViewNative.UI.TestRenderer do
   end
 
   defp do_find(_text, _id, _ancestors), do: :error
+
+  # Safe areas
+
+  # The widget with `id` and the `SafeArea`s that enclose it, nearest first.
+  defp find_with_safe_areas(tree, id, outer) when is_binary(id), do: do_find_safe(tree, id, outer)
+  defp find_with_safe_areas(_tree, _id, _outer), do: :error
+
+  defp do_find_safe(%Widget{id: id} = widget, id, outer), do: {:ok, widget, outer}
+
+  defp do_find_safe(%Widget{children: children} = widget, id, outer) do
+    outer = if widget.type == "SafeArea", do: [widget | outer], else: outer
+
+    Enum.find_value(children, :error, fn child ->
+      case do_find_safe(child, id, outer) do
+        {:ok, _widget, _outer} = found -> found
+        :error -> nil
+      end
+    end)
+  end
+
+  defp do_find_safe(_text, _id, _outer), do: :error
+
+  defp edge_on?(%Widget{props: props}, edge), do: Map.get(props, edge) != false
+
+  defp minimum(%Widget{props: props}) do
+    case Map.get(props, :minimum) do
+      n when is_number(n) -> n
+      _unset -> 0
+    end
+  end
 
   # Text
 

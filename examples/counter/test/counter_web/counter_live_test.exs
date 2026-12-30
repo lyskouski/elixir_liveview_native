@@ -26,7 +26,9 @@ defmodule CounterWeb.CounterLiveTest do
   test "the viewport allows zoom (1.4.4)", %{conn: conn} do
     body = conn |> get("/") |> html_response(200)
 
-    assert body =~ ~s(<meta name="viewport" content="width=device-width, initial-scale=1">)
+    assert body =~
+             ~s(<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">)
+
     refute body =~ "maximum-scale"
     refute body =~ "user-scalable"
   end

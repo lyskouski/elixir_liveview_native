@@ -340,7 +340,13 @@ defmodule LiveViewNative.UI.ScreenHost do
         <div class="lvn-visually-hidden" id="lvn-announcer" role="status"
              aria-live="polite" aria-atomic="true">Home</div>
       </div>
+      <div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>
 
+    * The last element, a sibling of `.lvn-app`, is the hidden reporting
+      element of `LiveViewNative.UI.App` for adaptive layouts
+      (`docs/adr/R-093.md`). Screens adapt through the `Adaptive` and
+      `SafeArea` widgets; they do not receive `:lvn_environment` in their
+      own assigns.
     * `data-lvn-nav` is `LiveViewNative.UI.ScreenManager.navigations/1`
       plus `LiveViewNative.UI.ScreenManager.nested_navigations/1`.
       It is `0` on mount and goes up by one after every successful push,

@@ -1967,4 +1967,36 @@ defmodule LiveViewNative.UI.ScreenHostTest do
       assert ScreenHost.manager(socket) == manager
     end
   end
+
+  # A ScreenHost is a UI App, so it gets the reporting element and the
+  # "lvn:environment" interceptor too (docs/adr/R-093.md, D8).
+  describe "screen sizes (R-093)" do
+    test "the reporting element is a hidden sibling right after .lvn-app", %{conn: conn} do
+      body = conn |> get(@path) |> html_response(200)
+      {:ok, doc} = Floki.parse_document(body)
+
+      assert [{"div", attrs, []}] =
+               Floki.find(doc, ~s(div.lvn-app + #lvn-environment[phx-hook="LvnEnvironment"]))
+
+      assert Enum.any?(attrs, &match?({"hidden", _}, &1))
+      assert Floki.find(doc, "div.lvn-app #lvn-environment") == []
+    end
+
+    test "set_environment/2 is handled before the host and keeps the screen and its focus data",
+         %{conn: conn} do
+      view = conn |> mount_view() |> tap("open")
+      nav_before = nav(view)
+
+      view
+      |> set_environment(width: 1280, input: :pointer)
+      |> set_environment(width: 360, input: :touch)
+
+      assert Process.alive?(view.pid)
+      assert current(view).name == :details
+      assert nav(view) == nav_before
+      assert assigns(view).lvn_environment.width_class == :compact
+      assert present_ids(view, @details_ids) == @details_ids
+      assert_accessible(view)
+    end
+  end
 end

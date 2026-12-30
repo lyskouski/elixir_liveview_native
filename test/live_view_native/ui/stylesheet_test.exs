@@ -821,4 +821,95 @@ defmodule LiveViewNative.UI.StylesheetTest do
       end
     end
   end
+
+  describe "adaptive and safe areas (R-093)" do
+    @edges ~w(top right bottom left)
+
+    # `[{selector, body}]` of every rule, nested or not, whose selector names
+    # `lvn-adaptive` or `lvn-safe-area` (with or without a modifier).
+    defp adaptive_rules(css) do
+      for {selectors, body} <- all_rules(css),
+          selector <- selectors,
+          selector =~ ~r/lvn-adaptive|lvn-safe-area/,
+          do: {selector, body}
+    end
+
+    test "every class has its own top-level rule, in a commented block", %{css: css} do
+      assert css =~ ~r/Adaptive layouts and safe areas \(R-093/
+
+      for class <-
+            ~w(lvn-adaptive lvn-adaptive-layout lvn-safe-area) ++
+              Enum.map(@edges, &"lvn-safe-area--no-#{&1}") do
+        assert css =~ ~r/(^|\n)\.#{class}\s*\{/, class
+      end
+
+      # The seven class rules and the four nesting rules.
+      assert length(adaptive_rules(css)) == 11
+    end
+
+    test ".lvn-safe-area pads each physical edge by max(env(inset), minimum) (1.4.4, 1.4.10)",
+         %{css: css} do
+      body = rule(css, ".lvn-safe-area")
+
+      for edge <- @edges do
+        assert body =~
+                 ~r/padding-#{edge}:\s*max\(var\(--lvn-safe-inset-#{edge},\s*env\(safe-area-inset-#{edge},\s*0px\)\),\s*var\(--lvn-safe-minimum,\s*0px\)\);/,
+               edge
+      end
+
+      assert body =~ ~r/--lvn-safe-minimum:\s*initial;/
+      assert body =~ ~r/max-width:\s*100%;/
+      assert body =~ ~r/box-sizing:\s*border-box;/
+      refute body =~ ~r/padding-(inline|block)/
+    end
+
+    test "each .lvn-safe-area--no-<edge> sets that padding to 0", %{css: css} do
+      for edge <- @edges do
+        assert rule(css, ".lvn-safe-area--no-#{edge}") =~ ~r/^\s*padding-#{edge}:\s*0;\s*$/, edge
+      end
+    end
+
+    test "an enabled edge sets --lvn-safe-inset-<edge> to 0px below it, so nesting pads once",
+         %{css: css} do
+      for edge <- @edges do
+        body = rule(css, ".lvn-safe-area:not(.lvn-safe-area--no-#{edge}) > *")
+        assert body =~ ~r/^\s*--lvn-safe-inset-#{edge}:\s*0px;\s*$/, edge
+      end
+    end
+
+    test "the adaptive wrappers only keep their width inside the parent (1.4.10)", %{css: css} do
+      for selector <- [".lvn-adaptive", ".lvn-adaptive-layout"] do
+        body = rule(css, selector)
+        assert body =~ ~r/min-width:\s*0;/, selector
+        assert body =~ ~r/max-width:\s*100%;/, selector
+      end
+    end
+
+    test "no rule colors, clips, hides, reorders or outlines (1.4.1, 1.4.3, 1.4.11, 2.4.3, 2.4.7)",
+         %{css: css} do
+      rules = adaptive_rules(css)
+      assert rules != []
+
+      for {selector, body} <- rules do
+        refute body =~ ~r/(^|[\s;])color\s*:/, selector
+        refute body =~ ~r/background/, selector
+        refute body =~ ~r/border-color/, selector
+        refute body =~ ~r/overflow/, selector
+        refute body =~ ~r/visibility\s*:/, selector
+        refute body =~ ~r/(^|[\s;])display\s*:/, selector
+        refute body =~ ~r/display:\s*none/, selector
+        refute body =~ ~r/(^|[\s;])order\s*:/, selector
+        refute body =~ ~r/outline/, selector
+        refute body =~ ~r/z-index/, selector
+      end
+    end
+
+    test "the only px in these rules is 0px (1.4.4)", %{css: css} do
+      for {selector, body} <- adaptive_rules(css) do
+        for [value] <- Regex.scan(~r/([\d.]+)\s*px\b/, body, capture: :all_but_first) do
+          assert value == "0", selector
+        end
+      end
+    end
+  end
 end

@@ -186,6 +186,69 @@ defmodule LiveViewNative.UI.WidgetTest do
       assert summary(single_error(tree)) == {[0], :id, :duplicate_id}
     end
 
+    # Ids across the layouts of one Adaptive (docs/adr/R-093.md, D3).
+    defp layouts(id, children) do
+      Widget.new("Adaptive", [id: id], Enum.map(children, &Widget.new("AdaptiveLayout", [], &1)))
+    end
+
+    test "the same id in two layouts of one Adaptive is valid" do
+      tree =
+        layouts("main", [
+          [Widget.new("Button", id: "save", label: "Save")],
+          [Widget.new("Column", [], [Widget.new("Button", id: "save", label: "Save")])]
+        ])
+
+      assert Widget.validate(tree) == {:ok, tree}
+    end
+
+    test "the same id twice in one layout is :duplicate_id" do
+      tree =
+        layouts("main", [
+          [
+            Widget.new("Column", [], [
+              Widget.new("Text", id: "save"),
+              Widget.new("Text", id: "save")
+            ])
+          ],
+          [Widget.new("Text", id: "save")]
+        ])
+
+      assert summary(single_error(tree)) == {[0, 0, 1], :id, :duplicate_id}
+    end
+
+    test "an id inside a layout and outside the Adaptive is :duplicate_id" do
+      after_adaptive =
+        Widget.new("Column", [], [
+          layouts("main", [[Widget.new("Text", id: "x")], [Widget.new("Text", id: "x")]]),
+          Widget.new("Text", id: "x")
+        ])
+
+      assert summary(single_error(after_adaptive)) == {[1], :id, :duplicate_id}
+
+      before_adaptive =
+        Widget.new("Column", [], [
+          Widget.new("Text", id: "x"),
+          layouts("main", [[Widget.new("Text", id: "x")], [Widget.new("Text", id: "y")]])
+        ])
+
+      assert summary(single_error(before_adaptive)) == {[1, 0, 0], :id, :duplicate_id}
+    end
+
+    test "the same id in two different Adaptives is :duplicate_id" do
+      tree =
+        Widget.new("Column", [], [
+          layouts("one", [[Widget.new("Text", id: "x")]]),
+          layouts("two", [[Widget.new("Text", id: "x")]])
+        ])
+
+      assert summary(single_error(tree)) == {[1, 0, 0], :id, :duplicate_id}
+    end
+
+    test "a layout child may not reuse the Adaptive's own id" do
+      tree = layouts("main", [[Widget.new("Text", id: "main")]])
+      assert summary(single_error(tree)) == {[0, 0], :id, :duplicate_id}
+    end
+
     test ":invalid_props for a list" do
       assert summary(single_error(%Widget{type: "Text", props: [size: 1]})) ==
                {[], :props, :invalid_props}
