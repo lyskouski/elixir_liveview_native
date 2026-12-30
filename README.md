@@ -102,6 +102,7 @@ A broad set of layout, input, navigation and feedback widgets with theming is av
 The same apps, from the same sources, run in a native desktop window with menus and file dialogs. Linux builds and tests run in CI, while Windows and macOS packages are produced and checked by a person.
 
 - [ ] **R-092** One project for all targets: an app declares its name, identifier, version, icon, start screen and permissions once, `mix ui.run` and `mix ui.package` take the platform as an argument and build it from the same sources, and `LiveViewNative.UI.Target` tells the framework which platform is running, with `examples/counter` and `examples/screens` moved to this layout without changes to their screens
+- [ ] **R-095** Hot reload: in development, saving a file recompiles only what changed and updates the open screen in about a second without losing its state (values, current screen, back history, focus and scroll position), as in Flutter, a compile error is shown over the screen and disappears once it is fixed, `mix ui.run` offers `r` to reload and `R` to restart with fresh state, and it is never part of a release build, with tests on the Web for a changed widget, changed event code, a compile error and a change that needs a restart
 - [ ] **R-038** Local desktop runtime: `LiveViewNative.UI.Desktop` starts the app endpoint on a random loopback port with a per-launch secret token, and requests without the token are rejected in tests
 - [ ] **R-039** Window backend: a `Window` module opens a `:wx` WebView window (title, size, min size, resizable) behind a behaviour, tested with a mock backend and skipped when `:wx` is missing
 - [ ] **R-040** Desktop services: native menus, tray icon, open/save file dialogs and notifications exposed as commands from screens, tested through the mock backend
@@ -163,7 +164,8 @@ A developer can generate a new cross-platform app and its screens from Mix tasks
 
 - [ ] **R-053** Project generator: `mix ui.new my_app` creates one project with one screen that runs on the Web, desktop and mobile from the same sources, and passing tests, verified by a test that generates and compiles a project
 - [ ] **R-054** Screen generator: `mix ui.gen.screen Settings` adds a screen module, registers it in the ScreenManager and adds a test, verified by generator tests
-- [ ] **R-055** Desktop live reload: code changes reload the open desktop window in dev, tested through the mock window backend
+- [ ] **R-055** Hot reload on desktop: the hot reload from R-095, with the same state kept, works in the open desktop window on Linux, Windows and macOS, tested through the mock window backend
+- [ ] **R-096** Hot reload on mobile: a debug build on an emulator, a simulator or a phone on the same network connects to the developer's computer with a one-time code and gets the hot reload from R-095, while release builds contain no such connection, tested with the mock shell and in the Android emulator
 - [ ] **R-056** Guides: getting started, screen management, component catalog and per-platform setup guides build with `mix docs` without warnings
 - [ ] **R-057** README update: the README describes the new framework and links the guides, while the legacy LiveView Native usage stays documented in a separate guide
 - [ ] **R-058** Hex release: publish the package and the generator archive to Hex (needs a person)
