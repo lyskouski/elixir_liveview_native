@@ -76,7 +76,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-027** Choice inputs: `Slider`, `Dropdown` and `DatePicker`, with event tests
 - [ ] **R-028** Forms: a `Form` widget bound to an `Ecto.Changeset`-compatible map shows field errors and blocks submit while invalid, with tests
 - [ ] **R-029** Theming: a `Theme` with color, typography and spacing tokens, light and dark variants, and inheritance down the tree, emitted as CSS variables by the HTML renderer, with tests
 - [ ] **R-030** App structure widgets: `Scaffold`, `AppBar`, `BottomNavigationBar`, `Drawer` and `TabBar` that drive a ScreenManager, with navigation tests
