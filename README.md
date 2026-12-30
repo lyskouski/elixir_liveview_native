@@ -99,7 +99,7 @@ A broad set of layout, input, navigation and feedback widgets with theming is av
 
 ### Phase 5: Desktop (Linux, Windows, macOS)
 
-The same apps, from the same sources, run in a native desktop window with menus and file dialogs. Linux builds and tests run in CI, while Windows and macOS packages are produced and checked by a person.
+The same apps, from the same sources, run in a native desktop window with menus and file dialogs. CI builds and starts the packages for Linux, Windows and macOS, and CI sends them to the Snap Store, the Microsoft Store and the Mac App Store. Flathub is prepared by CI and submitted by a person.
 
 - [ ] **R-092** One project for all targets: an app declares its name, identifier, version, icon, start screen and permissions once, `mix ui.run` and `mix ui.package` take the platform as an argument and build it from the same sources, and `LiveViewNative.UI.Target` tells the framework which platform is running, with `examples/counter` and `examples/screens` moved to this layout without changes to their screens
 - [ ] **R-095** Hot reload: in development, saving a file recompiles only what changed and updates the open screen in about a second without losing its state (values, current screen, back history, focus and scroll position), as in Flutter, a compile error is shown over the screen and disappears once it is fixed, `mix ui.run` offers `r` to reload and `R` to restart with fresh state, and it is never part of a release build, with tests on the Web for a changed widget, changed event code, a compile error and a change that needs a restart
@@ -111,6 +111,11 @@ The same apps, from the same sources, run in a native desktop window with menus 
 - [ ] **R-042** Linux packaging: `mix ui.package linux` builds a self-contained release tarball with a `.desktop` file, verified by a CI job that builds and starts it headless
 - [ ] **R-043** Windows packaging: `mix ui.package windows` builds a release that uses WebView2, verified by a CI job that builds and starts it headless
 - [ ] **R-044** macOS packaging: `mix ui.package macos` builds a signed and notarized `.app` bundle, verified by a CI job that builds and starts it headless
+- [ ] **R-097** Snap Store: `mix ui.package snap` builds a strictly confined snap that a CI job installs and starts headless, and the release pipeline uploads it with `snapcraft upload` to the channel the app chooses, using `SNAPCRAFT_STORE_CREDENTIALS`
+- [ ] **R-100** Microsoft Store: `mix ui.package msix` builds an MSIX package with the app's store identity, icons, version and the Visual C++ runtime, a CI job installs and starts it, and the release pipeline publishes it with the Microsoft Store CLI (`msstore publish`), and reports clearly when an earlier version is still in review
+- [ ] **R-101** Mac App Store: `mix ui.package macos --store` builds a sandboxed, signed `.pkg` with one command, as NativePHP does for iOS, taking the certificates, provisioning profile, team and App Store Connect API key from options or environment variables, checking the profile before the build, raising the build number, and offering validate-only and upload steps that the release pipeline uses, with a CI test that the app and its loopback endpoint work inside the App Sandbox
+- [ ] **R-098** Offline source build for Flatpak: `mix ui.sources` lists every dependency, Elixir and Erlang/OTP with public URLs and checksums, and a CI job builds `examples/counter` from that list with the network off, as Flathub requires
+- [ ] **R-099** Flathub: a person writes the Flatpak manifest and opens the submission, because Flathub does not accept manifests or submissions made with AI, and discloses the AI-generated parts of the framework, after which Flathub's own update checker proposes new versions (needs a person)
 
 ### Phase 6: Mobile (Android, iOS)
 
