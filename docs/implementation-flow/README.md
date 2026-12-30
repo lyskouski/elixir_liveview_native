@@ -29,6 +29,7 @@
 - [R-028: `Form` with changeset field errors, an error summary and a blocked submit while invalid](R-028.md)
 - [R-029: `Theme` tokens with light and dark variants, subtree overrides and CSS variable output](R-029.md)
 - [R-030: app structure widgets `Scaffold`, `AppBar`, `TabBar`, `BottomNavigationBar` and `Drawer` that drive a `ScreenManager`](R-030.md)
+- [R-031: overlay widgets `Dialog`, `BottomSheet`, `Snackbar` and `Tooltip`, opened and closed by the server](R-031.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
 - [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)
