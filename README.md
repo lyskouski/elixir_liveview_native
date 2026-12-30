@@ -4,40 +4,52 @@
 
 ## About
 
-LiveView Native is a platform for building native applications using [Elixir](https://elixir-lang.org/) and [Phoenix LiveView](https://github.com/phoenixframework/phoenix_live_view). It allows a single LiveView to serve both web and non-web clients by transforming platform-specific template code into native UIs:
+LiVieN is a framework for building desktop, mobile and Web apps in [Elixir](https://elixir-lang.org/) from a single code base. You write the screens, logic and tests once, and the framework handles the differences between platforms.
+
+- **Components** for layout, text, images, buttons, inputs and forms, in the spirit of Flutter.
+- **Screens** with navigation, back history, transitions and URLs, in the spirit of Kivy.
+- **Accessibility built in:** every component is made for screen readers and the keyboard, and any action can have a hotkey. The target is WCAG 2.1 level AA.
+- **One library**, based on [Phoenix LiveView](https://github.com/phoenixframework/phoenix_live_view). You write no HTML, CSS or JavaScript for your screens.
+
+A complete screen:
 
 ```elixir
-# lib/my_app_web/live/hello_live.ex
 defmodule MyAppWeb.HelloLive do
   use MyAppWeb, :live_view
-  use MyAppNative, :live_view
-end
+  use LiveViewNative.UI.App, title: "Hello"
 
-# lib/my_app_web/live/hello_live_swiftui.ex
-defmodule MyAppWeb.HelloLive.SwiftUI do
-  use MyAppNative, [:render_component, format: :swiftui]
+  import LiveViewNative.Component, only: [sigil_LVN: 2]
+  alias LiveViewNative.UI.Event
 
-  def render(assigns, %{"target" => "watchos"}) do
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket), do: {:ok, assign(socket, name: "")}
+
+  @impl LiveViewNative.UI.App
+  def widget_tree(assigns) do
     ~LVN"""
-    <VStack>
-      <Text>
-        Hello WatchOS!
-      </Text>
-    </VStack>
+    <Column>
+      <TextField id="name" label="Your name" value={@name} on_change="rename" />
+      <Text id="greeting">Hello, {if @name == "", do: "world", else: @name}!</Text>
+    </Column>
     """
   end
 
-  def render(assigns, _interface) do
-    ~LVN"""
-    <VStack>
-      <Text>
-        Hello SwiftUI!
-      </Text>
-    </VStack>
-    """
-  end
+  @impl Phoenix.LiveView
+  def handle_event("rename", %Event{value: name}, socket), do: {:noreply, assign(socket, name: name)}
 end
 ```
+
+The project is in active development:
+
+| Platform | Status |
+|---|---|
+| Web | Works today |
+| Linux, Windows, macOS | Planned, [phase 5](#phase-5-desktop-linux-windows-macos) |
+| Android, iOS | Planned, [phase 6](#phase-6-mobile-android-ios) |
+
+Desktop and mobile apps will be offline first: Elixir runs inside the app, and a server is optional. The reasons are in the [architecture decision](docs/adr/0001-architecture.md).
+
+LiVieN is built on [LiveView Native](https://github.com/liveview-native/live_view_native) and still includes its original API, which uses a separate template for each platform. New apps do not need it.
 
 <!-- factory:roadmap:start -->
 ## Roadmap
@@ -169,9 +181,23 @@ These assumptions were made by the automated roadmap stage without human input:
 
 ## Getting started
 
-LiVieN is a single library. Add it to a [Phoenix](https://hexdocs.pm/phoenix/up_and_running.html) app and write your UI as components in Elixir. No other LiveView Native packages are needed.
+Apps run on the Web today. You need Elixir 1.15 or newer.
 
-Apps run on the Web today. Desktop and mobile are on the [roadmap](#roadmap).
+### Try an example
+
+```
+$ git clone https://github.com/lyskouski/elixir_liveview_native.git
+$ cd elixir_liveview_native/examples/counter
+$ mix deps.get
+$ mix phx.server
+```
+
+Open [localhost:4000](http://localhost:4000). There are two examples to run and copy from:
+
+- [examples/counter](examples/counter/README.md): one screen with two buttons and hotkeys.
+- [examples/screens](examples/screens/README.md): log in, open a note from a list and go back, with transitions and URLs.
+
+To start your own app, follow the steps below. You add one library to a [Phoenix](https://hexdocs.pm/phoenix/up_and_running.html) app, and no other LiveView Native packages.
 
 ### 1. Create a Phoenix app
 
@@ -198,7 +224,7 @@ end
 
 Then run `mix deps.get`.
 
-### 3. Add the styles and hotkeys
+### 3. Add the styles and browser hooks
 
 Serve the stylesheet in `lib/my_app_web/endpoint.ex`, above the existing `plug Plug.Static`:
 
@@ -221,7 +247,7 @@ To let `SafeArea` see a phone's notch and system bars, add `viewport-fit=cover` 
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 ```
 
-Register the browser hooks in `assets/js/app.js`. `LvnUiHooks` holds three: `LvnHotkeys` for hotkeys, `LvnScreen`, which moves focus when screens switch, and `LvnEnvironment`, which reports the window's width class and input type so `Adaptive` can pick a layout. Add the import, and add `hooks` to the existing `LiveSocket` options:
+Register the browser hooks in `assets/js/app.js`. They handle hotkeys, move the focus when screens switch, and report the window size so that a layout can adapt. Add the import, and add `hooks` to the existing `LiveSocket` options:
 
 ```javascript
 import {Hooks as LvnUiHooks} from "../../deps/live_view_native/priv/static/live_view_native_ui.js"
@@ -280,10 +306,25 @@ $ mix phx.server
 
 Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one".
 
-The available components are `Column`, `Row`, `Text` and `Button`, and the box layout widgets `Container`, `Padding`, `Center`, `Align`, `SizedBox`, `Spacer`, `Expanded` and `Flexible`, and the stack layout widgets `Stack`, `Positioned` and `Wrap`, and the scrolling widgets `ScrollView` and `ListView` (whose items can come from a LiveView stream), and the grid widget `GridView` (a fixed number of columns, or as many columns as fit), and the adaptive widgets `Adaptive` with `AdaptiveLayout` (one layout per width class and input type) and `SafeArea` (padding clear of notches and system bars), and the content widgets `RichText` with `Span` (one paragraph with bold, italic or monospace runs), `Image` (from the app's static files or an `http(s)` URL, with a text alternative or marked decorative) and `Icon` (one of the bundled icons), and the buttons `ElevatedButton`, `TextButton`, `OutlinedButton`, `IconButton` (an icon with a label for screen readers) and `FloatingActionButton` (a screen's main action, icon only or extended with its label). `Text` takes a named `style`, a `weight`, `italic` and `align`. See the [implementation notes](docs/implementation-flow/README.md) for events, hotkeys, accessibility and test helpers.
+### Components
 
-**Examples:** a complete counter app you can run and copy is in [examples/counter](examples/counter/README.md). A multi-screen app (log in, open a note from a list, go back, with transitions, URLs, hotkeys and screen reader support) is in [examples/screens](examples/screens/README.md).
+| Group | Components |
+|---|---|
+| Layout | `Column`, `Row`, `Container`, `Padding`, `Center`, `Align`, `SizedBox`, `Spacer`, `Expanded`, `Flexible`, `Stack`, `Positioned`, `Wrap` |
+| Lists and grids | `ScrollView`, `ListView`, `GridView` |
+| Phone, tablet and desktop sizes | `Adaptive` with `AdaptiveLayout`, `SafeArea` |
+| Text and media | `Text`, `RichText` with `Span`, `Image`, `Icon` |
+| Buttons | `Button`, `ElevatedButton`, `TextButton`, `OutlinedButton`, `IconButton`, `FloatingActionButton` |
+| Inputs | `TextField`, `Checkbox`, `Switch`, `Radio`, `Slider`, `Dropdown` with `DropdownItem`, `DatePicker` |
+| Forms | `Form`, which shows field errors and blocks submitting while they remain |
 
+### Next steps
+
+- [Events](docs/implementation-flow/R-009.md): react to presses, typing and selections.
+- [Several screens](docs/implementation-flow/R-014.md), their [URLs](docs/implementation-flow/R-017.md) and [transitions](docs/implementation-flow/R-016.md).
+- [Hotkeys](docs/implementation-flow/R-061.md) and [accessibility checks](docs/implementation-flow/R-062.md).
+- [Tests](docs/implementation-flow/R-010.md): find, tap and fill in components by their id.
+- [All implementation notes](docs/implementation-flow/README.md).
 
 ## Support (Sponsorship)
 
