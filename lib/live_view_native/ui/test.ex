@@ -258,19 +258,9 @@ defmodule LiveViewNative.UI.Test do
   @accessibility_keys [:role, :name, :value, :state, :description]
 
   # The checks of `assert_accessible/2` (docs/adr/R-062.md). This is policy
-  # kept by hand: a new role or event (R-034 gestures) must be added here.
-  @interactive_roles [
-    :button,
-    :link,
-    :checkbox,
-    :radio,
-    :switch,
-    :slider,
-    :textbox,
-    :combobox,
-    :tab,
-    :menuitem
-  ]
+  # kept by hand: a new role or event must be added here. The control roles
+  # are shared with the `GestureDetector` child rule (docs/adr/R-034.md, D3).
+  @interactive_roles WidgetDef.interactive_roles()
 
   # The (event, role) pairs a keyboard can trigger on every platform: Enter
   # or Space for a press, arrow keys or typing for a change, Enter in a
@@ -290,7 +280,11 @@ defmodule LiveViewNative.UI.Test do
     # is a native button, and Escape sends `on_dismiss`.
     on_result: [:dialog],
     on_dismiss: [:dialog, :status, :tooltip],
-    on_action: [:status]
+    on_action: [:status],
+    # A `GestureDetector`'s tap surface is a button: Enter and Space send
+    # `on_tap` (docs/adr/R-034.md). Its other gestures are part events,
+    # each pressed through its own native part button.
+    on_tap: [:button]
   }
 
   # Roles whose accessible name is checked when the definition declares a
@@ -380,6 +374,10 @@ defmodule LiveViewNative.UI.Test do
   an `AnimatedOpacity` with `opacity: 0`), which the app would reject as
   `:inert` (`docs/adr/R-033.md`).
 
+  A widget whose definition declares `:on_tap` and not `:on_press`, such as
+  a `LiveViewNative.UI.Widgets.GestureDetector`, is pressed through
+  `:on_tap` instead, with the same checks (`docs/adr/R-034.md`, D6).
+
   Otherwise it clicks the rendered element that carries the widget's
   `on_press` wiring (`[phx-value-lvn_widget="<id>"][phx-value-lvn_event="on_press"]`)
   with `Phoenix.LiveViewTest.render_click/1`, so the rendered wiring is
@@ -399,9 +397,10 @@ defmodule LiveViewNative.UI.Test do
     {view, module, tree} = view_target!(view, "tap/2")
     widget = fetch_widget!(tree, id, "tap/2")
     definition = definition(module, widget.type)
+    event = tap_event(definition)
 
-    unless bound?(widget, definition, :on_press) do
-      fail!("tap/2: widget #{inspect(id)} (#{widget.type}) has no bound on_press")
+    unless bound?(widget, definition, event) do
+      fail!("tap/2: widget #{inspect(id)} (#{widget.type}) has no bound #{event}")
     end
 
     if disabled?(widget, definition) do
@@ -417,11 +416,20 @@ defmodule LiveViewNative.UI.Test do
 
     view
     |> Phoenix.LiveViewTest.element(
-      ~s([phx-value-lvn_widget="#{escape(id)}"][phx-value-lvn_event="on_press"])
+      ~s([phx-value-lvn_widget="#{escape(id)}"][phx-value-lvn_event="#{event}"])
     )
     |> Phoenix.LiveViewTest.render_click()
     |> result(view)
   end
+
+  # The event `tap/2` sends: `:on_tap` for a widget that declares it and
+  # not `:on_press`, such as a `GestureDetector` (docs/adr/R-034.md, D6),
+  # else `:on_press`.
+  defp tap_event(%{events: events})
+       when is_map_key(events, :on_tap) and not is_map_key(events, :on_press),
+       do: :on_tap
+
+  defp tap_event(_definition), do: :on_press
 
   @doc """
   Selects the item `item_id` of the `ListView` `list_id`, the way a
@@ -957,8 +965,10 @@ defmodule LiveViewNative.UI.Test do
 
   Raises `ExUnit.AssertionError`, without sending anything, when no widget
   has `id`, when its definition declares no `:on_delete` event with a
-  `part:` button, when the tree does not bind `:on_delete`, or when the
-  widget or its remove button is disabled.
+  `part:` button, when the tree does not bind `:on_delete`, when the
+  widget or its remove button is disabled, or when the widget is behind an
+  open modal or inside content hidden from assistive technology, which
+  the app would reject as `:inert` (`docs/adr/R-034.md`, D6).
 
   Otherwise it clicks the rendered remove button with
   `Phoenix.LiveViewTest.render_click/1`, so `handle_event/3` receives
@@ -972,28 +982,118 @@ defmodule LiveViewNative.UI.Test do
   """
   @spec remove(%Phoenix.LiveViewTest.View{}, String.t()) ::
           %Phoenix.LiveViewTest.View{} | redirect()
-  def remove(view, id) do
-    {view, module, tree} = view_target!(view, "remove/2")
-    widget = fetch_widget!(tree, id, "remove/2")
+  def remove(view, id), do: press_part(view, id, :on_delete, "remove/2", "remove button")
+
+  @doc """
+  Double taps the `LiveViewNative.UI.Widgets.GestureDetector` with `id` by
+  pressing its double tap button, the single-pointer and keyboard
+  alternative of the gesture (`docs/adr/R-034.md`, D6).
+
+  `handle_event/3` receives `%LiveViewNative.UI.Event{event:
+  :on_double_tap, widget_id: id, value: nil}`, as for a double tap on the
+  surface. The checks, the failures and the result are those of
+  `remove/2`, for the `:on_double_tap` part.
+
+      view
+      |> double_tap("message-7")
+      |> assert_accessible()
+  """
+  @spec double_tap(%Phoenix.LiveViewTest.View{}, String.t()) ::
+          %Phoenix.LiveViewTest.View{} | redirect()
+  def double_tap(view, id),
+    do: press_part(view, id, :on_double_tap, "double_tap/2", "double tap button")
+
+  @doc """
+  Long presses the `LiveViewNative.UI.Widgets.GestureDetector` with `id`
+  by pressing its long press button (`docs/adr/R-034.md`, D6).
+
+  `handle_event/3` receives `%LiveViewNative.UI.Event{event:
+  :on_long_press, widget_id: id, value: nil}`. The checks, the failures and
+  the result are those of `remove/2`, for the `:on_long_press` part.
+  """
+  @spec long_press(%Phoenix.LiveViewTest.View{}, String.t()) ::
+          %Phoenix.LiveViewTest.View{} | redirect()
+  def long_press(view, id),
+    do: press_part(view, id, :on_long_press, "long_press/2", "long press button")
+
+  @doc """
+  Swipes the `LiveViewNative.UI.Widgets.GestureDetector` with `id` in
+  `direction` (`:left`, `:right`, `:up` or `:down`) by pressing that
+  swipe's button (`docs/adr/R-034.md`, D6).
+
+  `handle_event/3` receives `%LiveViewNative.UI.Event{event:
+  :on_swipe_<direction>, widget_id: id, value: nil}`. The checks, the
+  failures and the result are those of `remove/2`, for that part. Raises
+  `ArgumentError` for any other `direction`, before anything else.
+
+      view
+      |> swipe("message-7", :left)
+      |> assert_accessible()
+  """
+  @spec swipe(%Phoenix.LiveViewTest.View{}, String.t(), :left | :right | :up | :down) ::
+          %Phoenix.LiveViewTest.View{} | redirect()
+  def swipe(view, id, direction) do
+    event =
+      case direction do
+        :left ->
+          :on_swipe_left
+
+        :right ->
+          :on_swipe_right
+
+        :up ->
+          :on_swipe_up
+
+        :down ->
+          :on_swipe_down
+
+        other ->
+          raise ArgumentError,
+                "swipe/3: direction must be :left, :right, :up or :down, got: #{inspect(other)}"
+      end
+
+    press_part(view, id, event, "swipe/3", "swipe #{direction} button")
+  end
+
+  # Clicks the part button that sends `event` for the widget with `id`
+  # (docs/adr/R-032.md, D6, and docs/adr/R-034.md, D6), after the checks
+  # every part helper shares. Fails without sending anything when the
+  # definition declares no part for `event`, the event is unbound, the
+  # widget or the part is disabled, the widget is behind an open modal, or
+  # it is inside content hidden from assistive technology.
+  defp press_part(view, id, event, fun, what) do
+    {view, module, tree} = view_target!(view, fun)
+    widget = fetch_widget!(tree, id, fun)
     definition = definition(module, widget.type)
 
     spec =
       case definition do
-        %{events: %{on_delete: %{part: %{}} = spec}} -> spec
-        _other -> fail!("remove/2: #{widget.type} #{inspect(id)} has no remove button")
+        %{events: %{^event => %{part: %{}} = spec}} -> spec
+        _other -> fail!("#{fun}: #{widget.type} #{inspect(id)} has no #{what}")
       end
 
-    unless bound?(widget, definition, :on_delete) do
-      fail!("remove/2: #{widget.type} #{inspect(id)} has no bound on_delete")
+    unless bound?(widget, definition, event) do
+      fail!("#{fun}: #{widget.type} #{inspect(id)} has no bound #{event}")
     end
 
     if disabled?(widget, definition) or Display.part_disabled?(widget, spec) do
-      fail!("remove/2: the remove button of #{widget.type} #{inspect(id)} is disabled")
+      fail!("#{fun}: the #{what} of #{widget.type} #{inspect(id)} is disabled")
+    end
+
+    if Overlay.check_event(tree, id) == {:error, :inert} do
+      fail!("#{fun}: #{widget.type} #{inspect(id)} is behind an open Dialog or BottomSheet")
+    end
+
+    if WidgetDef.hidden_in_tree?(tree, id, module.__lvn_ui_app__().widgets) do
+      fail!(
+        "#{fun}: #{widget.type} #{inspect(id)} is inside content hidden from assistive " <>
+          "technology (for example an AnimatedOpacity with opacity: 0), so it cannot be pressed"
+      )
     end
 
     view
     |> Phoenix.LiveViewTest.element(
-      ~s(button[phx-value-lvn_widget="#{escape(id)}"][phx-value-lvn_event="on_delete"])
+      ~s(button[phx-value-lvn_widget="#{escape(id)}"][phx-value-lvn_event="#{event}"])
     )
     |> Phoenix.LiveViewTest.render_click()
     |> result(view)
@@ -1846,13 +1946,13 @@ defmodule LiveViewNative.UI.Test do
   defp hotkey_problems(_tree, _index, nil), do: []
 
   defp hotkey_problems(tree, index, %Keymap{} = keymap) do
-    shared_action_problems(tree, keymap) ++ platform_problems(tree, index, keymap)
+    shared_action_problems(tree, index, keymap) ++ platform_problems(tree, index, keymap)
   end
 
   # Two or more widgets that name the same keymap action.
-  defp shared_action_problems(tree, keymap) do
+  defp shared_action_problems(tree, index, keymap) do
     tree
-    |> action_users([], [])
+    |> action_users(index, [], [])
     |> Enum.reverse()
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Enum.filter(fn {action, users} ->
@@ -1868,11 +1968,28 @@ defmodule LiveViewNative.UI.Test do
     end)
   end
 
-  # The `action` of a widget and the `delete_action` of a `Chip`
-  # (docs/adr/R-032.md, D5).
-  defp action_users(%Widget{id: id, props: props, children: children}, path, acc) do
+  # The `action` of a widget and every part action its definition declares,
+  # for example the `delete_action` of a `Chip` (docs/adr/R-032.md, D5) or
+  # the `<g>_action` of a `GestureDetector` (docs/adr/R-034.md, D6).
+  # `delete_action` is always read, as before, for a type without a
+  # definition.
+  defp action_users(
+         %Widget{id: id, type: type, props: props, children: children},
+         index,
+         path,
+         acc
+       ) do
+    parts =
+      case Map.get(index, type) do
+        %{events: events} ->
+          for {_event, action, _disabled} <- Display.part_specs(events), action != nil, do: action
+
+        _none ->
+          []
+      end
+
     acc =
-      Enum.reduce([:action, :delete_action], acc, fn key, acc ->
+      Enum.reduce(Enum.uniq([:action, :delete_action | parts]), acc, fn key, acc ->
         case is_map(props) && Map.get(props, key) do
           action when is_binary(action) -> [{action, location(id, path)} | acc]
           _other -> acc
@@ -1881,10 +1998,10 @@ defmodule LiveViewNative.UI.Test do
 
     children
     |> Enum.with_index()
-    |> Enum.reduce(acc, fn {child, i}, acc -> action_users(child, path ++ [i], acc) end)
+    |> Enum.reduce(acc, fn {child, i}, acc -> action_users(child, index, path ++ [i], acc) end)
   end
 
-  defp action_users(_text, _path, acc), do: acc
+  defp action_users(_text, _index, _path, acc), do: acc
 
   defp platform_problems(tree, index, keymap) do
     text_input? = has_role?(tree, index, @text_input_roles)

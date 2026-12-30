@@ -250,7 +250,193 @@ defmodule LiveViewNative.UI.Display do
     end
   end
 
+  @doc """
+  Returns the part events of a definition's `:events` map in sorted order,
+  each as `{event, action_prop, disabled_prop}` (`docs/adr/R-034.md`, D5).
+  `action_prop` and `disabled_prop` are `nil` when the part declares none.
+
+  `LiveViewNative.UI.HTMLRenderer`, `LiveViewNative.UI.App` and
+  `LiveViewNative.UI.Test` read every part through it, so a new widget with
+  `part:` events needs no type-specific code there.
+
+      iex> alias LiveViewNative.UI.Display
+      iex> Display.part_specs(LiveViewNative.UI.Widgets.Chip.__widget_def__().events)
+      [{:on_delete, :delete_action, :delete_disabled}]
+      iex> Display.part_specs(LiveViewNative.UI.Widgets.Button.__widget_def__().events)
+      []
+
+  """
+  @spec part_specs(map()) :: [{atom(), atom() | nil, atom() | nil}]
+  def part_specs(events) when is_map(events) do
+    for {event, %{part: %{} = part}} <- Enum.sort(events) do
+      disabled =
+        case Map.get(part, :disabled) do
+          {:prop, prop} -> prop
+          _none -> nil
+        end
+
+      {event, Map.get(part, :action), disabled}
+    end
+  end
+
+  @gesture_parts [
+    :on_double_tap,
+    :on_long_press,
+    :on_swipe_down,
+    :on_swipe_left,
+    :on_swipe_right,
+    :on_swipe_up
+  ]
+
+  @doc """
+  Returns the events of a `GestureDetector` that are bound and enabled, in
+  the order of the Web's `data-lvn-gestures`: `:on_tap` first, then the
+  other gestures in sorted order (`docs/adr/R-034.md`, D5). A disabled
+  detector has none, and a gesture whose `<g>_disabled` is `true` is left
+  out.
+
+      iex> alias LiveViewNative.UI.{Display, Widget}
+      iex> row = Widget.new("GestureDetector", [id: "row", label: "Ada", swipe_left_label: "Archive", swipe_right_label: "Pin", swipe_right_disabled: true, events: [on_swipe_left: "archive", on_tap: "open", on_swipe_right: "pin"]], [Widget.new("Text", text: "Ada")])
+      iex> Display.gesture_events(row)
+      [:on_tap, :on_swipe_left]
+      iex> Display.gesture_events(%{row | props: Map.put(row.props, :disabled, true)})
+      []
+
+  """
+  @spec gesture_events(Widget.t()) :: [atom()]
+  def gesture_events(%Widget{props: props, events: events}) when is_map(events) do
+    if Map.get(props, :disabled) == true do
+      []
+    else
+      for event <- [:on_tap | @gesture_parts],
+          is_map_key(events, event),
+          Map.get(props, gesture_prop(event, "disabled")) != true,
+          do: event
+    end
+  end
+
+  def gesture_events(_widget), do: []
+
+  # `:double_tap_label` for `(:on_double_tap, "label")`, and so on. Only
+  # called with the declared gesture events, so the atoms exist.
+  defp gesture_prop(:on_tap, _suffix), do: nil
+
+  defp gesture_prop(event, suffix) do
+    "on_" <> gesture = Atom.to_string(event)
+    String.to_existing_atom(gesture <> "_" <> suffix)
+  end
+
   # Structure rules (docs/adr/R-032.md, D3)
+
+  @doc false
+  # The structure rules of a `GestureDetector` (docs/adr/R-034.md, D3):
+  # `:invalid_child` unless it has exactly one widget child with no control
+  # in its subtree; `:missing_required_prop` for a bound gesture without
+  # its `<g>_label`; `:state_without_event` for `<g>_disabled: true` on an
+  # unbound gesture.
+  @spec __gesture_detector_errors__(Widget.t(), WidgetDef.structure_context()) ::
+          [WidgetDef.error()]
+  def __gesture_detector_errors__(%Widget{props: props, events: events} = widget, ctx) do
+    events = if is_map(events), do: events, else: %{}
+
+    child =
+      case gesture_child_problem(widget, ctx) do
+        nil ->
+          []
+
+        problem ->
+          [
+            error(
+              ctx.path,
+              :children,
+              :invalid_child,
+              nil,
+              "a GestureDetector makes one widget react to gestures, but #{problem}"
+            )
+          ]
+      end
+
+    labels =
+      for event <- @gesture_parts,
+          is_map_key(events, event),
+          label = gesture_prop(event, "label"),
+          is_nil(props[label]) do
+        "on_" <> gesture = Atom.to_string(event)
+
+        error(
+          ctx.path,
+          :props,
+          :missing_required_prop,
+          label,
+          "a GestureDetector that binds #{event} needs #{inspect(label)}, because the " <>
+            "#{String.replace(gesture, "_", " ")} button needs a name; write what it does, " <>
+            "for example \"Archive message\", so it can be translated"
+        )
+      end
+
+    states =
+      for event <- @gesture_parts,
+          not is_map_key(events, event),
+          disabled = gesture_prop(event, "disabled"),
+          props[disabled] == true do
+        state_error(
+          ctx.path,
+          disabled,
+          "a GestureDetector's #{inspect(disabled)} turns off #{event}, which is not bound; " <>
+            "bind #{event} or remove #{inspect(disabled)}"
+        )
+      end
+
+    child ++ labels ++ states
+  end
+
+  defp gesture_child_problem(%Widget{children: children}, ctx) do
+    case children do
+      [%Widget{} = child] ->
+        case control_in(child, ctx.definitions, [0]) do
+          nil ->
+            nil
+
+          {type, path} ->
+            where =
+              if path == [0], do: "its child", else: "the widget at child path #{inspect(path)}"
+
+            "#{where} is #{article(type)} #{type}, a control; a control inside the gesture " <>
+              "surface cannot be reached by keyboard or screen reader, so move it out and " <>
+              "use a gesture or its button instead"
+        end
+
+      [text] when is_binary(text) ->
+        "its child is text; wrap it in a Text widget"
+
+      other ->
+        "it has #{length(other)} children; give it exactly one, the surface the gestures " <>
+          "act on, for example a Container"
+    end
+  end
+
+  # The type and path (relative to the detector) of the first control in
+  # `widget`'s subtree in pre-order: a widget whose instance role is
+  # interactive, or that binds any event. `nil` when there is none.
+  defp control_in(%Widget{type: type, events: events, children: children} = widget, defs, path) do
+    role =
+      case Map.get(defs, type) do
+        %{} = definition -> WidgetDef.role(definition, widget)
+        nil -> nil
+      end
+
+    bound? = is_map(events) and map_size(events) > 0
+
+    if bound? or role in WidgetDef.interactive_roles() do
+      {type, path}
+    else
+      (children || [])
+      |> Enum.with_index()
+      |> Enum.find_value(fn {child, i} -> control_in(child, defs, path ++ [i]) end)
+    end
+  end
+
+  defp control_in(_text, _defs, _path), do: nil
 
   @doc false
   # `:children_not_allowed` when `widget` has any child.

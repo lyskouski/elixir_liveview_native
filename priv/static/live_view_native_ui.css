@@ -2394,3 +2394,88 @@
   outline: 2px solid var(--lvn-color-focus);
   outline-offset: -2px;
 }
+
+/*
+ * Gestures (R-034, docs/adr/R-034.md, D8): a GestureDetector is its surface
+ * (the child the gestures act on) and a row of visible buttons, one per
+ * gesture other than tap (WCAG 2.5.1). The surface gives the browser only the
+ * touch axes that have a bound swipe, so the page still scrolls along the
+ * other one, and pinch zoom always stays on (1.4.4). Colors only from
+ * --lvn-color-*; nothing moves.
+ */
+.lvn-gesture-detector {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-inline-size: 100%;
+}
+
+.lvn-gesture-detector__surface {
+  border-radius: 0.25rem;
+}
+
+.lvn-gesture-detector__surface[role="button"] {
+  cursor: pointer;
+}
+
+.lvn-gesture-detector__surface--pan-y {
+  touch-action: pan-y pinch-zoom;
+}
+
+.lvn-gesture-detector__surface--pan-x {
+  touch-action: pan-x pinch-zoom;
+}
+
+.lvn-gesture-detector__surface--pinch-zoom {
+  touch-action: pinch-zoom;
+}
+
+.lvn-gesture-detector__surface--manipulation {
+  touch-action: manipulation;
+}
+
+.lvn-gesture-detector__surface--long-press {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.lvn-gesture-detector--disabled .lvn-gesture-detector__surface {
+  cursor: not-allowed;
+}
+
+.lvn-gesture-detector__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.lvn-gesture-detector__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 2.75rem;
+  min-inline-size: 2.75rem;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  padding: 0.5em 1em;
+  font: inherit;
+  text-align: start;
+  color: var(--lvn-color-text);
+  background-color: var(--lvn-color-background);
+  border: 1px solid var(--lvn-color-border);
+  border-radius: 0.25rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.lvn-gesture-detector__action:disabled {
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+.lvn-gesture-detector__surface:focus-visible,
+.lvn-gesture-detector__action:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}

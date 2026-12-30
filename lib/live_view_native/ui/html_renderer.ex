@@ -85,6 +85,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `AnimatedContainer` | `<div class="lvn-container lvn-animated lvn-animated--<curve>" style="--lvn-animation-duration:<n>ms">…child…</div>` | as `Container`: `color: c` → class `lvn-container--<c>` before `lvn-animated`, and the size custom properties before `--lvn-animation-duration`; `curve` → `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out` (`_` as `-`) |
   | `AnimatedOpacity` | `<div class="lvn-animated-opacity lvn-animated lvn-animated--<curve>" style="--lvn-opacity:<v>;--lvn-animation-duration:<n>ms">…child…</div>` | hidden (`opacity: 0` or `decorative: true`, `WidgetDef.hidden?/2`) → `aria-hidden="true" inert` before `style` |
   | `AnimatedSwitcher` | `<div id="<id>" class="lvn-animated-switcher" phx-hook="LvnSwitcher" tabindex="-1" data-lvn-child="<child id>" style="--lvn-animation-duration:<n>ms"><div id="<id>--<child id>" class="lvn-animated-switcher__child lvn-animated lvn-animated--<curve>">…child…</div></div>` | a new child `id` gives a new wrapper `id`, so LiveView inserts a new element, which fades in; the switcher needs an `id` (`:missing_id`) |
+  | `GestureDetector` | `<div id="<id>" class="lvn-gesture-detector" phx-hook="LvnGesture" data-lvn-gestures="<bound and enabled events>" data-lvn-on-<event>="<handler>"…><div class="lvn-gesture-detector__surface" role="group" aria-label="<label>">…child…</div>[<div class="lvn-gesture-detector__actions">…one button per bound non-tap gesture…</div>]</div>` | bound `on_tap` → the surface is `role="button" tabindex="0" aria-label="<label>"` with `aria-keyshortcuts` and the `<kbd>` hint after the child for `action`, and `phx-click=… phx-value-lvn_event="on_tap"`; each bound part event (`on_double_tap`, `on_long_press`, `on_swipe_down`, `on_swipe_left`, `on_swipe_right`, `on_swipe_up`, in that order) → `<button class="lvn-gesture-detector__action" type="button" data-lvn-gesture="on_<g>" aria-label="<g>_label" phx-click=…><g>_label[hint]</button>` (`data-lvn-gesture` lets the hook find a disabled button, which has no `phx-*`); `disabled: true` → class `lvn-gesture-detector--disabled`, `aria-disabled="true"` and no `tabindex` or `phx-*` on the surface, `disabled` on every button, empty `data-lvn-gestures`; `<g>_disabled: true` → `disabled` on that button and the gesture left out of the `data-` attributes; bound and enabled swipes → surface class `--pan-y` (left/right), `--pan-x` (up/down) or `--pinch-zoom` (both), else `--manipulation` with double tap; `--long-press` with long press; `phx-hook` only with a bound event (`docs/adr/R-034.md`) |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-button--elevated`,
@@ -154,7 +155,16 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-circular-progress__label`, `lvn-animated`, `lvn-animated--linear`,
   `lvn-animated--ease`, `lvn-animated--ease-in`, `lvn-animated--ease-out`,
   `lvn-animated--ease-in-out`, `lvn-animated-opacity`,
-  `lvn-animated-switcher` and `lvn-animated-switcher__child`. `--lvn-progress` is the filled part of a
+  `lvn-animated-switcher`, `lvn-animated-switcher__child`, and the
+  `GestureDetector` classes of `docs/adr/R-034.md`: `lvn-gesture-detector`,
+  `lvn-gesture-detector--disabled`, `lvn-gesture-detector__surface`,
+  `lvn-gesture-detector__surface--pan-x`,
+  `lvn-gesture-detector__surface--pan-y`,
+  `lvn-gesture-detector__surface--pinch-zoom`,
+  `lvn-gesture-detector__surface--manipulation`,
+  `lvn-gesture-detector__surface--long-press`,
+  `lvn-gesture-detector__actions` and `lvn-gesture-detector__action`.
+  `--lvn-progress` is the filled part of a
   progress widget as a unitless percentage (`40` for 40 %), so the same
   value sets the bar's width and the ring's `stroke-dasharray`.
   `--lvn-animation-duration` (milliseconds, with `ms`) and `--lvn-opacity`
@@ -771,7 +781,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `Chip` get the same errors for `action`, and a `Chip` also for
   `delete_action` (`prop: :delete_action`), with
   `:action_without_on_delete` when `on_delete` is not bound
-  (`docs/adr/R-032.md`, D5).
+  (`docs/adr/R-032.md`, D5). A `GestureDetector` gets them for `action` and
+  each `<g>_action` (`prop` is that prop), with `:action_without_event`
+  when the matching event is not bound (`docs/adr/R-034.md`, D4).
   """
   @type action_error :: %{
           required(:path) => Widget.path(),
@@ -780,8 +792,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
             :unknown_action
             | :action_without_on_press
             | :action_without_on_delete
+            | :action_without_event
             | :duplicate_action,
-          required(:prop) => :action | :delete_action,
+          required(:prop) => atom(),
           required(:message) => String.t(),
           optional(:first_path) => Widget.path()
         }
@@ -1204,8 +1217,30 @@ defmodule LiveViewNative.UI.HTMLRenderer do
                     "DialogAction",
                     "Snackbar",
                     "ListTile",
-                    "Chip"
+                    "Chip",
+                    "GestureDetector"
                   ]
+
+  # The events of a `GestureDetector`, each a `phx-click` on the surface
+  # (`on_tap`) or on its part button (docs/adr/R-034.md, D4).
+  @gesture_events [
+    :on_tap,
+    :on_double_tap,
+    :on_long_press,
+    :on_swipe_down,
+    :on_swipe_left,
+    :on_swipe_right,
+    :on_swipe_up
+  ]
+
+  # The core widget types whose definition declares `part:` events, with
+  # those parts (`Display.part_specs/1`). Part actions are checked for
+  # every one of them (docs/adr/R-034.md, D4).
+  @part_types %{
+    "Chip" => Display.part_specs(LiveViewNative.UI.Widgets.Chip.__widget_def__().events),
+    "GestureDetector" =>
+      Display.part_specs(LiveViewNative.UI.Widgets.GestureDetector.__widget_def__().events)
+  }
 
   # The display widgets that are a native button when they bind `on_press`
   # (docs/adr/R-032.md). They are not in `@button_types`, whose `label`
@@ -1247,6 +1282,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
                 |> Map.put({"ListTile", :on_press}, :"phx-click")
                 |> Map.put({"Chip", :on_press}, :"phx-click")
                 |> Map.put({"Chip", :on_delete}, :"phx-click")
+                |> Map.merge(Map.new(@gesture_events, &{{"GestureDetector", &1}, :"phx-click"}))
 
   # The buttons that show only a glyph, named by `aria-label`.
   @icon_button_types ~w(IconButton FloatingActionButton)
@@ -1261,6 +1297,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # `LiveViewNative.UI.App` (docs/adr/R-026.md, D5).
   @spec __action_types__() :: [String.t()]
   def __action_types__, do: @action_types
+
+  @doc false
+  # The core widget types with `part:` events, each with its
+  # `Display.part_specs/1`, shared with `LiveViewNative.UI.App`
+  # (docs/adr/R-034.md, D6).
+  @spec __part_types__() :: %{String.t() => [{atom(), atom() | nil, atom() | nil}]}
+  def __part_types__, do: @part_types
 
   # Box layout rules (docs/adr/R-020.md). The size props of a `Container`,
   # in declaration order, which is also the order of `style` and of
@@ -1883,7 +1926,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     acc = overlay_errors(widget, path, acc)
     acc = label_errors(widget, path, acc)
     {acc, seen} = action_errors(widget, path, {acc, seen}, keymap)
-    {acc, seen} = delete_action_errors(widget, path, {acc, seen}, keymap)
+    {acc, seen} = part_action_errors(widget, path, {acc, seen}, keymap)
     {acc, seen} = radio_errors(widget, path, {acc, seen})
     acc = id_errors(widget, path, ctx, acc)
     acc = box_errors(widget, path, ctx.parent, acc)
@@ -2779,6 +2822,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp noun("Snackbar"), do: "a Snackbar"
   defp noun("ListTile"), do: "a ListTile"
   defp noun("Chip"), do: "a Chip"
+  defp noun("GestureDetector"), do: "a GestureDetector"
   defp noun(type), do: button_noun(type)
 
   # The errors of a `Form`, and of a `TextField` that binds `on_submit`
@@ -3171,6 +3215,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
           [error | acc]
 
+        type == "GestureDetector" and not Map.has_key?(widget.events, :on_tap) ->
+          [action_without_event_error(path, :action, action, :on_tap, "taps the surface") | acc]
+
         type in @toggle_types and not Map.has_key?(widget.events, :on_change) ->
           error = %{
             path: path,
@@ -3212,67 +3259,101 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp action_errors(_widget, _path, state, _keymap), do: state
 
-  # The errors of a `Chip`'s `delete_action` (docs/adr/R-032.md, D5),
-  # prepended to `acc`, in this order: `:unknown_action`,
-  # `:action_without_on_delete`, `:duplicate_action`. It shares `seen` with
-  # every other action, so a chip whose `action` equals its
-  # `delete_action` is a duplicate too.
-  defp delete_action_errors(
-         %Widget{type: "Chip", props: %{delete_action: action}} = widget,
-         path,
-         {acc, seen},
-         keymap
-       )
-       when is_binary(action) do
-    acc =
-      case __resolve_action__(keymap, action) do
-        {:ok, _id} ->
-          acc
+  # The errors of every part action of a widget (a `Chip`'s `delete_action`,
+  # docs/adr/R-032.md, D5, and a `GestureDetector`'s `<g>_action`,
+  # docs/adr/R-034.md, D4), part by part in `Display.part_specs/1` order,
+  # prepended to `acc`, in this order per part: `:unknown_action`,
+  # `:action_without_on_delete` (Chip) or `:action_without_event`,
+  # `:duplicate_action`. It shares `seen` with every other action, so a
+  # widget whose `action` equals one of its part actions is a duplicate too.
+  defp part_action_errors(%Widget{type: type} = widget, path, state, keymap)
+       when is_map_key(@part_types, type) do
+    @part_types
+    |> Map.fetch!(type)
+    |> Enum.reduce(state, fn
+      {event, prop, _disabled}, state when is_atom(prop) and not is_nil(prop) ->
+        part_action_error(widget, path, state, keymap, event, prop)
 
-        :error ->
-          [%{unknown_action_error(path, action, keymap, "a Chip") | prop: :delete_action} | acc]
-      end
+      _no_action, state ->
+        state
+    end)
+  end
 
-    acc =
-      if Map.has_key?(widget.events, :on_delete) do
-        acc
-      else
-        error = %{
-          path: path,
-          field: :props,
-          reason: :action_without_on_delete,
-          prop: :delete_action,
-          message:
-            "a Chip with :delete_action #{inspect(action)} must bind :on_delete, because its " <>
-              "hotkey presses the remove button; add events: [on_delete: \"handler\"] or " <>
-              "remove :delete_action"
-        }
+  defp part_action_errors(_widget, _path, state, _keymap), do: state
 
-        [error | acc]
-      end
+  defp part_action_error(%Widget{type: type} = widget, path, {acc, seen}, keymap, event, prop) do
+    case Map.get(widget.props, prop) do
+      action when is_binary(action) ->
+        noun = noun(type)
 
-    case Map.fetch(seen, action) do
-      {:ok, first_path} ->
-        error = %{
-          path: path,
-          field: :props,
-          reason: :duplicate_action,
-          prop: :delete_action,
-          first_path: first_path,
-          message:
-            "the Chip at #{inspect(path)} names :delete_action #{inspect(action)}, which the " <>
-              "widget at #{inspect(first_path)} already names; a hotkey must trigger exactly " <>
-              "one control, so use another action"
-        }
+        acc =
+          case __resolve_action__(keymap, action) do
+            {:ok, _id} -> acc
+            :error -> [%{unknown_action_error(path, action, keymap, noun) | prop: prop} | acc]
+          end
 
-        {[error | acc], seen}
+        acc =
+          cond do
+            Map.has_key?(widget.events, event) ->
+              acc
 
-      :error ->
-        {acc, Map.put(seen, action, path)}
+            type == "Chip" ->
+              error = %{
+                path: path,
+                field: :props,
+                reason: :action_without_on_delete,
+                prop: prop,
+                message:
+                  "a Chip with :delete_action #{inspect(action)} must bind :on_delete, because " <>
+                    "its hotkey presses the remove button; add events: [on_delete: " <>
+                    "\"handler\"] or remove :delete_action"
+              }
+
+              [error | acc]
+
+            true ->
+              [action_without_event_error(path, prop, action, event, "presses its button") | acc]
+          end
+
+        case Map.fetch(seen, action) do
+          {:ok, first_path} ->
+            error = %{
+              path: path,
+              field: :props,
+              reason: :duplicate_action,
+              prop: prop,
+              first_path: first_path,
+              message:
+                "the #{type} at #{inspect(path)} names #{inspect(prop)} #{inspect(action)}, " <>
+                  "which the widget at #{inspect(first_path)} already names; a hotkey must " <>
+                  "trigger exactly one control, so use another action"
+            }
+
+            {[error | acc], seen}
+
+          :error ->
+            {acc, Map.put(seen, action, path)}
+        end
+
+      _none ->
+        {acc, seen}
     end
   end
 
-  defp delete_action_errors(_widget, _path, state, _keymap), do: state
+  # `:action_without_event` of a `GestureDetector` (docs/adr/R-034.md, D4):
+  # `prop` names `action`, but `event`, which its hotkey sends, is unbound.
+  defp action_without_event_error(path, prop, action, event, what) do
+    %{
+      path: path,
+      field: :props,
+      reason: :action_without_event,
+      prop: prop,
+      message:
+        "a GestureDetector with #{inspect(prop)} #{inspect(action)} must bind #{inspect(event)}, " <>
+          "because its hotkey #{what}; add events: [#{event}: \"handler\"] or remove " <>
+          inspect(prop)
+    }
+  end
 
   # `:duplicate_checked_radio` of one node, prepended to `acc`
   # (docs/adr/R-026.md, D3). `seen` records the first checked radio of each
@@ -4064,6 +4145,95 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       render_node(child, keymap),
       "</div></div>"
     ]
+  end
+
+  # A `GestureDetector` (docs/adr/R-034.md, D4): the root carries the
+  # `LvnGesture` hook and the handlers, the surface holds the child and is
+  # a `role="button"` Tab stop when `on_tap` is bound, and each bound part
+  # event gets a native button in the actions row after the surface, so no
+  # button is nested in the surface.
+  defp render_node(
+         %Widget{type: "GestureDetector", props: props, events: events} = widget,
+         keymap
+       ) do
+    disabled = props.disabled
+    tap? = is_map_key(events, :on_tap)
+    enabled = Display.gesture_events(widget)
+    hook? = map_size(events) > 0
+
+    handlers = for event <- enabled, do: {gesture_data_attr(event), Map.fetch!(events, event)}
+
+    root =
+      [
+        id: widget.id,
+        class:
+          Enum.join(
+            ["lvn-gesture-detector"] ++
+              if(disabled, do: ["lvn-gesture-detector--disabled"], else: []),
+            " "
+          ),
+        "phx-hook": if(hook?, do: "LvnGesture"),
+        "data-lvn-gestures": if(hook?, do: Enum.map_join(enabled, " ", &Atom.to_string/1))
+      ] ++ handlers
+
+    surface_class = Enum.join(["lvn-gesture-detector__surface" | surface_modifiers(enabled)], " ")
+
+    {surface_attrs, hint} =
+      if tap? do
+        {aria, hint} = hotkey_attrs(keymap, props[:action])
+
+        attrs =
+          [
+            class: surface_class,
+            role: "button",
+            tabindex: if(disabled, do: nil, else: "0"),
+            "aria-label": props.label,
+            "aria-disabled": if(disabled, do: "true"),
+            "aria-describedby": props[:__lvn_described_by__],
+            "aria-keyshortcuts": aria
+          ] ++ event_attrs(widget, :on_tap, disabled)
+
+        {attrs, hint}
+      else
+        {[class: surface_class, role: "group", "aria-label": props.label], []}
+      end
+
+    surface = [
+      "<div",
+      attrs(surface_attrs),
+      ">",
+      Enum.map(widget.children, &render_node(&1, keymap)),
+      hint,
+      "</div>"
+    ]
+
+    buttons =
+      for {event, action_prop, disabled_prop} <- Map.fetch!(@part_types, "GestureDetector"),
+          is_map_key(events, event) do
+        part_disabled = disabled or Map.get(props, disabled_prop) == true
+        {aria, hint} = hotkey_attrs(keymap, props[action_prop])
+        label = Map.get(props, gesture_label_prop(event))
+
+        attrs =
+          [
+            class: "lvn-gesture-detector__action",
+            type: "button",
+            disabled: part_disabled,
+            "data-lvn-gesture": Atom.to_string(event),
+            "aria-label": label,
+            "aria-keyshortcuts": aria
+          ] ++ event_attrs(widget, event, part_disabled)
+
+        ["<button", attrs(attrs), ">", escape(label || ""), hint, "</button>"]
+      end
+
+    actions =
+      case buttons do
+        [] -> []
+        buttons -> [~s(<div class="lvn-gesture-detector__actions">), buttons, "</div>"]
+      end
+
+    ["<div", attrs(root), ">", surface, actions, "</div>"]
   end
 
   defp render_node(%Widget{type: "Padding", props: props} = widget, keymap) do
@@ -5259,6 +5429,40 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       "aria-busy": if(is_nil(value), do: "true"),
       style: style
     ]
+  end
+
+  # `:"data-lvn-on-swipe-left"` for `:on_swipe_left`: the attribute that
+  # holds the handler of one gesture event for the `LvnGesture` hook. And
+  # `:swipe_left_label` for `:on_swipe_left`: the name of its button.
+  for event <- @gesture_events do
+    defp gesture_data_attr(unquote(event)),
+      do: unquote(:"data-lvn-#{String.replace(Atom.to_string(event), "_", "-")}")
+
+    defp gesture_label_prop(unquote(event)),
+      do: unquote(:"#{String.replace_prefix(Atom.to_string(event), "on_", "")}_label")
+  end
+
+  # The `touch-action` and long press modifiers of a `GestureDetector`'s
+  # surface for its bound and enabled `events` (docs/adr/R-034.md, D4):
+  # only the axes with a swipe are taken from the browser, so the page
+  # still scrolls along the other one, and pinch zoom always stays on.
+  defp surface_modifiers(events) do
+    horizontal? = :on_swipe_left in events or :on_swipe_right in events
+    vertical? = :on_swipe_up in events or :on_swipe_down in events
+
+    touch =
+      cond do
+        horizontal? and vertical? -> ["lvn-gesture-detector__surface--pinch-zoom"]
+        horizontal? -> ["lvn-gesture-detector__surface--pan-y"]
+        vertical? -> ["lvn-gesture-detector__surface--pan-x"]
+        :on_double_tap in events -> ["lvn-gesture-detector__surface--manipulation"]
+        true -> []
+      end
+
+    long_press =
+      if :on_long_press in events, do: ["lvn-gesture-detector__surface--long-press"], else: []
+
+    touch ++ long_press
   end
 
   # `{aria_keyshortcuts, hint_iodata}` for a button widget's `action`, or

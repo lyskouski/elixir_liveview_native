@@ -92,7 +92,7 @@ defmodule LiveViewNative.UI.Widgets.AdaptiveTest do
 
   test "core/0 has Adaptive, AdaptiveLayout and SafeArea right after GridView (R-024 adds four widgets after them)" do
     core = Widgets.core()
-    assert length(core) == 63
+    assert length(core) == 64
     assert Enum.slice(core, 17, 4) == [Widgets.GridView, Adaptive, AdaptiveLayout, SafeArea]
   end
 

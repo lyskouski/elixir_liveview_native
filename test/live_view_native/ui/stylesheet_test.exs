@@ -2002,4 +2002,80 @@ defmodule LiveViewNative.UI.StylesheetTest do
       assert header =~ "only on :root"
     end
   end
+
+  describe "gestures (R-034)" do
+    defp gesture_block(css) do
+      [_, rest] = String.split(css, "Gestures (R-034", parts: 2)
+      rest
+    end
+
+    test "the surface and the part buttons share the 2px focus ring (2.4.7)", %{css: css} do
+      body =
+        rule(
+          css,
+          ".lvn-gesture-detector__surface:focus-visible,\n" <>
+            ".lvn-gesture-detector__action:focus-visible"
+        )
+
+      assert body =~ ~r/outline:\s*2px solid var\(--lvn-color-focus\);/
+      assert body =~ "outline-offset: 2px;"
+    end
+
+    test "the actions row wraps and uses rem (1.4.4, 1.4.10)", %{css: css} do
+      body = rule(css, ".lvn-gesture-detector__actions")
+      assert body =~ "display: flex;"
+      assert body =~ "flex-wrap: wrap;"
+      assert body =~ ~r/gap:\s*[\d.]+rem;/
+    end
+
+    test "a part button is a 44px target with a border; disabled is dashed (1.4.1, 1.4.11)", %{
+      css: css
+    } do
+      body = rule(css, ".lvn-gesture-detector__action")
+      assert body =~ "min-block-size: 2.75rem;"
+      assert body =~ "color: var(--lvn-color-text);"
+      assert body =~ "background-color: var(--lvn-color-background);"
+      assert body =~ ~r/border:\s*1px solid var\(--lvn-color-border\);/
+      assert rule(css, ".lvn-gesture-detector__action:disabled") =~ "border-style: dashed;"
+    end
+
+    test "every touch-action modifier keeps pinch zoom or manipulation (1.4.4)", %{css: css} do
+      for {modifier, value} <- [
+            {"pan-y", "pan-y pinch-zoom"},
+            {"pan-x", "pan-x pinch-zoom"},
+            {"pinch-zoom", "pinch-zoom"},
+            {"manipulation", "manipulation"}
+          ] do
+        assert rule(css, ".lvn-gesture-detector__surface--#{modifier}") =~
+                 "touch-action: #{value};"
+      end
+
+      assert rule(css, ".lvn-gesture-detector__surface--long-press") =~ "user-select: none;"
+    end
+
+    test "colors only from --lvn-color-*, no px but the ring and border, nothing moves", %{
+      css: css
+    } do
+      block = gesture_block(css)
+      refute block =~ ~r/#[0-9a-fA-F]{3,6}\b/
+      refute block =~ ~r/rgba?\(/
+      refute block =~ ~r/(^|[\s;{])(transition|animation)[a-z-]*\s*:/
+      refute block =~ ~r/(^|[\s;{])(height|max-height)\s*:/
+
+      assert Regex.scan(~r/\d+px/, block) |> List.flatten() |> Enum.uniq() |> Enum.sort() == [
+               "1px",
+               "2px"
+             ]
+    end
+
+    test "every class the renderer writes has a rule", %{css: css} do
+      for selector <-
+            ~w(.lvn-gesture-detector .lvn-gesture-detector__surface .lvn-gesture-detector__actions
+               .lvn-gesture-detector__action) do
+        assert rule(css, selector)
+      end
+
+      assert css =~ ".lvn-gesture-detector--disabled .lvn-gesture-detector__surface"
+    end
+  end
 end

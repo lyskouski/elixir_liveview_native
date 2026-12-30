@@ -226,7 +226,8 @@ defmodule LiveViewNative.UI.WidgetDef do
     * `:role_if` and `:else_role` - always given together. `:role_if` is
       `{:bound, event}` (the instance binds that declared event) or
       `{:present, name}` (a declared `:string` prop is not blank after
-      `String.trim/1`). `:else_role` is `:text` or `:generic`. When the
+      `String.trim/1`). `:else_role` is `:text`, `:generic` or `:group`
+      (`docs/adr/R-034.md`, D2). When the
       condition is false, the instance has `:else_role`, the same name and
       description sources, and no state. See "Conditional role" below.
     * `:orientation` - `{:prop, name}` naming a
@@ -345,8 +346,8 @@ defmodule LiveViewNative.UI.WidgetDef do
       declared or is not `:string`;
     * only one of `:role_if` and `:else_role` is given, `:role_if` is not
       `{:bound, event}` naming a declared event or `{:present, name}`
-      naming a declared `:string` prop, or `:else_role` is not `:text` or
-      `:generic`;
+      naming a declared `:string` prop, or `:else_role` is not `:text`,
+      `:generic` or `:group`;
     * `:orientation` is given for a role other than `:separator`, is not
       `{:prop, name}`, or names a prop that is not declared or is not
       `{:one_of, [:horizontal, :vertical]}`;
@@ -421,6 +422,19 @@ defmodule LiveViewNative.UI.WidgetDef do
     :tabpanel,
     :progressbar
   ]
+  # The roles of controls (`interactive_roles/0`).
+  @interactive_roles [
+    :button,
+    :link,
+    :checkbox,
+    :radio,
+    :switch,
+    :slider,
+    :textbox,
+    :combobox,
+    :tab,
+    :menuitem
+  ]
   @value_required_roles [:slider, :textbox, :combobox]
   @value_allowed_roles @value_required_roles ++ [:progressbar]
   @checked_required_roles [:checkbox, :radio, :switch]
@@ -448,7 +462,7 @@ defmodule LiveViewNative.UI.WidgetDef do
     :else_role,
     :orientation
   ]
-  @else_roles [:text, :generic]
+  @else_roles [:text, :generic, :group]
   @orientation_values Enum.sort([:horizontal, :vertical])
   @name_prop_types [:string]
   @value_prop_types [:string, :integer, :float, :number]
@@ -608,7 +622,7 @@ defmodule LiveViewNative.UI.WidgetDef do
           optional(:hidden) => prop_source() | [hidden_source(), ...],
           optional(:description) => prop_source(),
           optional(:role_if) => role_condition(),
-          optional(:else_role) => :text | :generic,
+          optional(:else_role) => :text | :generic | :group,
           optional(:orientation) => prop_source()
         }
 
@@ -680,6 +694,21 @@ defmodule LiveViewNative.UI.WidgetDef do
   """
   @spec name_required_roles() :: [accessibility_role()]
   def name_required_roles, do: @name_required_roles
+
+  @doc """
+  Returns the roles of controls: the roles a user operates with a pointer
+  or the keyboard, so an element with one of them takes keyboard focus.
+
+  `LiveViewNative.UI.Test.assert_accessible/1` and the `GestureDetector`
+  child rule (`docs/adr/R-034.md`, D3) both use this list.
+
+      iex> :button in LiveViewNative.UI.WidgetDef.interactive_roles()
+      true
+      iex> :group in LiveViewNative.UI.WidgetDef.interactive_roles()
+      false
+  """
+  @spec interactive_roles() :: [accessibility_role()]
+  def interactive_roles, do: @interactive_roles
 
   @doc """
   Returns whether `widget` is hidden from assistive technology by its own

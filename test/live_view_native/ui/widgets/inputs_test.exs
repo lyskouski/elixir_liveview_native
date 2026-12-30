@@ -209,7 +209,7 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
 
     test "core/0 has 34 modules and ends with FloatingActionButton and the four inputs" do
       core = Widgets.core()
-      assert length(core) == 63
+      assert length(core) == 64
       assert Enum.slice(core, 29, 5) == [Widgets.FloatingActionButton | @modules]
       assert Enum.map(@modules, & &1.__widget_def__().type) == @types
     end
@@ -538,7 +538,7 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
       end
     end
 
-    test "HTMLRenderer.__action_types__/0 lists the buttons, the three toggles, Form, the R-030 items, the R-031 overlays and the R-032 pressables" do
+    test "HTMLRenderer.__action_types__/0 lists the buttons, the three toggles, Form, the R-030 items, the R-031 overlays, the R-032 pressables and the R-034 GestureDetector" do
       assert HTMLRenderer.__action_types__() ==
                HTMLRenderer.__button_types__() ++
                  [
@@ -551,7 +551,8 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
                    "DialogAction",
                    "Snackbar",
                    "ListTile",
-                   "Chip"
+                   "Chip",
+                   "GestureDetector"
                  ]
     end
   end

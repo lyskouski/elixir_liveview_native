@@ -1107,7 +1107,9 @@ export const LvnSnackbar = {
 // server mode it never shows or hides the bubble: Escape sends `on_dismiss`
 // (the handler in `data-lvn-dismiss`), and the server decides.
 
-const LONG_PRESS_MS = 500
+// How long a touch is held before it is a long press. Shared with the
+// GestureDetector below (docs/adr/R-034.md, D7).
+export const LONG_PRESS_MS = 500
 
 /**
  * Returns the controller of the tooltip `el`. `clock` has `setTimeout` and
@@ -1235,6 +1237,290 @@ export const LvnTooltip = {
   }
 }
 
+// LvnGesture (docs/adr/R-034.md, D7): on the root `<div>` of a
+// GestureDetector. It recognizes tap, double tap, long press and swipes on
+// the surface (`.lvn-gesture-detector__surface`) with Pointer Events, so
+// mouse, pen and touch share one path, and sends Enter and Space on a
+// `role="button"` surface as `on_tap`. Each push is `{lvn_widget,
+// lvn_event}` to the handler in the root's `data-lvn-on-<event>` attribute,
+// the wire format of docs/adr/R-009.md. Nothing is sent on pointer down
+// (WCAG 2.5.2). The part buttons are plain `phx-click` buttons; the hook
+// never listens on them.
+//
+// The tap surface keeps its `phx-click`, so a screen reader's synthetic
+// click and `el.click()` still send `on_tap`. A `click` that ends a pointer
+// sequence the hook watched is stopped instead, because the hook already
+// decided what that sequence was (a tap, possibly held for a double tap, a
+// swipe or a long press). LiveView 1.0 listens for `click` on `window` in
+// the bubble phase (`bindClick` in live_socket.js), so stopping it on the
+// surface keeps it from LiveView (ADR R-034, assumption 1, verified).
+
+export const TAP_SLOP_PX = 10
+export const TAP_MAX_MS = 500
+export const DOUBLE_TAP_MS = 300
+export const DOUBLE_TAP_SLOP_PX = 30
+export const SWIPE_MIN_PX = 48
+export const SWIPE_MAX_MS = 1000
+
+const defaultClock = {
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+  clearTimeout: (id) => globalThis.clearTimeout(id)
+}
+
+function gestureAttribute(event) {
+  return "data-lvn-" + String(event).replace(/_/g, "-")
+}
+
+/**
+ * Returns `{event, payload}`, the push of `event` (for example
+ * `"on_swipe_left"`) for the GestureDetector root `el`: the handler from its
+ * `data-lvn-on-*` attribute and `{lvn_widget: id, lvn_event: event}`, or
+ * `null` when the event has no handler.
+ */
+export function gestureMessage(el, event) {
+  if (!el || typeof el.getAttribute !== "function") return null
+  const handler = el.getAttribute(gestureAttribute(event))
+  if (typeof handler !== "string" || handler === "") return null
+  return {event: handler, payload: {lvn_widget: el.getAttribute("id"), lvn_event: event}}
+}
+
+/**
+ * Returns whether the GestureDetector root `el` may send `event` now: the
+ * detector is not disabled, `event` is in `data-lvn-gestures` (bound and
+ * enabled), its part button is not `disabled`, and `el` is neither inside an
+ * inert subtree nor behind an open modal.
+ */
+export function gestureEnabled(el, event) {
+  if (!el || typeof el.getAttribute !== "function") return false
+  if (hasClass(el, "lvn-gesture-detector--disabled")) return false
+  const list = String(el.getAttribute("data-lvn-gestures") || "").split(/\s+/)
+  if (!list.includes(event)) return false
+  if (typeof el.querySelector === "function") {
+    const part = el.querySelector(`.lvn-gesture-detector__action[data-lvn-gesture="${event}"]`)
+    if (part && isDisabled(part)) return false
+  }
+  if (insideInert(el)) return false
+  if (outsideOpenModal(el)) return false
+  return true
+}
+
+/**
+ * Returns the gesture recognizer of the GestureDetector root `el`. `clock`
+ * has `now()`, `setTimeout` and `clearTimeout`; `hook` has `pushEvent`. The
+ * methods take the DOM events the hook's surface listeners see:
+ * `pointerDown`, `pointerMove`, `pointerUp`, `pointerCancel`, `click`,
+ * `contextMenu`, `keyDown` and `keyUp`. `destroy()` clears every timer, and
+ * `pending()` tells how many are running.
+ */
+export function gestureRecognizer(el, clock, hook) {
+  const timers = clock || defaultClock
+  const now = () => (typeof timers.now === "function" ? timers.now() : Date.now())
+  const surface = queryOne(el, ".lvn-gesture-detector__surface")
+  const state = {down: null, long: null, tap: null, held: null, watched: false, space: false}
+
+  function send(event) {
+    if (!gestureEnabled(el, event)) return
+    const message = gestureMessage(el, event)
+    if (message !== null && hook && typeof hook.pushEvent === "function") {
+      hook.pushEvent(message.event, message.payload)
+    }
+  }
+
+  function clearLong() {
+    if (state.long !== null) timers.clearTimeout(state.long)
+    state.long = null
+  }
+
+  function clearTap() {
+    if (state.tap !== null) timers.clearTimeout(state.tap)
+    state.tap = null
+    state.held = null
+  }
+
+  function cancel() {
+    clearLong()
+    clearTap()
+    state.down = null
+  }
+
+  function tap(x, y) {
+    if (!gestureEnabled(el, "on_double_tap")) {
+      send("on_tap")
+      return
+    }
+    const held = state.held
+    if (held !== null && Math.hypot(x - held.x, y - held.y) <= DOUBLE_TAP_SLOP_PX) {
+      clearTap()
+      send("on_double_tap")
+      return
+    }
+    // A first tap, or a second one too far from the first: the earlier
+    // tap is sent now, and this one waits for a second tap.
+    if (held !== null) {
+      clearTap()
+      send("on_tap")
+    }
+    state.held = {x, y}
+    state.tap = timers.setTimeout(() => {
+      state.tap = null
+      state.held = null
+      send("on_tap")
+    }, DOUBLE_TAP_MS)
+  }
+
+  function swipeEvent(dx, dy) {
+    const ax = Math.abs(dx)
+    const ay = Math.abs(dy)
+    if (ax >= ay && ax >= SWIPE_MIN_PX) return dx < 0 ? "on_swipe_left" : "on_swipe_right"
+    if (ay > ax && ay >= SWIPE_MIN_PX) return dy < 0 ? "on_swipe_up" : "on_swipe_down"
+    return null
+  }
+
+  return {
+    surface,
+    pending() {
+      return (state.long !== null ? 1 : 0) + (state.tap !== null ? 1 : 0)
+    },
+    pointerDown(event) {
+      if (!event) return
+      // One pointer at a time: a second pointer cancels the sequence.
+      if (state.down !== null || event.isPrimary === false) {
+        cancel()
+        return
+      }
+      if (typeof event.button === "number" && event.button !== 0) return
+      state.watched = true
+      state.down = {
+        id: event.pointerId,
+        type: event.pointerType,
+        x: event.clientX,
+        y: event.clientY,
+        t: now()
+      }
+      if (surface && typeof surface.setPointerCapture === "function" && event.pointerId !== undefined) {
+        try {
+          surface.setPointerCapture(event.pointerId)
+        } catch (_error) {
+          // A pointer that is already gone cannot be captured.
+        }
+      }
+      if (gestureEnabled(el, "on_long_press")) {
+        state.long = timers.setTimeout(() => {
+          state.long = null
+          state.down = null
+          send("on_long_press")
+        }, LONG_PRESS_MS)
+      }
+    },
+    pointerMove(event) {
+      const down = state.down
+      if (!event || down === null || event.pointerId !== down.id) return
+      if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > TAP_SLOP_PX) clearLong()
+    },
+    pointerUp(event) {
+      const down = state.down
+      if (!event || down === null || event.pointerId !== down.id) return
+      state.down = null
+      clearLong()
+      const dx = event.clientX - down.x
+      const dy = event.clientY - down.y
+      const dt = now() - down.t
+      if (Math.abs(dx) <= TAP_SLOP_PX && Math.abs(dy) <= TAP_SLOP_PX) {
+        if (dt <= TAP_MAX_MS) tap(event.clientX, event.clientY)
+        return
+      }
+      if (dt > SWIPE_MAX_MS) return
+      const swipe = swipeEvent(dx, dy)
+      if (swipe !== null) send(swipe)
+    },
+    pointerCancel() {
+      cancel()
+    },
+    click(event) {
+      if (!event) return
+      // A click that ends a watched pointer sequence was already handled.
+      // A synthetic click (detail 0, for example from a screen reader)
+      // passes through to `phx-click`.
+      const watched = state.watched
+      state.watched = false
+      if (watched && event.detail !== 0) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    },
+    contextMenu(event) {
+      // A held touch must not open the browser menu over the long press.
+      const down = state.down
+      if (event && down !== null && down.type === "touch" && state.long !== null) {
+        event.preventDefault()
+      }
+    },
+    keyDown(event) {
+      if (!event || event.defaultPrevented || event.isComposing) return
+      if (event.target !== surface || !surface || surface.getAttribute("role") !== "button") return
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (event.key === "Enter") {
+        if (event.repeat) return
+        event.preventDefault()
+        send("on_tap")
+      } else if (event.key === " " || event.key === "Spacebar") {
+        // As a native button: no page scroll, and the press is sent on key up.
+        event.preventDefault()
+        if (!event.repeat) state.space = true
+      }
+    },
+    keyUp(event) {
+      if (!event || !(event.key === " " || event.key === "Spacebar")) return
+      if (!state.space) return
+      state.space = false
+      if (event.target !== surface) return
+      event.preventDefault()
+      send("on_tap")
+    },
+    destroy() {
+      cancel()
+      state.space = false
+      state.watched = false
+    }
+  }
+}
+
+export const LvnGesture = {
+  mounted() {
+    this.recognizer = gestureRecognizer(this.el, this.clock || defaultClock, this)
+    this.surface = this.recognizer.surface
+    this.listeners = []
+    const r = this.recognizer
+    const on = (target, type, fn) => {
+      if (!target || typeof target.addEventListener !== "function") return
+      target.addEventListener(type, fn)
+      this.listeners.push([target, type, fn])
+    }
+    on(this.surface, "pointerdown", (event) => r.pointerDown(event))
+    on(this.surface, "pointermove", (event) => r.pointerMove(event))
+    on(this.surface, "pointerup", (event) => r.pointerUp(event))
+    on(this.surface, "pointercancel", (event) => r.pointerCancel(event))
+    on(this.surface, "click", (event) => r.click(event))
+    on(this.surface, "contextmenu", (event) => r.contextMenu(event))
+    on(this.surface, "keydown", (event) => r.keyDown(event))
+    on(this.surface, "keyup", (event) => r.keyUp(event))
+  },
+  updated() {
+    // The recognizer reads the attributes when it sends, so only a new
+    // surface element needs new listeners.
+    if (queryOne(this.el, ".lvn-gesture-detector__surface") !== this.surface) {
+      this.destroyed()
+      this.mounted()
+    }
+  },
+  destroyed() {
+    for (const [target, type, fn] of this.listeners || []) target.removeEventListener(type, fn)
+    this.listeners = []
+    if (this.recognizer) this.recognizer.destroy()
+  }
+}
+
 export const Hooks = {
   LvnHotkeys,
   LvnScreen,
@@ -1244,5 +1530,6 @@ export const Hooks = {
   LvnDialog,
   LvnSnackbar,
   LvnTooltip,
-  LvnSwitcher
+  LvnSwitcher,
+  LvnGesture
 }
