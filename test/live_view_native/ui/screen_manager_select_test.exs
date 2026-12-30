@@ -76,18 +76,6 @@ defmodule LiveViewNative.UI.ScreenManagerSelectTest do
       assert callbacks() == []
     end
 
-    test "an unknown string raises, lists the added screens and creates no atom" do
-      manager = flat()
-      name = "lvn_r030_never_an_atom_#{System.unique_integer([:positive])}"
-      before = :erlang.system_info(:atom_count)
-
-      error = assert_raise ArgumentError, fn -> ScreenManager.select(manager, name) end
-
-      assert :erlang.system_info(:atom_count) == before
-      assert error.message =~ ~s(unknown screen "#{name}")
-      assert error.message =~ "[:flat_a, :flat_b]"
-    end
-
     test "an unknown atom raises and lists the added screens" do
       error = assert_raise ArgumentError, fn -> ScreenManager.select(flat(), :nope) end
       assert error.message =~ "[:flat_a, :flat_b]"
@@ -164,5 +152,33 @@ defmodule LiveViewNative.UI.ScreenManagerSelectTest do
       assert ScreenManager.nested_navigations(same) == ScreenManager.nested_navigations(manager)
       assert ScreenManager.current(inner(same)).name == :inner_a
     end
+  end
+end
+
+defmodule LiveViewNative.UI.ScreenManagerSelectAtomTest do
+  # The atom table is global, so this check runs alone (`async: false`):
+  # an async test of another module could create atoms while it measures
+  # (docs/adr/R-030.md, D6).
+  use ExUnit.Case, async: false
+
+  alias LiveViewNative.UI.ScreenManager
+  alias LiveViewNativeTest.UI.ShellScreens
+
+  test "select/2 with an unknown string raises, lists the added screens and creates no atom" do
+    manager = ShellScreens.manager([ShellScreens.FlatA, ShellScreens.FlatB])
+
+    # The first raise loads the exception and assertion code, which adds
+    # atoms of its own; do it once before measuring.
+    assert_raise ArgumentError, fn -> ScreenManager.select(manager, "lvn_r030_warm_up") end
+
+    name = "lvn_r030_never_an_atom_#{System.unique_integer([:positive])}"
+    before = :erlang.system_info(:atom_count)
+
+    error = assert_raise ArgumentError, fn -> ScreenManager.select(manager, name) end
+
+    assert :erlang.system_info(:atom_count) == before
+    assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+    assert error.message =~ ~s(unknown screen "#{name}")
+    assert error.message =~ "[:flat_a, :flat_b]"
   end
 end

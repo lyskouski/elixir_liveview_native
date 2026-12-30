@@ -623,8 +623,9 @@ defmodule LiveViewNativeTest.UI.ShellHostLive do
   @moduledoc false
   # Routed at /ui/shell (R-030). Hosts `LiveViewNativeTest.UI.ShellScreens.Shell`,
   # whose tab "Security" carries the action :security, bound to Alt+2 on
-  # the web. The handle_info clauses change the keymap the way an app
-  # would. See docs/adr/R-030.md.
+  # the web, and whose bottom bar item "Profile" carries :home (Alt+1).
+  # The handle_info clauses change the keymap the way an app would. See
+  # docs/adr/R-030.md.
   use Phoenix.LiveView
 
   use LiveViewNative.UI.ScreenHost, screens: [LiveViewNativeTest.UI.ShellScreens.Shell]
@@ -638,7 +639,10 @@ defmodule LiveViewNativeTest.UI.ShellHostLive do
   @doc false
   def default_keymap do
     {:ok, keymap} =
-      Keymap.new([Action.new!(id: :security, label: "Security", hotkeys: %{web: "Alt+2"})])
+      Keymap.new([
+        Action.new!(id: :security, label: "Security", hotkeys: %{web: "Alt+2"}),
+        Action.new!(id: :home, label: "Profile", hotkeys: %{web: "Alt+1"})
+      ])
 
     keymap
   end

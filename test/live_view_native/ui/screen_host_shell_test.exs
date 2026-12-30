@@ -176,13 +176,16 @@ defmodule LiveViewNative.UI.ScreenHostShellTest do
       end
 
       for bar <- ["bottom", "drawer"] do
-        capture_log(fn ->
-          render_hook(view, "pick", %{
-            "lvn_widget" => bar,
-            "lvn_event" => "on_select",
-            "value" => "notifications"
-          })
-        end)
+        log =
+          capture_log(fn ->
+            render_hook(view, "pick", %{
+              "lvn_widget" => bar,
+              "lvn_event" => "on_select",
+              "value" => "notifications"
+            })
+          end)
+
+        assert log =~ "ignored a widget event"
       end
 
       assert sections(view) == before
@@ -279,6 +282,44 @@ defmodule LiveViewNative.UI.ScreenHostShellTest do
       assert selected_tabs(view) == ["tab-security"]
       assert focus_attr(view) == "tab-security"
       assert page_title(view) == "Security – Settings"
+    end
+
+    test "a NavigationItem's hotkey selects like select_item/3 on its bar", %{view: view} do
+      item = one(view, "#bn-profile")
+      assert attr(item, "aria-keyshortcuts") == "Alt+1"
+      assert item |> Floki.find("kbd.lvn-hotkey") |> Floki.text() =~ "1"
+
+      select_item(view, "tabs", "security")
+      assert section(view) == :security
+
+      render_hook(view, "pick", %{
+        "lvn_widget" => "bottom",
+        "lvn_event" => "on_select",
+        "value" => "profile",
+        "lvn_hotkey" => "Alt+1"
+      })
+
+      assert section(view) == :profile
+      assert current_items(view) == ["profile"]
+      assert focus_attr(view) == "bn-profile"
+      assert page_title(view) == "Profile – Settings"
+
+      # The claimed key must be the item's, on the item the value names.
+      for {value, key} <- [{"security", "Alt+1"}, {"profile", "Alt+2"}] do
+        log =
+          capture_log(fn ->
+            render_hook(view, "pick", %{
+              "lvn_widget" => "bottom",
+              "lvn_event" => "on_select",
+              "value" => value,
+              "lvn_hotkey" => key
+            })
+          end)
+
+        assert log =~ "ignored a widget event"
+      end
+
+      assert section(view) == :profile
     end
 
     test "a hotkey claimed for an item without the action, or with a wrong key, is rejected",

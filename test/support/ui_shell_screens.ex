@@ -8,7 +8,8 @@ defmodule LiveViewNativeTest.UI.ShellScreens do
   # BottomNavigationBar. All three bars send "pick", which selects the
   # child screen by the item's value and closes the drawer. The tab
   # "Notifications" is disabled. The tab "Security" carries the action
-  # `security`, which `ShellHostLive.default_keymap/0` binds.
+  # `security`, and the bottom bar item "Profile" the action `home`, which
+  # `ShellHostLive.default_keymap/0` binds.
   #
   # `FlatA`/`FlatB` return `{:select, value, screen}` from a flat manager;
   # `ChildSelector` holds a child manager of `InnerA`/`InnerB` that do the
@@ -138,7 +139,8 @@ defmodule LiveViewNativeTest.UI.ShellScreens do
               id: "bn-profile",
               label: "Profile",
               value: "profile",
-              icon: "person"
+              icon: "person",
+              action: "home"
             ),
             Widget.new("NavigationItem",
               id: "bn-security",
