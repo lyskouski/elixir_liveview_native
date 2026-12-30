@@ -87,6 +87,86 @@
 }
 
 /*
+ * More buttons (R-025, docs/adr/R-025.md). Every kind also carries
+ * `lvn-button`, so the shared `:focus-visible` and `:disabled` rules below
+ * apply to all of them. `OutlinedButton` reuses `.lvn-button--outlined`.
+ * Text and icon buttons draw in `--lvn-button-quiet`, which a :primary
+ * container sets to on-primary, so they keep their contrast there (1.4.3,
+ * 1.4.11). Shadows are decoration only: every kind keeps the 2px border
+ * of `.lvn-button`. Sizes are in rem and em, with no fixed height (1.4.4,
+ * 1.4.10). Disabled text and icon buttons show a dashed border, and
+ * disabled elevated and floating buttons drop the fill, so the dashes are
+ * visible and the state is not shown by color alone (1.4.1). Their text
+ * uses the root text color (`--lvn-base-text`), not `--lvn-color-text`,
+ * which is on-primary inside a :primary container and would be invisible
+ * on the background fill.
+ */
+.lvn-button--elevated {
+  color: var(--lvn-color-on-primary);
+  background-color: var(--lvn-color-primary);
+  border-color: var(--lvn-color-primary);
+  box-shadow: 0 0.0625rem 0.1875rem rgb(0 0 0 / 30%);
+}
+
+.lvn-button--text {
+  color: var(--lvn-button-quiet, var(--lvn-color-primary));
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.lvn-button--icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5em;
+  color: var(--lvn-button-quiet, var(--lvn-color-primary));
+  background-color: transparent;
+  border-color: transparent;
+  border-radius: 50%;
+}
+
+.lvn-button--fab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  min-width: 3.5rem;
+  min-height: 3.5rem;
+  padding: 0.75em;
+  color: var(--lvn-color-on-primary);
+  background-color: var(--lvn-color-primary);
+  border-color: var(--lvn-color-primary);
+  border-radius: 1rem;
+  box-shadow: 0 0.1875rem 0.375rem rgb(0 0 0 / 30%);
+}
+
+.lvn-button--fab-extended {
+  padding-inline: 1.25em;
+}
+
+.lvn-button--text:disabled {
+  border-color: var(--lvn-color-border);
+}
+
+.lvn-button--icon:disabled {
+  border-color: var(--lvn-color-border);
+}
+
+.lvn-button--elevated:disabled {
+  color: var(--lvn-base-text);
+  background-color: var(--lvn-color-background);
+  border-color: var(--lvn-color-border);
+  box-shadow: none;
+}
+
+.lvn-button--fab:disabled {
+  color: var(--lvn-base-text);
+  background-color: var(--lvn-color-background);
+  border-color: var(--lvn-color-border);
+  box-shadow: none;
+}
+
+/*
  * The visible hotkey hint after a Button's label (docs/adr/R-061.md). It
  * inherits the label's color and size and has no opacity, so its contrast
  * is the label's. The gap is a margin, not a space in the markup, so the
@@ -155,6 +235,7 @@
   color: var(--lvn-base-text);
   --lvn-color-text: var(--lvn-base-text);
   --lvn-color-focus: var(--lvn-base-focus);
+  --lvn-button-quiet: initial;
 }
 
 .lvn-container--surface {
@@ -162,6 +243,7 @@
   color: var(--lvn-base-text);
   --lvn-color-text: var(--lvn-base-text);
   --lvn-color-focus: var(--lvn-base-focus);
+  --lvn-button-quiet: initial;
 }
 
 .lvn-container--primary {
@@ -169,6 +251,7 @@
   color: var(--lvn-color-on-primary);
   --lvn-color-text: var(--lvn-color-on-primary);
   --lvn-color-focus: var(--lvn-color-on-primary);
+  --lvn-button-quiet: var(--lvn-color-on-primary);
 }
 
 /*

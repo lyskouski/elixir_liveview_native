@@ -55,12 +55,24 @@ defmodule LiveViewNative.UI.Widgets do
       marked decorative.
     * `LiveViewNative.UI.Widgets.Icon` (`"Icon"`): one glyph of the bundled
       icon set, `LiveViewNative.UI.Icons`.
+    * `LiveViewNative.UI.Widgets.ElevatedButton` (`"ElevatedButton"`): a
+      filled push button raised by a shadow.
+    * `LiveViewNative.UI.Widgets.TextButton` (`"TextButton"`): a
+      low-emphasis push button with no fill and no visible border.
+    * `LiveViewNative.UI.Widgets.OutlinedButton` (`"OutlinedButton"`): a
+      push button with a visible border and no fill.
+    * `LiveViewNative.UI.Widgets.IconButton` (`"IconButton"`): a push
+      button that shows only a glyph and is named by its `label`.
+    * `LiveViewNative.UI.Widgets.FloatingActionButton`
+      (`"FloatingActionButton"`): a prominent button for a screen's main
+      action, showing a glyph, and its label when extended.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
-  renderer that accepts definitions. Later widget items (R-025 to R-034)
+  renderer that accepts definitions. Later widget items (R-026 to R-034)
   extend `core/0` and the renderers' mappings. See `docs/adr/R-007.md`,
   `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
-  `docs/adr/R-023.md`, `docs/adr/R-093.md` and `docs/adr/R-024.md`.
+  `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md` and
+  `docs/adr/R-025.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
@@ -71,12 +83,16 @@ defmodule LiveViewNative.UI.Widgets do
     Center,
     Column,
     Container,
+    ElevatedButton,
     Expanded,
     Flexible,
+    FloatingActionButton,
     GridView,
     Icon,
+    IconButton,
     Image,
     ListView,
+    OutlinedButton,
     Padding,
     Positioned,
     RichText,
@@ -88,6 +104,7 @@ defmodule LiveViewNative.UI.Widgets do
     Span,
     Stack,
     Text,
+    TextButton,
     Wrap
   }
 
@@ -122,7 +139,12 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.RichText,
         LiveViewNative.UI.Widgets.Span,
         LiveViewNative.UI.Widgets.Image,
-        LiveViewNative.UI.Widgets.Icon
+        LiveViewNative.UI.Widgets.Icon,
+        LiveViewNative.UI.Widgets.ElevatedButton,
+        LiveViewNative.UI.Widgets.TextButton,
+        LiveViewNative.UI.Widgets.OutlinedButton,
+        LiveViewNative.UI.Widgets.IconButton,
+        LiveViewNative.UI.Widgets.FloatingActionButton
       ]
 
   """
@@ -153,6 +175,11 @@ defmodule LiveViewNative.UI.Widgets do
       RichText,
       Span,
       Image,
-      Icon
+      Icon,
+      ElevatedButton,
+      TextButton,
+      OutlinedButton,
+      IconButton,
+      FloatingActionButton
     ]
 end

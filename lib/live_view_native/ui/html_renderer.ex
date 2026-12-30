@@ -48,9 +48,16 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `Span` | `<span class="lvn-span">…text…</span>` | `weight` and `italic` → the same classes as on `Text`; `monospace: true` → class `lvn-span--monospace` |
   | `Image` | `<img class="lvn-image lvn-image--<fit>" src="<src>" alt="<alt>">` | `fit` with `_` replaced by `-`; `asset: p` → `src="/<p>"`; `url: u` → `src="<u>"`; `decorative: true` → `alt=""`; `width`, `height` → `--lvn-width`, `--lvn-height` in `style` |
   | `Icon` | `<svg class="lvn-icon" viewBox="0 0 24 24" focusable="false" role="img" aria-label="<label>" style="--lvn-icon-size:<n/16>rem">…glyph…</svg>` | `decorative: true` → `aria-hidden="true"` instead of `role` and `aria-label`; `size: n` → `--lvn-icon-size`; the glyph is `LiveViewNative.UI.Icons.svg(name)` |
+  | `ElevatedButton` | `<button class="lvn-button lvn-button--elevated" type="button">label</button>` | as `Button` |
+  | `TextButton` | `<button class="lvn-button lvn-button--text" type="button">label</button>` | as `Button` |
+  | `OutlinedButton` | `<button class="lvn-button lvn-button--outlined" type="button">label</button>` | as `Button` |
+  | `IconButton` | `<button class="lvn-button lvn-button--icon" type="button" aria-label="<label>"><svg class="lvn-icon" viewBox="0 0 24 24" focusable="false" aria-hidden="true">…glyph…</svg></button>` | `disabled` and `action` as `Button`, the hint after the `<svg>`; no `width` |
+  | `FloatingActionButton` | `<button class="lvn-button lvn-button--fab" type="button" aria-label="<label>"><svg …aria-hidden="true">…glyph…</svg></button>` | `extended: true` → class `lvn-button--fab lvn-button--fab-extended`, no `aria-label`, content `<svg …aria-hidden="true">…</svg>label`; `disabled` and `action` as `Button` |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
-  `lvn-button--filled`, `lvn-button--outlined`, `lvn-hotkey`,
+  `lvn-button--filled`, `lvn-button--outlined`, `lvn-button--elevated`,
+  `lvn-button--text`, `lvn-button--icon`, `lvn-button--fab`,
+  `lvn-button--fab-extended`, `lvn-hotkey`,
   `lvn-container`, `lvn-container--background`, `lvn-container--surface`,
   `lvn-container--primary`, `lvn-padding`, `lvn-align`, `lvn-align--top-start`,
   `lvn-align--top-center`, `lvn-align--top-end`, `lvn-align--center-start`,
@@ -94,10 +101,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `--lvn-width` and `--lvn-height`. The type scale is
   `--lvn-text-<style>-size` and `--lvn-text-<style>-line-height` for each
   `style`, on `:root`. The stylesheet's `--lvn-base-text`,
-  `--lvn-base-focus` and `--lvn-safe-inset-top|right|bottom|left` are
-  internal. See `docs/adr/R-020.md`, `docs/adr/R-021.md`,
-  `docs/adr/R-022.md`, `docs/adr/R-023.md`, `docs/adr/R-093.md` and
-  `docs/adr/R-024.md`.
+  `--lvn-base-focus`, `--lvn-button-quiet` and
+  `--lvn-safe-inset-top|right|bottom|left` are internal. See
+  `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
+  `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md` and
+  `docs/adr/R-025.md`.
 
   ### Screen transitions
 
@@ -146,6 +154,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       the user's text size.
     * **Defaults** are applied before rendering, so a `Button` without
       `:variant` gets `lvn-button--filled`.
+    * **Button widgets** are `Button`, `ElevatedButton`, `TextButton`,
+      `OutlinedButton`, `IconButton` and `FloatingActionButton`
+      (`docs/adr/R-025.md`). Every rule below that names a `Button` applies
+      to all six, with that widget's name in the error message.
     * **Events.** An enabled `Button` with a bound `on_press` handler gets
       `phx-click="<handler>" phx-value-lvn_widget="<id>"
       phx-value-lvn_event="on_press"`, which is the wire format of
@@ -261,7 +273,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       its declared role (`docs/adr/R-059.md`, "Web"), so the browser exposes
       role, name and state with no ARIA, except the `role` and
       `aria-label` of `ScrollView`, `ListView`, `GridView` and a labelled
-      `Icon`, and the `aria-hidden` of `Spacer` and a decorative `Icon`.
+      `Icon`, the `aria-label` of an `IconButton` and of a
+      `FloatingActionButton` that is not extended, and the `aria-hidden`
+      of `Spacer`, a decorative `Icon` and the glyph of an icon button.
       See "Accessibility" below.
     * **(d) Errors.** The state is a plain struct. On `{:error, _}` the
       caller keeps its old state, whose `html/1` is unchanged.
@@ -284,8 +298,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       and the stack layout widgets `Stack`, `Positioned` and `Wrap`, are
       `<div>` with no role of their own, so their children are read as
       without them. No `role` and no `aria-label` attribute is emitted,
-      with exactly four exceptions (`docs/adr/R-022.md`,
-      `docs/adr/R-023.md`, `docs/adr/R-024.md`): a labelled `Icon` is an
+      with exactly five exceptions (`docs/adr/R-022.md`,
+      `docs/adr/R-023.md`, `docs/adr/R-024.md`, `docs/adr/R-025.md`): an
+      `IconButton` and a `FloatingActionButton` that is not extended are a
+      `<button aria-label="<label>">` whose glyph `<svg>` is
+      `aria-hidden="true"`, because they show no text, so the icon is never
+      read twice; an extended `FloatingActionButton` is named by its
+      visible label text and its glyph is `aria-hidden` too; a labelled `Icon` is an
       inline `<svg role="img" aria-label="<label>">`, because an `<svg>`
       has no native text alternative; `ListView` is
       `<ul role="list" aria-label="<label>">` with one `<li>` per item, so
@@ -482,7 +501,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         }
 
   @typedoc """
-  Returned for a `Button` whose `action` cannot be used: `:unknown_action`
+  Returned for a button widget (`Button`, `ElevatedButton`, `TextButton`,
+  `OutlinedButton`, `IconButton`, `FloatingActionButton`) whose `action`
+  cannot be used: `:unknown_action`
   (no keymap, or no such action), `:action_without_on_press` (`on_press` is
   not bound) or `:duplicate_action` (an earlier widget names the same
   action; `first_path` is that widget's path).
@@ -497,7 +518,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         }
 
   @typedoc """
-  Returned for a `Button`, `Spacer`, `Image` or `Icon` that has children,
+  Returned for a button widget, `Spacer`, `Image` or `Icon` that has children,
   for a `Span` with a widget child, and for a `ListView` with `stream` set
   that has children.
   """
@@ -509,7 +530,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         }
 
   @typedoc """
-  Returned for a `Button`, `ScrollView`, `ListView` or `GridView` whose
+  Returned for a button widget, `ScrollView`, `ListView` or `GridView` whose
   `label` is empty or only whitespace.
   """
   @type blank_label_error :: %{
@@ -583,7 +604,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         }
 
   @typedoc """
-  Returned for a widget with events (`field: :events`), or a `Button` or a
+  Returned for a widget with events (`field: :events`), or a button widget or a
   `ScrollView` without events (`field: :type`), inside an item of a
   `ListView` that binds `on_select`. Each such item is already one button,
   and a control or tab stop inside a button has no usable name.
@@ -729,8 +750,25 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @stylesheet "priv/static/live_view_native_ui.css"
 
+  # Every button widget type (docs/adr/R-025.md, D2). Each one is a native
+  # `<button type="button">` with `:label`, `:disabled`, `:action` and
+  # `on_press`, and shares the button checks: `:blank_label`,
+  # `:children_not_allowed`, the action checks, the hotkey output and
+  # `:nested_interactive`. A new button kind is added here.
+  @button_types ~w(Button ElevatedButton TextButton OutlinedButton IconButton FloatingActionButton)
+
   # The Web binding for each declared event of a core widget.
-  @dom_bindings %{{"Button", :on_press} => :"phx-click", {"ListView", :on_select} => :"phx-click"}
+  @dom_bindings @button_types
+                |> Map.new(&{{&1, :on_press}, :"phx-click"})
+                |> Map.put({"ListView", :on_select}, :"phx-click")
+
+  # The buttons that show only a glyph, named by `aria-label`.
+  @icon_button_types ~w(IconButton FloatingActionButton)
+
+  @doc false
+  # The button widget types, shared with `LiveViewNative.UI.App`.
+  @spec __button_types__() :: [String.t()]
+  def __button_types__, do: @button_types
 
   # Box layout rules (docs/adr/R-020.md). The size props of a `Container`,
   # in declaration order, which is also the order of `style` and of
@@ -798,7 +836,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `opts` is `[]` or `[keymap: keymap]`, where `keymap` is a
   `LiveViewNative.UI.Action.Keymap` or `nil`. `[]` and `[keymap: nil]` give
   the same output. The keymap supplies the effective `:web` hotkey of every
-  `Button` that sets `action` (see "Hotkeys" in the module documentation).
+  button widget (`Button`, `ElevatedButton`, `TextButton`,
+  `OutlinedButton`, `IconButton`, `FloatingActionButton`) that sets
+  `action` (see "Hotkeys" in the module documentation). Below, `Button`
+  stands for any of the six.
 
   The tree is checked with `LiveViewNative.UI.WidgetDef.validate_tree/2`
   against `LiveViewNative.UI.Widgets.core/0`, then every `Button` is checked
@@ -1389,8 +1430,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         map_size(events) > 0 ->
           [nested_interactive_error(path, :events, "a widget with events") | acc]
 
-        type == "Button" ->
-          [nested_interactive_error(path, :type, "a Button") | acc]
+        type in @button_types ->
+          [nested_interactive_error(path, :type, button_noun(type)) | acc]
 
         # A ScrollView is a tab stop (`tabindex="0"`), and a focusable
         # element inside a button is invalid HTML and unreachable.
@@ -1765,9 +1806,12 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     }
   end
 
-  # The errors of one `Button`, prepended to `acc`: a blank label (no
+  # The errors of one button widget, prepended to `acc`: a blank label (no
   # accessible name, WCAG 4.1.2) and then children (WCAG 2.5.3).
-  defp button_errors(%Widget{type: "Button", props: props, children: children}, path, acc) do
+  defp button_errors(%Widget{type: type, props: props, children: children}, path, acc)
+       when type in @button_types do
+    noun = button_noun(type)
+
     acc =
       if String.trim(props.label) == "" do
         error = %{
@@ -1775,9 +1819,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           field: :props,
           reason: :blank_label,
           prop: :label,
-          message:
-            "a Button's :label is its visible text and its accessible name, so it cannot be " <>
-              "empty or only whitespace; set :label to text that says what the button does"
+          message: blank_button_label_message(type, noun)
         }
 
         [error | acc]
@@ -1794,9 +1836,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           path: path,
           field: :children,
           reason: :children_not_allowed,
-          message:
-            "a Button must have no children, its visible text comes from its :label prop; " <>
-              "remove the children and set :label instead"
+          message: button_children_message(type, noun)
         }
 
         [error | acc]
@@ -1805,20 +1845,52 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp button_errors(_widget, _path, acc), do: acc
 
-  # The errors of a `Button` that sets `action`, prepended to `acc`, in this
-  # order: `:unknown_action`, `:action_without_on_press`,
-  # `:duplicate_action`. Each check is independent.
+  defp blank_button_label_message(type, noun) when type in @icon_button_types do
+    "#{noun}'s :label is its accessible name, which screen readers read because the " <>
+      "button shows only an icon, so it cannot be empty or only whitespace; set :label " <>
+      "to text that says what the button does"
+  end
+
+  defp blank_button_label_message(_type, noun) do
+    "#{noun}'s :label is its visible text and its accessible name, so it cannot be " <>
+      "empty or only whitespace; set :label to text that says what the button does"
+  end
+
+  defp button_children_message(type, noun) when type in @icon_button_types do
+    "#{noun} must have no children, its content comes from its :icon and :label props; " <>
+      "remove the children"
+  end
+
+  defp button_children_message(_type, noun) do
+    "#{noun} must have no children, its visible text comes from its :label prop; " <>
+      "remove the children and set :label instead"
+  end
+
+  # The noun of a button widget type in error messages, with its article.
+  defp button_noun("Button"), do: "a Button"
+  defp button_noun("ElevatedButton"), do: "an ElevatedButton"
+  defp button_noun("TextButton"), do: "a TextButton"
+  defp button_noun("OutlinedButton"), do: "an OutlinedButton"
+  defp button_noun("IconButton"), do: "an IconButton"
+  defp button_noun("FloatingActionButton"), do: "a FloatingActionButton"
+
+  # The errors of a button widget that sets `action`, prepended to `acc`,
+  # in this order: `:unknown_action`, `:action_without_on_press`,
+  # `:duplicate_action`. Each check is independent. `seen` is shared by all
+  # button types, so two different kinds naming one action are a duplicate.
   defp action_errors(
-         %Widget{type: "Button", props: %{action: action}} = widget,
+         %Widget{type: type, props: %{action: action}} = widget,
          path,
          {acc, seen},
          keymap
        )
-       when is_binary(action) do
+       when type in @button_types and is_binary(action) do
+    noun = button_noun(type)
+
     acc =
       case __resolve_action__(keymap, action) do
         {:ok, _id} -> acc
-        :error -> [unknown_action_error(path, action, keymap) | acc]
+        :error -> [unknown_action_error(path, action, keymap, noun) | acc]
       end
 
     acc =
@@ -1831,7 +1903,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           reason: :action_without_on_press,
           prop: :action,
           message:
-            "a Button with :action #{inspect(action)} must bind :on_press, because its " <>
+            "#{noun} with :action #{inspect(action)} must bind :on_press, because its " <>
               "hotkey triggers on_press; add events: [on_press: \"handler\"] or remove :action"
         }
 
@@ -1847,7 +1919,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           prop: :action,
           first_path: first_path,
           message:
-            "the Button at #{inspect(path)} names :action #{inspect(action)}, which the widget " <>
+            "the #{type} at #{inspect(path)} names :action #{inspect(action)}, which the widget " <>
               "at #{inspect(first_path)} already names; a hotkey must trigger exactly one " <>
               "control, so remove :action from one of them"
         }
@@ -1861,7 +1933,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp action_errors(_widget, _path, state, _keymap), do: state
 
-  defp unknown_action_error(path, action, keymap) do
+  defp unknown_action_error(path, action, keymap, noun) do
     detail =
       case keymap do
         nil ->
@@ -1878,7 +1950,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       field: :props,
       reason: :unknown_action,
       prop: :action,
-      message: "a Button names :action #{inspect(action)}, but #{detail}"
+      message: "#{noun} names :action #{inspect(action)}, but #{detail}"
     }
   end
 
@@ -2031,19 +2103,37 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   end
 
   defp render_node(%Widget{type: "Button", props: props} = widget, keymap) do
-    {aria, hint} = hotkey_attrs(keymap, props[:action])
+    button(widget, keymap, "lvn-button lvn-button--#{props.variant}", nil, escape(props.label))
+  end
 
-    attrs =
-      [
-        id: widget.id,
-        class: "lvn-button lvn-button--#{props.variant}",
-        type: "button",
-        disabled: props.disabled,
-        style: style("width", props[:width]),
-        "aria-keyshortcuts": aria
-      ] ++ event_attrs(widget, :on_press, props.disabled)
+  defp render_node(%Widget{type: "ElevatedButton", props: props} = widget, keymap) do
+    button(widget, keymap, "lvn-button lvn-button--elevated", nil, escape(props.label))
+  end
 
-    ["<button", attrs(attrs), ">", escape(props.label), hint, "</button>"]
+  defp render_node(%Widget{type: "TextButton", props: props} = widget, keymap) do
+    button(widget, keymap, "lvn-button lvn-button--text", nil, escape(props.label))
+  end
+
+  defp render_node(%Widget{type: "OutlinedButton", props: props} = widget, keymap) do
+    button(widget, keymap, "lvn-button lvn-button--outlined", nil, escape(props.label))
+  end
+
+  defp render_node(%Widget{type: "IconButton", props: props} = widget, keymap) do
+    button(widget, keymap, "lvn-button lvn-button--icon", props.label, glyph(props.icon))
+  end
+
+  defp render_node(%Widget{type: "FloatingActionButton", props: props} = widget, keymap) do
+    if props.extended do
+      button(
+        widget,
+        keymap,
+        "lvn-button lvn-button--fab lvn-button--fab-extended",
+        nil,
+        [glyph(props.icon), escape(props.label)]
+      )
+    else
+      button(widget, keymap, "lvn-button lvn-button--fab", props.label, glyph(props.icon))
+    end
   end
 
   defp render_node(%Widget{type: "Container", props: props} = widget, keymap) do
@@ -2308,7 +2398,40 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     |> Enum.join(" ")
   end
 
-  # `{aria_keyshortcuts, hint_iodata}` for a `Button`'s `action`, or
+  # One button widget (docs/adr/R-025.md, D4): a native
+  # `<button type="button">` with `class`, an optional `aria-label` (for a
+  # button that shows only a glyph), `disabled`, the `width` style, the
+  # hotkey attribute and the `on_press` binding, then `content` and the
+  # hotkey hint last. `content` is already escaped iodata.
+  defp button(%Widget{props: props} = widget, keymap, class, aria_label, content) do
+    {aria, hint} = hotkey_attrs(keymap, props[:action])
+
+    attrs =
+      [
+        id: widget.id,
+        class: class,
+        type: "button",
+        "aria-label": aria_label,
+        disabled: props.disabled,
+        style: style("width", props[:width]),
+        "aria-keyshortcuts": aria
+      ] ++ event_attrs(widget, :on_press, props.disabled)
+
+    ["<button", attrs(attrs), ">", content, hint, "</button>"]
+  end
+
+  # The decorative glyph of an icon button. No inline size: `.lvn-icon`
+  # resets `--lvn-icon-size` on itself, so the `1.5rem` fallback applies.
+  # Trusted markup read from priv/icons at compile time, not escaped.
+  defp glyph(name) do
+    [
+      ~s(<svg class="lvn-icon" viewBox="0 0 24 24" focusable="false" aria-hidden="true">),
+      Icons.svg(name),
+      "</svg>"
+    ]
+  end
+
+  # `{aria_keyshortcuts, hint_iodata}` for a button widget's `action`, or
   # `{nil, []}` when there is no effective `:web` hotkey. Both values come
   # from the one `Keymap.describe/3` result, so they never disagree. The
   # hint follows the label with no whitespace; CSS adds the gap, so the

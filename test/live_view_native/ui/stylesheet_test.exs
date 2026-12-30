@@ -1077,4 +1077,179 @@ defmodule LiveViewNative.UI.StylesheetTest do
       end
     end
   end
+
+  describe "more buttons (R-025)" do
+    alias LiveViewNative.UI.{Contrast, Widget}
+
+    @kinds ~w(elevated text outlined icon fab fab-extended)
+    @new_rules ~w(.lvn-button--elevated .lvn-button--text .lvn-button--icon .lvn-button--fab
+                  .lvn-button--fab-extended .lvn-button--text:disabled
+                  .lvn-button--icon:disabled .lvn-button--elevated:disabled
+                  .lvn-button--fab:disabled)
+    @quiet "var(--lvn-button-quiet, var(--lvn-color-primary))"
+
+    defp button_widgets do
+      [
+        Widget.new("ElevatedButton", label: "A"),
+        Widget.new("TextButton", label: "A"),
+        Widget.new("OutlinedButton", label: "A"),
+        Widget.new("IconButton", icon: "add", label: "A"),
+        Widget.new("FloatingActionButton", icon: "add", label: "A"),
+        Widget.new("FloatingActionButton", icon: "add", label: "A", extended: true)
+      ]
+    end
+
+    test "every kind has its own top-level rule", %{css: css} do
+      for kind <- @kinds do
+        assert rule(css, ".lvn-button--#{kind}") != nil, kind
+      end
+
+      for selector <- @new_rules do
+        assert rule(css, selector) != nil, selector
+      end
+    end
+
+    test "every kind carries lvn-button, so the shared focus and disabled rules apply (2.4.7, 1.4.1)",
+         %{css: css} do
+      for widget <- button_widgets() do
+        assert {:ok, html} = HTMLRenderer.render_to_string(widget)
+        assert [class] = html |> Floki.parse_fragment!() |> Floki.attribute("button", "class")
+        assert "lvn-button" in String.split(class), widget.type
+      end
+
+      focus = declarations(rule(css, ".lvn-button:focus-visible"))
+      assert {"outline", "2px solid var(--lvn-color-focus)"} in focus
+      assert {"outline-offset", "2px"} in focus
+
+      assert {"border-style", "dashed"} in declarations(rule(css, ".lvn-button:disabled"))
+
+      # Inside a :primary box the ring is on-primary with the root focus band.
+      assert rule(css, ".lvn-container--primary .lvn-button:focus-visible") =~
+               "var(--lvn-base-focus)"
+
+      assert {"--lvn-color-focus", "var(--lvn-color-on-primary)"} in declarations(
+               rule(css, ".lvn-container--primary")
+             )
+    end
+
+    test "the new rules come before the shared :focus-visible and :disabled rules", %{css: css} do
+      {shared_focus, _} = :binary.match(css, "\n.lvn-button:focus-visible")
+      {shared_disabled, _} = :binary.match(css, "\n.lvn-button:disabled")
+
+      for kind <- @kinds do
+        {at, _} = :binary.match(css, "\n.lvn-button--#{kind} {")
+        assert at < shared_focus, kind
+        assert at < shared_disabled, kind
+      end
+    end
+
+    test "colors of each kind", %{css: css} do
+      for selector <- [".lvn-button--elevated", ".lvn-button--fab"] do
+        decls = declarations(rule(css, selector))
+        assert {"color", "var(--lvn-color-on-primary)"} in decls, selector
+        assert {"background-color", "var(--lvn-color-primary)"} in decls, selector
+        assert {"border-color", "var(--lvn-color-primary)"} in decls, selector
+        assert Enum.any?(decls, &match?({"box-shadow", _}, &1)), selector
+      end
+
+      for selector <- [".lvn-button--text", ".lvn-button--icon"] do
+        decls = declarations(rule(css, selector))
+        assert {"color", @quiet} in decls, selector
+        assert {"background-color", "transparent"} in decls, selector
+        assert {"border-color", "transparent"} in decls, selector
+      end
+
+      outlined = declarations(rule(css, ".lvn-button--outlined"))
+      assert {"color", "var(--lvn-color-primary)"} in outlined
+      assert {"border-color", "var(--lvn-color-border)"} in outlined
+    end
+
+    test "text and icon buttons follow the color container through --lvn-button-quiet (1.4.3)",
+         %{css: css} do
+      assert {"--lvn-button-quiet", "var(--lvn-color-on-primary)"} in declarations(
+               rule(css, ".lvn-container--primary")
+             )
+
+      for selector <- [".lvn-container--background", ".lvn-container--surface"] do
+        assert {"--lvn-button-quiet", "initial"} in declarations(rule(css, selector)), selector
+      end
+
+      # Internal: not a --lvn-color-* token, so the contrast helper ignores it.
+      refute Map.has_key?(Contrast.colors(css), "--lvn-button-quiet")
+    end
+
+    test "disabled text and icon buttons get a visible dashed border, not color alone (1.4.1)",
+         %{css: css} do
+      for selector <- [".lvn-button--text:disabled", ".lvn-button--icon:disabled"] do
+        assert {"border-color", "var(--lvn-color-border)"} in declarations(rule(css, selector)),
+               selector
+      end
+
+      # Disabled filled kinds drop the fill and the shadow, so the dashes show.
+      for selector <- [".lvn-button--elevated:disabled", ".lvn-button--fab:disabled"] do
+        decls = declarations(rule(css, selector))
+        assert {"background-color", "var(--lvn-color-background)"} in decls, selector
+        assert {"border-color", "var(--lvn-color-border)"} in decls, selector
+        assert {"box-shadow", "none"} in decls, selector
+        # The root text color, never the on-primary text of a :primary box.
+        assert {"color", "var(--lvn-base-text)"} in decls, selector
+      end
+
+      c = Contrast.colors(css)
+      assert Contrast.ratio(c["--lvn-color-border"], c["--lvn-color-background"]) >= 3.0
+      assert Contrast.ratio(c["--lvn-color-text"], c["--lvn-color-background"]) >= 4.5
+    end
+
+    test "label text has at least 4.5:1 against its background (1.4.3)", %{css: css} do
+      c = Contrast.colors(css)
+
+      for {fg, bg, kinds} <- [
+            {"--lvn-color-on-primary", "--lvn-color-primary", "elevated, fab, quiet in :primary"},
+            {"--lvn-color-primary", "--lvn-color-background", "text, outlined, icon"},
+            {"--lvn-color-primary", "--lvn-color-surface", "text, outlined, icon on surface"}
+          ] do
+        assert Contrast.ratio(c[fg], c[bg]) >= 4.5, "#{fg} on #{bg} (#{kinds})"
+      end
+    end
+
+    test "boundaries, glyphs and the focus ring have at least 3:1 (1.4.11)", %{css: css} do
+      c = Contrast.colors(css)
+
+      for {fg, bg, what} <- [
+            {"--lvn-color-border", "--lvn-color-background", "outlined boundary"},
+            {"--lvn-color-primary", "--lvn-color-background", "elevated and fab fill"},
+            {"--lvn-color-primary", "--lvn-color-background", "icon glyph"},
+            {"--lvn-color-on-primary", "--lvn-color-primary", "glyph on fab"},
+            {"--lvn-color-focus", "--lvn-color-background", "focus ring"},
+            {"--lvn-color-on-primary", "--lvn-color-primary", "focus ring in :primary"}
+          ] do
+        assert Contrast.ratio(c[fg], c[bg]) >= 3.0, what
+      end
+    end
+
+    test "sizes are rem or em, with no fixed height and no other change (1.4.4, 1.4.10)",
+         %{css: css} do
+      for selector <- @new_rules do
+        body = rule(css, selector)
+        refute body =~ ~r/\d\s*px\b/, selector
+        refute body =~ ~r/(^|[\s;])height\s*:/, selector
+        refute body =~ ~r/opacity/, selector
+        refute body =~ ~r/outline/, selector
+        refute body =~ ~r/overflow\s*:/, selector
+        refute body =~ ~r/z-index/, selector
+        refute body =~ ~r/(^|[\s;])order\s*:/, selector
+      end
+
+      fab = declarations(rule(css, ".lvn-button--fab"))
+      assert {"min-height", "3.5rem"} in fab
+      assert {"min-width", "3.5rem"} in fab
+      assert {"padding", "0.5em"} in declarations(rule(css, ".lvn-button--icon"))
+
+      # max-width and the 2px border come from the shared rule.
+      shared = declarations(rule(css, ".lvn-button"))
+      assert {"max-width", "100%"} in shared
+      assert {"border-width", "2px"} in shared
+      assert {"overflow-wrap", "anywhere"} in shared
+    end
+  end
 end

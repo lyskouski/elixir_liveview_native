@@ -215,10 +215,12 @@ defmodule LiveViewNative.UI.App do
 
   ## Hotkeys
 
-  A `Button` can name an action from a `LiveViewNative.UI.Action.Keymap`
-  with its `action` prop. Its effective `:web` hotkey then triggers the
-  button's `on_press`, through the same `handle_event/3` clause as a click.
-  See `docs/adr/R-061.md`.
+  A button widget (`Button`, `ElevatedButton`, `TextButton`,
+  `OutlinedButton`, `IconButton` or `FloatingActionButton`) can name an
+  action from a `LiveViewNative.UI.Action.Keymap` with its `action` prop.
+  Its effective `:web` hotkey then triggers the button's `on_press`,
+  through the same `handle_event/3` clause as a click. See
+  `docs/adr/R-061.md` and `docs/adr/R-025.md`.
 
   Return the keymap from the optional `c:keymap/1` callback and keep it in
   assigns:
@@ -252,7 +254,7 @@ defmodule LiveViewNative.UI.App do
 
     * **Only `:web`.** HTML always uses the `:web` hotkey. There is no OS
       detection, so a Mac browser shows and uses `Ctrl+S`, not `⌘S`.
-    * **Disabled actions.** A `Button` whose action has `enabled: false`
+    * **Disabled actions.** A button widget whose action has `enabled: false`
       is rendered and decoded as `disabled: true`.
     * **One hotkey app per page.** When `c:keymap/1` returns a keymap, the
       wrapper is `<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys">`.
@@ -902,7 +904,9 @@ defmodule LiveViewNative.UI.App do
 
   # The validated, default-filled tree for `assigns` and the app's keymap.
   # Shared by rendering and event decoding, so both see the same tree. A
-  # `Button` whose action is disabled (`enabled: false`) is made
+  # button widget (`Button`, `ElevatedButton`, `TextButton`,
+  # `OutlinedButton`, `IconButton`, `FloatingActionButton`) whose action is
+  # disabled (`enabled: false`) is made
   # `disabled: true` here, once (docs/adr/R-061.md, A4).
   defp current_tree!(module, assigns) do
     %{widgets: widgets} = module.__lvn_ui_app__()
@@ -937,24 +941,35 @@ defmodule LiveViewNative.UI.App do
 
   defp apply_disabled_actions(tree, nil), do: tree
 
+  # Any button widget (`HTMLRenderer.__button_types__/0`) whose action is
+  # disabled. A button has no children, so there is nothing to recurse
+  # into. Other widgets with an `action` prop fall through to the next
+  # clause.
   defp apply_disabled_actions(
-         %Widget{type: "Button", props: %{action: action} = props} = widget,
+         %Widget{type: type, props: %{action: action} = props} = widget,
          keymap
        )
-       when is_binary(action) do
-    with {:ok, id} <- HTMLRenderer.__resolve_action__(keymap, action),
-         {:ok, %{enabled: false}} <- Keymap.action(keymap, id) do
-      %{widget | props: %{props | disabled: true}}
+       when is_binary(action) and is_binary(type) do
+    if type in HTMLRenderer.__button_types__() do
+      with {:ok, id} <- HTMLRenderer.__resolve_action__(keymap, action),
+           {:ok, %{enabled: false}} <- Keymap.action(keymap, id) do
+        %{widget | props: %{props | disabled: true}}
+      else
+        _ -> widget
+      end
     else
-      _ -> widget
+      recurse_disabled_actions(widget, keymap)
     end
   end
 
-  defp apply_disabled_actions(%Widget{children: children} = widget, keymap) do
-    %{widget | children: Enum.map(children, &apply_disabled_actions(&1, keymap))}
-  end
+  defp apply_disabled_actions(%Widget{} = widget, keymap),
+    do: recurse_disabled_actions(widget, keymap)
 
   defp apply_disabled_actions(text, _keymap), do: text
+
+  defp recurse_disabled_actions(%Widget{children: children} = widget, keymap) do
+    %{widget | children: Enum.map(children, &apply_disabled_actions(&1, keymap))}
+  end
 
   @doc """
   Renders a `<link>` to the stylesheet that styles the widget HTML.
