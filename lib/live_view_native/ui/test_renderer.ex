@@ -25,8 +25,10 @@ defmodule LiveViewNative.UI.TestRenderer do
     * **(c) Accessibility.** `accessibility/1` returns, for every widget, the
       role, name, value and state from its `LiveViewNative.UI.WidgetDef`
       accessibility declaration, with prop defaults applied. Decorative
-      widgets and everything under them are `hidden: true` and expose
-      nothing. Decorative widgets, and widgets inside them, cannot take focus.
+      widgets, widgets whose `hidden:` prop is `true` (for example a
+      decorative `Image`, see `LiveViewNative.UI.WidgetDef.hidden?/2`), and
+      everything under them are `hidden: true` and expose nothing. Such
+      widgets, and widgets inside them, cannot take focus.
 
   ## Validation and defaults
 
@@ -323,9 +325,12 @@ defmodule LiveViewNative.UI.TestRenderer do
   Moves the test focus to the widget with `id`.
 
   Returns `{:ok, state}`, `{:error, :not_found}` when no widget has that id,
-  or `{:error, :not_focusable}` when the widget is decorative or sits inside
-  a decorative widget. Without `:defs` there is no declaration to mark a
-  widget decorative, so every existing id is focusable. Focus is not logged.
+  or `{:error, :not_focusable}` when the widget is hidden, or sits inside a
+  hidden widget. A widget is hidden when its kind is decorative or its
+  `hidden:` prop is `true` (`LiveViewNative.UI.WidgetDef.hidden?/2`), such
+  as an `Image` with `decorative: true`. Without `:defs` there is no
+  declaration to hide a widget, so every existing id is focusable. Focus is
+  not logged.
 
   ## Examples
 
@@ -347,7 +352,7 @@ defmodule LiveViewNative.UI.TestRenderer do
       {:ok, widget, ancestors} ->
         index = index_defs(defs)
 
-        if Enum.any?([widget.type | ancestors], &decorative?(index, &1)) do
+        if Enum.any?([widget | ancestors], &hidden?(index, &1)) do
           {:error, :not_focusable}
         else
           {:ok, %{state | focus: id}}
@@ -373,10 +378,15 @@ defmodule LiveViewNative.UI.TestRenderer do
       `nil`, the declared default is used, or `nil` when there is none;
     * the `:children` name joins the node's direct text children with
       `" "`, or is `nil` when it has none;
+    * the `:text_content` name joins every text node in the node's subtree,
+      in pre-order, with no separator, as HTML reads a paragraph, or is
+      `nil` when there is none;
     * `state` has every declared state key.
 
-  A decorative node and all of its descendants are `hidden: true` with
-  `role: nil`, `name: nil`, `value: nil` and `state: %{}`.
+  A hidden node and all of its descendants are `hidden: true` with
+  `role: nil`, `name: nil`, `value: nil` and `state: %{}`. A node is hidden
+  when its kind is decorative, or its declaration names a `hidden:` prop
+  that is `true` on it (`LiveViewNative.UI.WidgetDef.hidden?/2`).
 
   Raises `ArgumentError` when the state was rendered without `:defs`.
   """
@@ -509,7 +519,7 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   defp contains_id?(_text, _id), do: false
 
-  # Returns the widget with `id` and the types of its ancestors, nearest first.
+  # Returns the widget with `id` and its ancestor nodes, nearest first.
   defp find_with_ancestors(tree, id, ancestors) when is_binary(id) do
     do_find(tree, id, ancestors)
   end
@@ -518,9 +528,9 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   defp do_find(%Widget{id: id} = widget, id, ancestors), do: {:ok, widget, ancestors}
 
-  defp do_find(%Widget{type: type, children: children}, id, ancestors) do
+  defp do_find(%Widget{children: children} = widget, id, ancestors) do
     Enum.find_value(children, :error, fn child ->
-      case do_find(child, id, [type | ancestors]) do
+      case do_find(child, id, [widget | ancestors]) do
         {:ok, _widget, _ancestors} = found -> found
         :error -> nil
       end
@@ -576,10 +586,11 @@ defmodule LiveViewNative.UI.TestRenderer do
     end)
   end
 
-  defp decorative?(index, type) do
+  # A node whose type has no definition is not hidden.
+  defp hidden?(index, %Widget{type: type} = node) do
     case Map.fetch(index, type) do
-      {:ok, %{accessibility: %{decorative: true}}} -> true
-      _other -> false
+      {:ok, definition} -> WidgetDef.hidden?(definition, node)
+      :error -> false
     end
   end
 
@@ -587,7 +598,7 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   defp snapshot(%Widget{} = node, path, index, hidden?, acc) do
     definition = Map.get(index, node.type)
-    hidden? = hidden? or decorative?(index, node.type)
+    hidden? = hidden? or hidden?(index, node)
     acc = [node_info(node, path, definition, hidden?) | acc]
 
     node.children
@@ -632,6 +643,13 @@ defmodule LiveViewNative.UI.TestRenderer do
     case Enum.filter(children, &is_binary/1) do
       [] -> nil
       texts -> Enum.join(texts, " ")
+    end
+  end
+
+  defp resolve(:text_content, %Widget{} = node, _definition) do
+    case node |> collect_text([]) |> Enum.reverse() do
+      [] -> nil
+      texts -> Enum.join(texts)
     end
   end
 

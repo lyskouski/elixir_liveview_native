@@ -912,4 +912,169 @@ defmodule LiveViewNative.UI.StylesheetTest do
       end
     end
   end
+
+  describe "text and media (R-024)" do
+    alias LiveViewNative.UI.Contrast
+
+    @styles ~w(display headline title body label caption)
+    @style_classes ~w(display headline title label caption)
+    @media_classes ~w(lvn-rich-text lvn-text--display lvn-text--headline lvn-text--title
+                      lvn-text--label lvn-text--caption lvn-text--medium lvn-text--bold
+                      lvn-text--italic lvn-text--align-start lvn-text--align-center
+                      lvn-text--align-end lvn-text--align-justify lvn-span--monospace
+                      lvn-image lvn-image--contain lvn-image--cover lvn-image--fill
+                      lvn-image--none lvn-image--scale-down lvn-icon)
+
+    # `[{selector, body}]` of every top-level rule whose selector names a
+    # text or media class.
+    defp media_rules(css) do
+      ~r/(?:^|\n)([^{}\n@][^{}]*?)\s*\{([^{}]*)\}/
+      |> Regex.scan(strip_comments(css), capture: :all_but_first)
+      |> Enum.filter(fn [selector, _body] ->
+        selector =~ ~r/\.lvn-(text|rich-text|span|image|icon)\b/
+      end)
+      |> Enum.map(fn [selector, body] -> {String.trim(selector), body} end)
+    end
+
+    defp text_rule?(selector), do: selector =~ ~r/\.lvn-(text|rich-text|span)\b/
+
+    test "the type scale is on :root, sizes in rem and line heights unitless", %{css: css} do
+      root = rule(css, ":root")
+
+      for style <- @styles do
+        assert root =~ ~r/--lvn-text-#{style}-size:\s*[\d.]+rem;/, style
+        assert root =~ ~r/--lvn-text-#{style}-line-height:\s*[\d.]+;/, style
+      end
+    end
+
+    test "every new class has its own rule, in a commented block", %{css: css} do
+      for class <- @media_classes do
+        assert css =~ ~r/(^|\n)\.#{class}\s*\{/, class
+      end
+
+      assert css =~ ~r/Text and media \(R-024/
+    end
+
+    test ".lvn-text and .lvn-rich-text use the body scale and wrap long words (1.4.10)",
+         %{css: css} do
+      for selector <- [".lvn-text", ".lvn-rich-text"] do
+        decls = declarations(rule(css, selector))
+        assert {"color", "var(--lvn-color-text)"} in decls, selector
+        assert {"font-size", "var(--lvn-text-body-size)"} in decls, selector
+        assert {"line-height", "var(--lvn-text-body-line-height)"} in decls, selector
+        assert {"overflow-wrap", "anywhere"} in decls, selector
+      end
+
+      assert {"margin", "0"} in declarations(rule(css, ".lvn-rich-text"))
+    end
+
+    test "each style class sets the size and line height from the scale", %{css: css} do
+      for style <- @style_classes do
+        assert declarations(rule(css, ".lvn-text--#{style}")) == [
+                 {"font-size", "var(--lvn-text-#{style}-size)"},
+                 {"line-height", "var(--lvn-text-#{style}-line-height)"}
+               ]
+      end
+    end
+
+    test "weight, italic, align and monospace rules", %{css: css} do
+      assert declarations(rule(css, ".lvn-text--medium")) == [{"font-weight", "500"}]
+      assert declarations(rule(css, ".lvn-text--bold")) == [{"font-weight", "700"}]
+      assert declarations(rule(css, ".lvn-text--italic")) == [{"font-style", "italic"}]
+
+      for align <- ~w(start center end justify) do
+        assert declarations(rule(css, ".lvn-text--align-#{align}")) == [
+                 {"display", "block"},
+                 {"text-align", align}
+               ]
+      end
+
+      assert declarations(rule(css, ".lvn-span--monospace")) ==
+               [{"font-family", "ui-monospace, monospace"}]
+    end
+
+    test ".lvn-image reflows and keeps its aspect ratio (1.4.10)", %{css: css} do
+      decls = declarations(rule(css, ".lvn-image"))
+
+      assert {"--lvn-width", "initial"} in decls
+      assert {"--lvn-height", "initial"} in decls
+      assert {"max-width", "100%"} in decls
+      assert {"width", "var(--lvn-width, auto)"} in decls
+      assert {"height", "var(--lvn-height, auto)"} in decls
+
+      for fit <- ~w(contain cover fill none scale-down) do
+        assert declarations(rule(css, ".lvn-image--#{fit}")) == [{"object-fit", fit}]
+      end
+    end
+
+    test ".lvn-icon draws with currentColor in rem (1.4.4, 1.4.11)", %{css: css} do
+      decls = declarations(rule(css, ".lvn-icon"))
+
+      assert {"stroke", "currentColor"} in decls
+      assert {"fill", "none"} in decls
+      assert {"width", "var(--lvn-icon-size, 1.5rem)"} in decls
+      assert {"height", "var(--lvn-icon-size, 1.5rem)"} in decls
+      assert {"--lvn-icon-size", "initial"} in decls
+    end
+
+    test "text contrast is at least 4.5:1 on the background and surface (1.4.3)", %{css: css} do
+      colors = Contrast.colors(css)
+      text = colors["--lvn-color-text"]
+
+      for background <- ["--lvn-color-background", "--lvn-color-surface"] do
+        assert Contrast.ratio(text, colors[background]) >= 4.5, background
+      end
+    end
+
+    test "icon contrast is at least 3:1 (1.4.11)", %{css: css} do
+      colors = Contrast.colors(css)
+
+      for {fg, bg} <- [
+            {"--lvn-color-text", "--lvn-color-background"},
+            {"--lvn-color-text", "--lvn-color-surface"},
+            {"--lvn-color-on-primary", "--lvn-color-primary"}
+          ] do
+        assert Contrast.ratio(colors[fg], colors[bg]) >= 3.0, "#{fg} on #{bg}"
+      end
+    end
+
+    test "colors come only from --lvn-color-text or inherit, with no opacity (1.4.1, 1.4.3)",
+         %{css: css} do
+      rules = media_rules(css)
+      assert length(rules) >= length(@media_classes)
+
+      for {selector, body} <- rules do
+        for {"color", value} <- declarations(body) do
+          assert value in ["var(--lvn-color-text)", "inherit"], selector
+        end
+
+        refute body =~ ~r/opacity/, selector
+      end
+    end
+
+    test "no px, nowrap, overflow, z-index or order in these rules (1.4.4, 1.4.10)",
+         %{css: css} do
+      for {selector, body} <- media_rules(css) do
+        refute body =~ ~r/\d\s*px\b/, selector
+        refute body =~ ~r/white-space:\s*nowrap/, selector
+        refute body =~ ~r/overflow\s*:/, selector
+        refute body =~ ~r/z-index/, selector
+        refute body =~ ~r/(^|[\s;])order\s*:/, selector
+        refute body =~ ~r/outline/, selector
+      end
+    end
+
+    test "no text rule sets a fixed height, a max-height or a unit on line-height (1.4.12)",
+         %{css: css} do
+      for {selector, body} <- media_rules(css), text_rule?(selector) do
+        refute body =~ ~r/(^|[\s;])height\s*:/, selector
+        refute body =~ ~r/max-height/, selector
+        refute body =~ ~r/(^|[\s;])width\s*:/, selector
+
+        for {"line-height", value} <- declarations(body) do
+          assert value =~ ~r/^var\(--lvn-text-[a-z]+-line-height\)$/, selector
+        end
+      end
+    end
+  end
 end
