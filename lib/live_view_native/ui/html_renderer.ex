@@ -3754,21 +3754,35 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp submit_wire(id), do: %{"lvn_event" => "on_submit", "lvn_widget" => id}
 
-  # An id as a CSS selector part: every character outside
-  # `[A-Za-z0-9_-]` is escaped with a backslash, and a leading digit is
-  # written as a hex escape, as CSS identifiers require.
-  defp css_id(<<digit, rest::binary>>) when digit in ?0..?9,
-    do: "\\3#{<<digit>>} " <> css_id_rest(rest)
+  # An id as a CSS selector part, escaped as the CSSOM `CSS.escape()`
+  # algorithm does: NUL becomes U+FFFD; control characters, a leading
+  # digit and a digit after a leading `-` become hex escapes; a lone `-` is
+  # `\-`; letters, digits, `-`, `_` and non-ASCII characters stay as they
+  # are; any other character is escaped with a backslash. So any id gives a
+  # valid selector, and LiveView's `focus` command never throws on it.
+  defp css_id("-"), do: "\\-"
 
-  defp css_id(id), do: css_id_rest(id)
-
-  defp css_id_rest(id) do
-    for <<char::utf8 <- id>>, into: "" do
-      if char in ?a..?z or char in ?A..?Z or char in ?0..?9 or char in [?_, ?-],
-        do: <<char::utf8>>,
-        else: "\\" <> <<char::utf8>>
-    end
+  defp css_id(id) do
+    id
+    |> String.codepoints()
+    |> Enum.with_index()
+    |> Enum.map_join(fn {char, index} -> css_char(char, index, id) end)
   end
+
+  defp css_char(<<0>>, _index, _id), do: "\uFFFD"
+
+  defp css_char(<<c>>, _index, _id) when c in 0x01..0x1F or c == 0x7F, do: hex_escape(c)
+  defp css_char(<<c>>, 0, _id) when c in ?0..?9, do: hex_escape(c)
+  defp css_char(<<c>>, 1, "-" <> _) when c in ?0..?9, do: hex_escape(c)
+
+  defp css_char(<<c>>, _index, _id)
+       when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c in [?-, ?_],
+       do: <<c>>
+
+  defp css_char(<<c>>, _index, _id) when c < 0x80, do: "\\" <> <<c>>
+  defp css_char(char, _index, _id), do: char
+
+  defp hex_escape(c), do: "\\" <> String.downcase(Integer.to_string(c, 16)) <> " "
 
   # `{aria_keyshortcuts, hint}` of a `Form`'s `action`. Unlike a button, a
   # form has no disabled state to show, so a disabled action shows no

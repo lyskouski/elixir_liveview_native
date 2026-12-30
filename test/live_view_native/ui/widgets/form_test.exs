@@ -550,6 +550,23 @@ defmodule LiveViewNative.UI.Widgets.FormTest do
       assert [_, ["focus", %{"to" => "#\\31 a\\.b"}]] = Jason.decode!(submit)
     end
 
+    test "a focus target id is escaped like CSS.escape(): control characters, -digit, lone -" do
+      for {id, selector} <- [
+            {"-1x", "#-\\31 x"},
+            {"-", "#\\-"},
+            {"a\nb", "#a\\a b"},
+            {"a\u007Fb", "#a\\7f b"},
+            {"é x", "#é\\ x"},
+            {"a-1_", "#a-1_"}
+          ] do
+        tree =
+          form([changeset: cs(a: "x")], [Widget.new("TextField", id: id, label: "A", field: "a")])
+
+        [submit] = attr(html!(tree), "form", "phx-submit")
+        assert [_, ["focus", %{"to" => ^selector}]] = Jason.decode!(submit), inspect(id)
+      end
+    end
+
     test "focus order: fields, then summary links, then the submit button; no key or pointer bindings" do
       html = html!(form([changeset: cs(email: "x", size: "y")], [email(), radio("s", "s")]))
 

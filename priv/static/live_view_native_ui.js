@@ -246,7 +246,13 @@ export function handleKeydown(hook, event) {
   const selector = focusSelector(commandAttribute(el))
   if (selector !== null) {
     const doc = el.ownerDocument || globalThis.document
-    const target = doc && typeof doc.querySelector === "function" ? doc.querySelector(selector) : null
+    let target = null
+    try {
+      target = doc && typeof doc.querySelector === "function" ? doc.querySelector(selector) : null
+    } catch (_error) {
+      // A selector the browser rejects moves no focus; the push is sent.
+      target = null
+    }
     if (target && typeof target.focus === "function") target.focus()
   }
 }
