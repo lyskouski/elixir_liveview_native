@@ -209,7 +209,7 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
 
     test "core/0 has 34 modules and ends with FloatingActionButton and the four inputs" do
       core = Widgets.core()
-      assert length(core) == 60
+      assert length(core) == 63
       assert Enum.slice(core, 29, 5) == [Widgets.FloatingActionButton | @modules]
       assert Enum.map(@modules, & &1.__widget_def__().type) == @types
     end

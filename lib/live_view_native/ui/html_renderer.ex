@@ -82,6 +82,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `Avatar` | `<img id="<id>" class="lvn-avatar lvn-avatar--<size>" src="<src>" alt="<label>">` | no `asset` or `url` → `<span class="lvn-avatar lvn-avatar--<size>" role="img" aria-label="<label>"><span class="lvn-avatar__initials" aria-hidden="true">initials</span></span>`, or the `aria-hidden` person glyph without `initials`; `decorative: true` → `alt=""`, or `aria-hidden="true"` instead of `role` and `aria-label` |
   | `LinearProgress` | `<div id="<id>" class="lvn-linear-progress"><span class="lvn-linear-progress__label" aria-hidden="true">label</span><div class="lvn-linear-progress__bar" role="progressbar" aria-label="<label>" aria-valuemin="<min>" aria-valuemax="<max>" aria-valuenow="<value>"><span class="lvn-linear-progress__track" aria-hidden="true"><span class="lvn-linear-progress__fill" style="--lvn-progress:<percent>"></span></span></div></div>` | `value_text` → `aria-valuetext`; no `value` → class `lvn-linear-progress--indeterminate`, `aria-busy="true"`, no `aria-valuenow`, `aria-valuetext` or `style`; `show_label: false` → no label `<span>` |
   | `CircularProgress` | `<div id="<id>" class="lvn-circular-progress lvn-circular-progress--<size>"><div class="lvn-circular-progress__bar" role="progressbar" … style="--lvn-progress:<percent>"><svg class="lvn-circular-progress__ring" viewBox="0 0 24 24" focusable="false" aria-hidden="true">…two circles…</svg></div><span class="lvn-circular-progress__label" aria-hidden="true">label</span></div>` | as `LinearProgress`, with class `lvn-circular-progress--indeterminate` |
+  | `AnimatedContainer` | `<div class="lvn-container lvn-animated lvn-animated--<curve>" style="--lvn-animation-duration:<n>ms">…child…</div>` | as `Container`: `color: c` → class `lvn-container--<c>` before `lvn-animated`, and the size custom properties before `--lvn-animation-duration`; `curve` → `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out` (`_` as `-`) |
+  | `AnimatedOpacity` | `<div class="lvn-animated-opacity lvn-animated lvn-animated--<curve>" style="--lvn-opacity:<v>;--lvn-animation-duration:<n>ms">…child…</div>` | hidden (`opacity: 0` or `decorative: true`, `WidgetDef.hidden?/2`) → `aria-hidden="true" inert` before `style` |
+  | `AnimatedSwitcher` | `<div id="<id>" class="lvn-animated-switcher" phx-hook="LvnSwitcher" tabindex="-1" data-lvn-child="<child id>" style="--lvn-animation-duration:<n>ms"><div id="<id>--<child id>" class="lvn-animated-switcher__child lvn-animated lvn-animated--<curve>">…child…</div></div>` | a new child `id` gives a new wrapper `id`, so LiveView inserts a new element, which fades in; the switcher needs an `id` (`:missing_id`) |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-button--elevated`,
@@ -147,10 +150,16 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-linear-progress__fill`, `lvn-circular-progress`,
   `lvn-circular-progress--<size>`, `lvn-circular-progress--indeterminate`,
   `lvn-circular-progress__bar`, `lvn-circular-progress__ring`,
-  `lvn-circular-progress__track`, `lvn-circular-progress__fill` and
-  `lvn-circular-progress__label`. `--lvn-progress` is the filled part of a
+  `lvn-circular-progress__track`, `lvn-circular-progress__fill`,
+  `lvn-circular-progress__label`, `lvn-animated`, `lvn-animated--linear`,
+  `lvn-animated--ease`, `lvn-animated--ease-in`, `lvn-animated--ease-out`,
+  `lvn-animated--ease-in-out`, `lvn-animated-opacity`,
+  `lvn-animated-switcher` and `lvn-animated-switcher__child`. `--lvn-progress` is the filled part of a
   progress widget as a unitless percentage (`40` for 40 %), so the same
-  value sets the bar's width and the ring's `stroke-dasharray`. Body text has no style class of
+  value sets the bar's width and the ring's `stroke-dasharray`.
+  `--lvn-animation-duration` (milliseconds, with `ms`) and `--lvn-opacity`
+  (unitless, `0` to `1`) carry the implicit animation props
+  (`docs/adr/R-033.md`). Body text has no style class of
   its own: `.lvn-text` and `.lvn-rich-text` carry the `:body` size.
 
   Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
@@ -734,6 +743,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   }
 
   alias LiveViewNative.UI.Action.Keymap
+  alias LiveViewNative.UI.Widgets.AnimatedOpacity
   alias LiveViewNative.UI.Transition.{FadeTransition, SlideTransition, SwapTransition}
 
   defstruct tree: nil, html: "", keymap: nil, environment: %Environment{}, theme: nil
@@ -1271,6 +1281,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # Range-checked props per type, in declaration order, with their minimum.
   @range_props %{
     "Container" => Enum.map(@size_props, &{&1, 0}),
+    "AnimatedContainer" => Enum.map(@size_props, &{&1, 0}),
     "Padding" => [padding: 0, padding_x: 0, padding_y: 0],
     "SizedBox" => [width: 0, height: 0],
     "Spacer" => [flex: 1],
@@ -2262,6 +2273,21 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       message:
         "a Badge must have an id: its label element is named after it, so the marked " <>
           "widget can point to it; set :id"
+    }
+
+    [error | acc]
+  end
+
+  # An `AnimatedSwitcher` carries the `LvnSwitcher` hook, which needs an id
+  # (docs/adr/R-033.md, D4).
+  defp id_errors(%Widget{id: nil, type: "AnimatedSwitcher"}, path, _ctx, acc) do
+    error = %{
+      path: path,
+      field: :id,
+      reason: :missing_id,
+      message:
+        "an AnimatedSwitcher must have an id: its focus hook and its child's wrapper are " <>
+          "named after it; set :id"
     }
 
     [error | acc]
@@ -3982,6 +4008,64 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     box(widget, class, size_pairs(props, @size_props), [], keymap)
   end
 
+  # Implicit animations (docs/adr/R-033.md, D5). The `AnimatedContainer`
+  # sizes are those of `Container`, byte for byte.
+  defp render_node(%Widget{type: "AnimatedContainer", props: props} = widget, keymap) do
+    class =
+      Enum.join(
+        ["lvn-container"] ++
+          if(props[:color], do: ["lvn-container--#{props[:color]}"], else: []) ++
+          ["lvn-animated", curve_class(props.curve)],
+        " "
+      )
+
+    box(widget, class, size_pairs(props, @size_props) ++ [duration_pair(props)], [], keymap)
+  end
+
+  defp render_node(%Widget{type: "AnimatedOpacity", props: props} = widget, keymap) do
+    class = "lvn-animated-opacity lvn-animated " <> curve_class(props.curve)
+    pairs = [{"--lvn-opacity", opacity_value(props.opacity)}, duration_pair(props)]
+
+    extra =
+      if WidgetDef.hidden?(AnimatedOpacity.__widget_def__(), widget),
+        do: ["aria-hidden": "true", inert: true],
+        else: []
+
+    box(widget, class, pairs, extra, keymap)
+  end
+
+  # The wrapper id joins the switcher id and the child id, so no id appears
+  # twice and a new child id makes LiveView insert a new wrapper, which
+  # starts the fade (docs/adr/R-033.md, Option 2A).
+  defp render_node(
+         %Widget{type: "AnimatedSwitcher", id: id, props: props, children: [child]} = widget,
+         keymap
+       ) do
+    child_id = child.id
+
+    [
+      "<div",
+      attrs(
+        [id: id, class: "lvn-animated-switcher"] ++
+          panel_attrs(widget) ++
+          [
+            "phx-hook": "LvnSwitcher",
+            tabindex: "-1",
+            "data-lvn-child": child_id,
+            style: join_style([duration_pair(props)])
+          ]
+      ),
+      "><div",
+      attrs(
+        id: "#{id}--#{child_id}",
+        class: "lvn-animated-switcher__child lvn-animated " <> curve_class(props.curve)
+      ),
+      ">",
+      render_node(child, keymap),
+      "</div></div>"
+    ]
+  end
+
   defp render_node(%Widget{type: "Padding", props: props} = widget, keymap) do
     pairs = size_pairs(props, [:padding, :padding_x, :padding_y])
     box(widget, "lvn-padding", pairs, [], keymap)
@@ -4867,6 +4951,20 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       {"--lvn-#{css_name(name)}", value}
     end
   end
+
+  # The CSS class of an animation curve: `lvn-animated--ease-in-out` for
+  # `:ease_in_out`. The class sets the CSS timing function of the same
+  # name (docs/adr/R-033.md, Option 5A).
+  defp curve_class(curve) when curve in [:linear, :ease, :ease_in, :ease_out, :ease_in_out],
+    do: "lvn-animated--" <> String.replace(Atom.to_string(curve), "_", "-")
+
+  defp duration_pair(props), do: {"--lvn-animation-duration", "#{props.duration}ms"}
+
+  # The opacity as given, `0`, `1` or `0.5`; a whole float prints without
+  # its fraction.
+  defp opacity_value(n) when is_integer(n), do: Integer.to_string(n)
+  defp opacity_value(n) when is_float(n) and n == trunc(n), do: Integer.to_string(trunc(n))
+  defp opacity_value(n) when is_float(n), do: :erlang.float_to_binary(n, [:short])
 
   defp length_value(token) when is_atom(token), do: "var(--lvn-space-#{token})"
   defp length_value(n), do: "#{__rem__(n)}rem"

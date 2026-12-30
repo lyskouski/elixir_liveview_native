@@ -185,7 +185,7 @@ defmodule LiveViewNative.UI.Widgets.StackLayoutTest do
 
     test "come after Flexible in core/0, in the order Stack, Positioned, Wrap" do
       core = Widgets.core()
-      assert length(core) == 60
+      assert length(core) == 63
       assert Enum.slice(core, 11, 4) == [Widgets.Flexible | @modules]
     end
   end

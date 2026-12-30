@@ -213,9 +213,12 @@ defmodule LiveViewNative.UI.WidgetDef do
       most once. `:current` marks the item for the screen being shown, for
       example in a navigation bar; the HTML renderer writes it as
       `aria-current="page"` (`docs/adr/R-030.md`).
-    * `:hidden` - `{:prop, name}` naming a `:boolean` prop. When that prop
-      is `true` on a node, the node and its subtree are hidden, as if the
-      kind were decorative (see "Per-instance hidden" below).
+    * `:hidden` - `{:prop, name}` naming a `:boolean` prop, or a non-empty
+      list of sources, each `{:prop, name}` naming a `:boolean` prop or
+      `{:equals, name, value}` naming a declared prop and a value of its
+      type. When a source holds on a node, the node and its subtree are
+      hidden, as if the kind were decorative (see "Per-instance hidden"
+      below).
     * `:description` - `{:prop, name}` naming a `:string` prop. Its value is
       the accessible description, read after the name and role, for example
       a field's validation error (WCAG 3.3.1). A blank value means no
@@ -242,6 +245,7 @@ defmodule LiveViewNative.UI.WidgetDef do
   | `state: [key: ...]`, any key but `:checked` | `{:absent, name}`, true when the value is `nil` and the prop has no default (`docs/adr/R-032.md`) | any |
   | `state: [checked: ...]` | `{:prop, name}` | `:boolean`, or for `role: :checkbox` only `{:one_of, values}` where `values` holds exactly `true`, `false` and `:mixed` |
   | `:hidden` | `{:prop, name}` | `:boolean` |
+  | `:hidden`, in the list form | `{:prop, name}`, or `{:equals, name, value}`, true when the value (or its default) `==` `value` (`docs/adr/R-033.md`) | `:boolean` for `{:prop, _}`; any type that `value` fits for `{:equals, _, _}` |
   | `:description` | `{:prop, name}` | `:string` |
 
   `{:prop, name}`, `{:present, name}` and `{:absent, name}` must name a
@@ -276,6 +280,15 @@ defmodule LiveViewNative.UI.WidgetDef do
   not ask for its name. `hidden?/2` decides this for one node. The
   `:hidden` key is in the accessibility map only when it is declared. It
   cannot be combined with `:decorative`.
+
+  `:hidden` may also be a non-empty list of sources; the instance is
+  hidden when **any** of them holds. Besides `{:prop, name}`, a list may
+  hold `{:equals, name, value}`, which holds when the prop's value (or its
+  default) `==` `value`, so `0.0` matches `0`. An `AnimatedOpacity` is
+  hidden when it is decorative or fully transparent (`docs/adr/R-033.md`):
+
+      accessibility role: :generic,
+                    hidden: [{:prop, :decorative}, {:equals, :opacity, 0}]
 
   ### Conditional role
 
@@ -323,8 +336,11 @@ defmodule LiveViewNative.UI.WidgetDef do
       `{:prop, name}` or (for any key but `:checked`) `{:present, name}`;
     * `{:prop, name}` names a prop that is not declared, or whose type does
       not fit the option;
-    * `:hidden` is not `{:prop, name}`, or names a prop that is not
-      declared or is not `:boolean`;
+    * `:hidden` is neither `{:prop, name}` nor a non-empty list of
+      `{:prop, name}` and `{:equals, name, value}` sources, a
+      `{:prop, name}` names a prop that is not declared or is not
+      `:boolean`, or an `{:equals, name, value}` names a prop that is not
+      declared or gives a value that does not fit its type;
     * `:description` is not `{:prop, name}`, or names a prop that is not
       declared or is not `:string`;
     * only one of `:role_if` and `:else_role` is given, `:role_if` is not
@@ -563,6 +579,13 @@ defmodule LiveViewNative.UI.WidgetDef do
   @type state_source :: prop_source() | {:present, atom()} | {:absent, atom()}
 
   @typedoc """
+  One source in the list form of `:hidden`: `{:prop, name}` holds when a
+  `:boolean` prop is `true`, and `{:equals, name, value}` holds when the
+  prop's value `==` `value` (`docs/adr/R-033.md`).
+  """
+  @type hidden_source :: prop_source() | {:equals, atom(), term()}
+
+  @typedoc """
   The condition of a conditional role: the instance binds an event, or a
   `:string` prop is not blank.
   """
@@ -582,7 +605,7 @@ defmodule LiveViewNative.UI.WidgetDef do
           required(:name) => prop_source() | :children | :text_content | nil,
           required(:value) => prop_source() | nil,
           required(:state) => %{optional(state_key()) => state_source()},
-          optional(:hidden) => prop_source(),
+          optional(:hidden) => prop_source() | [hidden_source(), ...],
           optional(:description) => prop_source(),
           optional(:role_if) => role_condition(),
           optional(:else_role) => :text | :generic,
@@ -601,6 +624,7 @@ defmodule LiveViewNative.UI.WidgetDef do
           | :unknown_event
           | LiveViewNative.UI.Navigation.structure_reason()
           | LiveViewNative.UI.Display.structure_reason()
+          | LiveViewNative.UI.Animation.structure_reason()
 
   @typedoc """
   A validation error. `message` is for people; code should match on
@@ -663,8 +687,11 @@ defmodule LiveViewNative.UI.WidgetDef do
 
   That is `true` when the definition is decorative, or when it declares
   `hidden: {:prop, name}` and the widget's value for that prop is `true`.
-  An absent or `nil` value uses the prop's default. Ancestors are not
-  looked at; callers that walk a tree combine the results.
+  With the list form of `:hidden`, it is `true` when any source holds:
+  `{:prop, name}` as above, or `{:equals, name, value}` when the widget's
+  value for that prop `==` `value`. An absent or `nil` value uses the
+  prop's default. Ancestors are not looked at; callers that walk a tree
+  combine the results, or use `hidden_in_tree?/3`.
 
       iex> alias LiveViewNative.UI.{Widget, WidgetDef}
       iex> alias LiveViewNative.UI.Widgets.Image
@@ -676,17 +703,81 @@ defmodule LiveViewNative.UI.WidgetDef do
   @spec hidden?(definition(), Widget.t()) :: boolean()
   def hidden?(%{accessibility: %{decorative: true}}, _widget), do: true
 
-  def hidden?(%{accessibility: %{hidden: {:prop, prop}}} = definition, %Widget{props: props}) do
-    value =
-      case props do
-        %{^prop => value} when not is_nil(value) -> value
-        _ -> prop_default(definition, prop)
-      end
+  def hidden?(%{accessibility: %{hidden: sources}} = definition, %Widget{} = widget)
+      when is_list(sources),
+      do: Enum.any?(sources, &hidden_source_holds?(&1, definition, widget))
 
-    value == true
-  end
+  def hidden?(%{accessibility: %{hidden: {:prop, _prop} = source}} = definition, widget),
+    do: hidden_source_holds?(source, definition, widget)
 
   def hidden?(_definition, _widget), do: false
+
+  defp hidden_source_holds?({:prop, prop}, definition, widget),
+    do: instance_value(definition, widget, prop) == true
+
+  defp hidden_source_holds?({:equals, prop, expected}, definition, widget),
+    do: instance_value(definition, widget, prop) == expected
+
+  defp instance_value(definition, %Widget{props: props}, prop) do
+    case props do
+      %{^prop => value} when not is_nil(value) -> value
+      _ -> prop_default(definition, prop)
+    end
+  end
+
+  @doc """
+  Returns whether the widget with `widget_id` in `tree` is hidden from
+  assistive technology, by its own definition or by an ancestor's
+  (`hidden?/2` on each node from the root down to it).
+
+  `defs` are the definition modules to look types up in; a type without a
+  definition is not hidden. An unknown `widget_id` returns `false`. Apps
+  and test helpers use it to refuse events from controls inside hidden
+  content, such as an `AnimatedOpacity` with `opacity: 0`
+  (`docs/adr/R-033.md`, D7).
+
+      iex> alias LiveViewNative.UI.{Widget, WidgetDef, Widgets}
+      iex> tree = Widget.new("AnimatedOpacity", [opacity: 0], [
+      ...>   Widget.new("Button", id: "save", label: "Save")
+      ...> ])
+      iex> WidgetDef.hidden_in_tree?(tree, "save", Widgets.core())
+      true
+      iex> WidgetDef.hidden_in_tree?(%{tree | props: %{opacity: 1}}, "save", Widgets.core())
+      false
+  """
+  @spec hidden_in_tree?(Widget.t(), String.t(), [module()]) :: boolean()
+  def hidden_in_tree?(%Widget{} = tree, widget_id, defs) when is_binary(widget_id) do
+    case hidden_chain(tree, widget_id) do
+      nil ->
+        false
+
+      chain ->
+        index = Map.new(defs, &{&1.__widget_def__().type, &1.__widget_def__()})
+
+        Enum.any?(chain, fn %Widget{type: type} = node ->
+          case Map.fetch(index, type) do
+            {:ok, definition} -> hidden?(definition, node)
+            :error -> false
+          end
+        end)
+    end
+  end
+
+  def hidden_in_tree?(_tree, _widget_id, _defs), do: false
+
+  # The nodes from `widget` down to the node with `id`, or `nil`.
+  defp hidden_chain(%Widget{id: id} = widget, id), do: [widget]
+
+  defp hidden_chain(%Widget{children: children} = widget, id) when is_list(children) do
+    Enum.find_value(children, fn child ->
+      case hidden_chain(child, id) do
+        nil -> nil
+        chain -> [widget | chain]
+      end
+    end)
+  end
+
+  defp hidden_chain(_text, _id), do: nil
 
   @doc """
   Returns the role of one instance of a widget kind.
@@ -1207,13 +1298,7 @@ defmodule LiveViewNative.UI.WidgetDef do
           &(&1 in @value_prop_types)
         )
 
-        check_prop_source!(
-          module,
-          props,
-          ":hidden",
-          Map.get(accessibility, :hidden),
-          &(&1 in @state_prop_types)
-        )
+        check_hidden!(module, props, Map.get(accessibility, :hidden))
 
         check_prop_source!(
           module,
@@ -1265,6 +1350,25 @@ defmodule LiveViewNative.UI.WidgetDef do
         accessibility
     end
   end
+
+  defp check_hidden!(module, props, sources) when is_list(sources) do
+    for source <- sources do
+      case source do
+        {:equals, prop, value} ->
+          check_prop_source!(module, props, ":hidden {:equals, _, _}", {:prop, prop}, fn type ->
+            matches?(value, type)
+          end)
+
+        source ->
+          check_prop_source!(module, props, ":hidden", source, &(&1 in @state_prop_types))
+      end
+    end
+
+    :ok
+  end
+
+  defp check_hidden!(module, props, source),
+    do: check_prop_source!(module, props, ":hidden", source, &(&1 in @state_prop_types))
 
   defp check_role_if!(_module, _props, nil), do: :ok
 
@@ -1344,11 +1448,12 @@ defmodule LiveViewNative.UI.WidgetDef do
 
     hidden = Keyword.get(opts, :hidden)
 
-    if Keyword.has_key?(opts, :hidden) and not prop_source?(hidden) do
+    if Keyword.has_key?(opts, :hidden) and not hidden_declaration?(hidden) do
       accessibility_error!(
         module,
         ":hidden must be {:prop, prop_name} naming a :boolean prop that marks " <>
-          "one instance as decorative, got: #{inspect(hidden)}"
+          "one instance as decorative, or a non-empty list of such sources and " <>
+          "{:equals, prop_name, value} sources, got: #{inspect(hidden)}"
       )
     end
 
@@ -1588,6 +1693,10 @@ defmodule LiveViewNative.UI.WidgetDef do
         "{:one_of, [true, false, :mixed]} prop"
 
   defp expected_types(":hidden"), do: ":hidden needs a :boolean prop"
+
+  defp expected_types(":hidden {:equals, _, _}"),
+    do: ":hidden {:equals, prop_name, value} needs a declared prop whose type fits value"
+
   defp expected_types(":description"), do: ":description needs a prop of type :string"
 
   defp expected_types(":orientation"),
@@ -1606,6 +1715,14 @@ defmodule LiveViewNative.UI.WidgetDef do
 
   defp prop_source?({:prop, name}) when is_atom(name), do: true
   defp prop_source?(_source), do: false
+
+  defp hidden_declaration?([_ | _] = sources),
+    do: proper_list?(sources) and Enum.all?(sources, &hidden_source?/1)
+
+  defp hidden_declaration?(source), do: prop_source?(source)
+
+  defp hidden_source?({:equals, name, _value}) when is_atom(name), do: true
+  defp hidden_source?(source), do: prop_source?(source)
 
   defp present_source?({:present, name}) when is_atom(name), do: true
   defp present_source?(_source), do: false

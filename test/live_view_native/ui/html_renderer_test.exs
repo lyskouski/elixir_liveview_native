@@ -97,7 +97,10 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.Badge,
                Widgets.Avatar,
                Widgets.LinearProgress,
-               Widgets.CircularProgress
+               Widgets.CircularProgress,
+               Widgets.AnimatedContainer,
+               Widgets.AnimatedOpacity,
+               Widgets.AnimatedSwitcher
              ]
     end
 

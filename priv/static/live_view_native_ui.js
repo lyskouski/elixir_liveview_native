@@ -4,7 +4,9 @@
 // (docs/adr/R-016.md), the screen size report for adaptive layouts
 // (`LvnEnvironment`, docs/adr/R-093.md), keyboard support for the app
 // structure widgets (`LvnTabs` and `LvnDrawer`, docs/adr/R-030.md), and the
-// overlays (`LvnDialog`, `LvnSnackbar` and `LvnTooltip`, docs/adr/R-031.md).
+// overlays (`LvnDialog`, `LvnSnackbar` and `LvnTooltip`, docs/adr/R-031.md),
+// and focus when an AnimatedSwitcher swaps its child (`LvnSwitcher`,
+// docs/adr/R-033.md).
 //
 // An ES module with no imports and no dependencies. Register all hooks in
 // your LiveSocket:
@@ -228,6 +230,17 @@ export function outsideOpenModal(el) {
   return !(modal === el || (typeof modal.contains === "function" && modal.contains(el)))
 }
 
+/**
+ * Returns whether `el` is inside an `inert` subtree (or is inert itself),
+ * for example a hidden `AnimatedOpacity`. Such an element is invisible to
+ * screen readers and cannot take focus, so a hotkey must not reach it
+ * either (docs/adr/R-033.md, D7).
+ */
+export function insideInert(el) {
+  if (!el || typeof el.closest !== "function") return false
+  return el.closest("[inert]") !== null
+}
+
 function findTarget(root, aria) {
   if (!root || typeof root.querySelectorAll !== "function") return null
   for (const el of Array.from(root.querySelectorAll("[aria-keyshortcuts]"))) {
@@ -239,6 +252,8 @@ function findTarget(root, aria) {
     if (isDisabled(el)) continue
     // Behind an open modal the page is inert (docs/adr/R-031.md, D8).
     if (outsideOpenModal(el)) continue
+    // Hidden content is inert too (docs/adr/R-033.md, D7).
+    if (insideInert(el)) continue
     return el
   }
   return null
@@ -505,6 +520,68 @@ export function restoreFocus(doc, saved) {
     }
   }
   return null
+}
+
+// LvnSwitcher (docs/adr/R-033.md, D6): an AnimatedSwitcher renders its child
+// inside a wrapper whose id changes with the child's id, and writes the
+// child's id in `data-lvn-child`. When the server swaps the child, LiveView
+// removes the old wrapper, and with it the focused element, if focus was
+// there. The hook records before the patch whether focus was inside the
+// switcher, and after it moves focus at once to the new child. It never
+// waits for the fade: no timer and no animation event.
+
+/**
+ * Returns where focus goes after the child of `switcher` changed to the one
+ * with id `key`: the first focusable element inside that child's wrapper,
+ * otherwise `switcher` itself (it has `tabindex="-1"`).
+ */
+export function switcherFocusTarget(switcher, key) {
+  const doc = switcher.ownerDocument || globalThis.document
+  const switcherId = switcher.getAttribute("id")
+  const wrapper =
+    key && switcherId && doc && typeof doc.getElementById === "function"
+      ? doc.getElementById(`${switcherId}--${key}`)
+      : null
+  if (wrapper && wrapper !== switcher && switcher.contains(wrapper)) {
+    const first = typeof wrapper.querySelector === "function" ? wrapper.querySelector(FOCUSABLE) : null
+    if (canTakeFocus(first)) return first
+  }
+  return switcher
+}
+
+function activeElementOf(el) {
+  const doc = el.ownerDocument || globalThis.document
+  return doc ? doc.activeElement : null
+}
+
+export const LvnSwitcher = {
+  mounted() {
+    this.key = this.el.getAttribute("data-lvn-child")
+    this.hadFocus = false
+  },
+  beforeUpdate() {
+    const active = activeElementOf(this.el)
+    const doc = this.el.ownerDocument || globalThis.document
+    this.hadFocus = !!active && active !== (doc && doc.body) && this.el.contains(active)
+  },
+  updated() {
+    const key = this.el.getAttribute("data-lvn-child")
+    const changed = key !== this.key
+    const hadFocus = this.hadFocus
+    this.key = key
+    this.hadFocus = false
+    if (!changed || !hadFocus) return
+    const active = activeElementOf(this.el)
+    const doc = this.el.ownerDocument || globalThis.document
+    // Focus survived the patch (it was on the switcher itself): leave it.
+    if (active && active !== (doc && doc.body) && this.el.contains(active)) return
+    switcherFocusTarget(this.el, key).focus()
+  },
+  reconnected() {
+    // A rejoin may render the same child again; that is not a switch.
+    this.key = this.el.getAttribute("data-lvn-child")
+    this.hadFocus = false
+  }
 }
 
 export const LvnEnvironment = {
@@ -1166,5 +1243,6 @@ export const Hooks = {
   LvnDrawer,
   LvnDialog,
   LvnSnackbar,
-  LvnTooltip
+  LvnTooltip,
+  LvnSwitcher
 }

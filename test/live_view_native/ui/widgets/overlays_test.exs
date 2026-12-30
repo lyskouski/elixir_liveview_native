@@ -206,7 +206,8 @@ defmodule LiveViewNative.UI.Widgets.OverlaysTest do
     end
 
     test "Widgets.core/0 has the five overlays right before the eight R-032 display widgets" do
-      assert Widgets.core() |> Enum.take(-13) |> Enum.take(5) == @modules
+      # R-033 appends three implicit animation widgets after them.
+      assert Widgets.core() |> Enum.take(-16) |> Enum.take(5) == @modules
     end
 
     test "each moduledoc has an Accessibility section and points at the ADR" do
@@ -221,11 +222,12 @@ defmodule LiveViewNative.UI.Widgets.OverlaysTest do
       end
     end
 
-    test "Widgets moduledoc lists each, points at the ADR and leaves R-033 and R-034" do
+    test "Widgets moduledoc lists each, points at the ADR and leaves R-034" do
       {:docs_v1, _, _, _, %{"en" => doc}, _, _} = Code.fetch_docs(Widgets)
       for module <- @modules, do: assert(doc =~ inspect(module))
       assert doc =~ "docs/adr/R-031.md"
-      assert doc =~ "R-033 and R-034 remain"
+      # R-033 added the implicit animations, so only R-034 remains.
+      assert doc =~ "R-034 remains"
     end
 
     test "WidgetDef knows the role :tooltip; Event knows :closed and :inert" do

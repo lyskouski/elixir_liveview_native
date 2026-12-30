@@ -1418,6 +1418,91 @@ defmodule LiveViewNative.UI.WidgetDefTest do
       assert message =~ ":hidden must be {:prop, prop_name}"
     end
 
+    test "hidden: as a list of {:prop, _} and {:equals, _, _} compiles and is in the map (R-033)" do
+      module =
+        compile_widget("HiddenList", """
+        prop :opacity, :number, default: 1
+        prop :decorative, :boolean, default: false
+        accessibility role: :generic, hidden: [{:prop, :decorative}, {:equals, :opacity, 0}]
+        """)
+
+      definition = module.__widget_def__()
+
+      assert definition.accessibility.hidden == [{:prop, :decorative}, {:equals, :opacity, 0}]
+
+      hidden? = &WidgetDef.hidden?(definition, Widget.new("Button", &1))
+      assert hidden?.(opacity: 0)
+      assert hidden?.(opacity: 0.0)
+      assert hidden?.(decorative: true)
+      assert hidden?.(opacity: 1, decorative: true)
+      refute hidden?.(opacity: 1)
+      refute hidden?.(opacity: 0.5)
+      # The defaults (opacity 1, decorative false) are used when absent.
+      refute hidden?.([])
+    end
+
+    test "hidden: {:equals, _, _} on an undeclared prop raises and names the module" do
+      {module, message} =
+        compile_error("HiddenEqualsUndeclared", """
+        accessibility role: :generic, hidden: [{:equals, :opacity, 0}]
+        """)
+
+      assert message =~ module
+      assert message =~ ":hidden {:equals, _, _} uses prop :opacity, which is not declared"
+    end
+
+    test "hidden: {:equals, _, _} with a value that does not fit the prop's type raises" do
+      {module, message} =
+        compile_error("HiddenEqualsType", """
+        prop :opacity, :number
+        accessibility role: :generic, hidden: [{:equals, :opacity, "zero"}]
+        """)
+
+      assert message =~ module
+      assert message =~ "needs a declared prop whose type fits value"
+    end
+
+    test "hidden: a list with a {:prop, _} that is not :boolean raises" do
+      {_module, message} =
+        compile_error("HiddenListString", """
+        prop :decorative, :string
+        accessibility role: :generic, hidden: [{:prop, :decorative}]
+        """)
+
+      assert message =~ ":hidden needs a :boolean prop"
+    end
+
+    test "hidden: an empty list, or a list with an unknown source, raises" do
+      for {name, hidden} <- [
+            {"HiddenEmpty", "[]"},
+            {"HiddenBadSource", "[{:present, :label}]"},
+            {"HiddenImproper", "[{:prop, :decorative} | {:prop, :decorative}]"}
+          ] do
+        {_module, message} =
+          compile_error(name, """
+          prop :label, :string
+          prop :decorative, :boolean
+          accessibility role: :generic, hidden: #{hidden}
+          """)
+
+        assert message =~ ":hidden must be {:prop, prop_name}", name
+        assert message =~ "{:equals, prop_name, value}", name
+      end
+    end
+
+    test "hidden_in_tree?/3 looks at the widget and every ancestor (R-033)" do
+      button = Widget.new("Button", id: "save", label: "Save")
+      wrap = &Widget.new("AnimatedOpacity", &1, [Widget.new("Column", [], [button])])
+      core = LiveViewNative.UI.Widgets.core()
+
+      assert WidgetDef.hidden_in_tree?(wrap.(opacity: 0), "save", core)
+      assert WidgetDef.hidden_in_tree?(wrap.(decorative: true), "save", core)
+      refute WidgetDef.hidden_in_tree?(wrap.(opacity: 1), "save", core)
+      refute WidgetDef.hidden_in_tree?(wrap.(opacity: 0), "missing", core)
+      # Without the definition, nothing is hidden.
+      refute WidgetDef.hidden_in_tree?(wrap.(opacity: 0), "save", [Button])
+    end
+
     test "hidden: cannot be combined with :decorative" do
       {module, message} =
         compile_error("HiddenDecorative", """

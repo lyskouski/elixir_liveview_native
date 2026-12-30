@@ -1740,14 +1740,101 @@
 /*
  * Reduced motion: no animation or transition anywhere in an App. Screen
  * transitions are styled under `.lvn-app`, so this rule turns them off.
+ * The implicit animation widgets (R-033) may also be rendered outside an
+ * App, so their classes are named here too.
  */
 @media (prefers-reduced-motion: reduce) {
   .lvn-app,
   .lvn-app *,
   .lvn-app *::before,
-  .lvn-app *::after {
+  .lvn-app *::after,
+  .lvn-animated,
+  .lvn-animated-switcher__child {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/*
+ * Implicit animations (R-033, docs/adr/R-033.md): AnimatedContainer,
+ * AnimatedOpacity and AnimatedSwitcher. The server changes a prop and the
+ * box moves to the new value with a CSS transition. A new switcher child
+ * has no old value, so it fades in once with @keyframes; the old child is
+ * removed at once. Every animation is visual only, plays once, lasts at
+ * most 5000ms (the server caps --lvn-animation-duration), never delays
+ * focus, and is turned off by the prefers-reduced-motion block above.
+ * AnimatedContainer keeps the .lvn-container rule and its color classes,
+ * so its reflow, text and focus colors equal Container's.
+ */
+.lvn-animated {
+  transition-duration: var(--lvn-animation-duration, 300ms);
+}
+
+.lvn-animated--linear {
+  transition-timing-function: linear;
+}
+
+.lvn-animated--ease {
+  transition-timing-function: ease;
+}
+
+.lvn-animated--ease-in {
+  transition-timing-function: ease-in;
+}
+
+.lvn-animated--ease-out {
+  transition-timing-function: ease-out;
+}
+
+.lvn-animated--ease-in-out {
+  transition-timing-function: ease-in-out;
+}
+
+.lvn-container.lvn-animated {
+  transition-property: padding, margin, width, min-height, border-width, border-radius,
+    background-color, color;
+}
+
+.lvn-animated-opacity {
+  opacity: var(--lvn-opacity, 1);
+  transition-property: opacity;
+}
+
+/* The duration is set on the switcher; the child inherits the custom property. */
+.lvn-animated-switcher__child {
+  animation-name: lvn-animated-switcher-fade;
+  animation-duration: var(--lvn-animation-duration, 300ms);
+}
+
+.lvn-animated-switcher__child.lvn-animated--linear {
+  animation-timing-function: linear;
+}
+
+.lvn-animated-switcher__child.lvn-animated--ease {
+  animation-timing-function: ease;
+}
+
+.lvn-animated-switcher__child.lvn-animated--ease-in {
+  animation-timing-function: ease-in;
+}
+
+.lvn-animated-switcher__child.lvn-animated--ease-out {
+  animation-timing-function: ease-out;
+}
+
+.lvn-animated-switcher__child.lvn-animated--ease-in-out {
+  animation-timing-function: ease-in-out;
+}
+
+/* It ends at the element's rest state, as every screen transition does. */
+@keyframes lvn-animated-switcher-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 
