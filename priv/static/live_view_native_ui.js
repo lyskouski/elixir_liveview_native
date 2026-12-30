@@ -19,7 +19,7 @@
 // It moves focus at once and never waits for an animation, so it works the
 // same with `prefers-reduced-motion`.
 //
-// LvnHotkeys: the server renders `aria-keyshortcuts` on every Button bound to an action.
+// LvnHotkeys: the server renders `aria-keyshortcuts` on every button widget bound to an action.
 // On each key press the hook builds the WAI-ARIA string of the key, finds the
 // first enabled element in its root whose `aria-keyshortcuts` holds it, and
 // pushes the same message a click on that element sends, plus `lvn_hotkey`.

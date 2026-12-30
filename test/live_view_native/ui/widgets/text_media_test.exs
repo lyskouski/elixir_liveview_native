@@ -133,8 +133,8 @@ defmodule LiveViewNative.UI.Widgets.TextMediaTest do
              }
     end
 
-    test "core/0 ends with SafeArea, RichText, Span, Image, Icon" do
-      assert Enum.take(Widgets.core(), -5) == [Widgets.SafeArea, RichText, Span, Image, Icon]
+    test "core/0 has SafeArea, RichText, Span, Image, Icon in order (R-025 adds five buttons after them)" do
+      assert Enum.slice(Widgets.core(), 20, 5) == [Widgets.SafeArea, RichText, Span, Image, Icon]
     end
 
     test "templates convert style, bare decorative and integer sizes" do
