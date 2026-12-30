@@ -36,7 +36,7 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
   defp html!(tree), do: tree |> render!() |> HTMLRenderer.html()
 
   describe "core widgets" do
-    test "core/0 returns the thirty definitions in order" do
+    test "core/0 returns the thirty-four definitions in order" do
       assert Widgets.core() == [
                Widgets.Column,
                Widgets.Row,
@@ -67,7 +67,11 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.TextButton,
                Widgets.OutlinedButton,
                Widgets.IconButton,
-               Widgets.FloatingActionButton
+               Widgets.FloatingActionButton,
+               Widgets.TextField,
+               Widgets.Checkbox,
+               Widgets.Switch,
+               Widgets.Radio
              ]
     end
 
@@ -2908,8 +2912,8 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
 
       assert moduledoc =~ "| `GridView` |"
       # R-024 adds the labelled `Icon` as a fourth exception, R-025 the
-      # icon-only buttons as a fifth.
-      assert moduledoc =~ "five exceptions"
+      # icon-only buttons as a fifth, R-026 the `Switch` role as a sixth.
+      assert moduledoc =~ "six exceptions"
     end
   end
 
@@ -3243,5 +3247,134 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
         assert moduledoc =~ name, name
       end
     end
+  end
+end
+
+defmodule LiveViewNative.UI.HTMLRendererInputWiringTest do
+  # The rendered wiring of the input widgets (docs/adr/R-026.md, D2),
+  # driven on the rendered elements through Phoenix.LiveViewTest, not with
+  # render_hook/3, so the Web markup itself is proven. Not async: it runs a
+  # LiveView under the shared test endpoint.
+  use ExUnit.Case, async: false
+  use LiveViewNative.UI.Test
+
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  alias LiveViewNative.UI.{Event, HTMLRenderer, Widget}
+  alias LiveViewNativeTest.UI.InputsAppLive
+
+  @endpoint LiveViewNativeTest.Endpoint
+
+  setup do
+    conn =
+      build_conn()
+      |> Plug.Test.init_test_session(%{})
+      |> Plug.Conn.put_req_header("accept", "text/html")
+
+    {:ok, view, _html} = live_isolated(conn, InputsAppLive)
+    send(view.pid, {:observe, self()})
+    _ = render(view)
+    {:ok, view: view}
+  end
+
+  defp next_event do
+    assert_receive {:lvn_event, handler, %Event{} = event}
+    {handler, event}
+  end
+
+  test "phx-change on the text input delivers the same %Event{} as enter_text/3", %{view: view} do
+    view |> element("#name") |> render_change(%{"value" => "Ann"})
+    wired = next_event()
+
+    send(view.pid, {:set, :name, ""})
+    enter_text(view, "name", "Ann")
+    assert next_event() == wired
+
+    assert wired ==
+             {"set_name",
+              %Event{event: :on_change, widget_id: "name", widget_type: "TextField", value: "Ann"}}
+  end
+
+  test "phx-submit on the field's form delivers the same %Event{} as submit_text/2", %{view: view} do
+    send(view.pid, {:set, :name, "Ann"})
+    _ = render(view)
+
+    view |> element("form.lvn-text-field__form:has(#name)") |> render_submit()
+    wired = next_event()
+
+    submit_text(view, "name")
+    assert next_event() == wired
+
+    assert wired ==
+             {"save_name",
+              %Event{event: :on_submit, widget_id: "name", widget_type: "TextField", value: "Ann"}}
+  end
+
+  test "phx-click on each toggle delivers the same %Event{} as toggle/2", %{view: view} do
+    for {id, key, reset} <- [
+          {"terms", :terms, false},
+          {"notify", :notify, false},
+          {"size-m", :size, nil}
+        ] do
+      view |> element("##{id}") |> render_click()
+      wired = next_event()
+
+      send(view.pid, {:set, key, reset})
+      toggle(view, id)
+      assert next_event() == wired, id
+    end
+  end
+
+  test "an obscured field's text goes through the same wiring", %{view: view} do
+    view |> element("#secret") |> render_change(%{"value" => "pw"})
+
+    assert next_event() ==
+             {"set_secret",
+              %Event{
+                event: :on_change,
+                widget_id: "secret",
+                widget_type: "TextField",
+                value: "pw"
+              }}
+
+    assert [{"input", attrs, _}] =
+             view |> render() |> Floki.parse_fragment!() |> Floki.find("#secret")
+
+    assert {"type", "password"} in attrs
+  end
+
+  test "rendering each input with a bound event never reaches Map.fetch!/2 without an entry" do
+    for widget <- [
+          Widget.new("TextField", id: "a", label: "A", events: [on_change: "c"]),
+          Widget.new("TextField", id: "a", label: "A", events: [on_submit: "s"]),
+          Widget.new("Checkbox", id: "a", label: "A", events: [on_change: "c"]),
+          Widget.new("Switch", id: "a", label: "A", events: [on_change: "c"]),
+          Widget.new("Radio",
+            id: "a",
+            label: "A",
+            group: "g",
+            value: "v",
+            events: [on_change: "c"]
+          )
+        ] do
+      assert {:ok, _html} = HTMLRenderer.render_to_string(widget), widget.type
+    end
+  end
+
+  test "checked and disabled use native attributes, never aria-checked or aria-disabled",
+       %{view: view} do
+    send(view.pid, {:set, :terms, true})
+    send(view.pid, {:disable, "notify"})
+    html = render(view)
+
+    doc = Floki.parse_fragment!(html)
+    assert [{"input", terms, _}] = Floki.find(doc, "#terms")
+    assert List.keymember?(terms, "checked", 0)
+    assert [{"input", notify, _}] = Floki.find(doc, "#notify")
+    assert List.keymember?(notify, "disabled", 0)
+
+    refute html =~ "aria-checked"
+    refute html =~ "aria-disabled"
   end
 end

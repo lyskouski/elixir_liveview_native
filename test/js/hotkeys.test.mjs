@@ -14,7 +14,8 @@ const {
   isEditingKey,
   isSingleCharacter,
   isTypingTarget,
-  ownsEditingKeys
+  ownsEditingKeys,
+  pushFromAttribute
 } = await loadHooks()
 
 // Fakes
@@ -411,6 +412,86 @@ describe("handleKeydown", () => {
     handleKeydown(h, keydown({key: "S", code: "KeyS", ctrlKey: true, shiftKey: true}))
     assert.equal(h.pushed.length, 2)
     assert.equal(h.pushed[1][1].lvn_hotkey, "Control+Shift+S")
+  })
+})
+
+// A checkbox, switch or radio bound to an action (docs/adr/R-026.md, D6):
+// `phx-click` holds a LiveView JS push command with the wire format.
+function toggleInput(id, aria, {type = "checkbox", handler = id, value = "true", disabled = false} = {}) {
+  const push = [["push", {event: handler, value: {lvn_event: "on_change", lvn_widget: id, value}}]]
+  const attrs = {id, type, "aria-keyshortcuts": aria, "phx-click": JSON.stringify(push)}
+  if (disabled) attrs.disabled = ""
+  return element("input", attrs, {type, disabled})
+}
+
+describe("pushFromAttribute (R-026)", () => {
+  test("reads the event and payload of a JS push command and adds lvn_hotkey", () => {
+    const el = toggleInput("terms", "Control+Shift+T", {handler: "terms_changed", value: "false"})
+    assert.deepEqual(pushFromAttribute(el, "Control+Shift+T"), {
+      event: "terms_changed",
+      payload: {lvn_event: "on_change", lvn_widget: "terms", value: "false", lvn_hotkey: "Control+Shift+T"}
+    })
+  })
+
+  test("returns null for invalid JSON and for a command list without a push", () => {
+    const bad = element("input", {"phx-click": "[[\"push\",", "aria-keyshortcuts": "Control+S"})
+    assert.equal(pushFromAttribute(bad, "Control+S"), null)
+
+    const noPush = element("input", {"phx-click": JSON.stringify([["focus", {}]])})
+    assert.equal(pushFromAttribute(noPush, "Control+S"), null)
+
+    const notList = element("input", {"phx-click": "[]"})
+    assert.equal(pushFromAttribute(notList, "Control+S"), null)
+  })
+
+  test("keeps the button payload for a plain handler", () => {
+    assert.deepEqual(pushFromAttribute(button("save", "Control+S"), "Control+S"), {
+      event: "save",
+      payload: {lvn_widget: "save", lvn_event: "on_press", lvn_hotkey: "Control+S"}
+    })
+  })
+
+  test("returns null without phx-click", () => {
+    assert.equal(pushFromAttribute(element("input"), "Control+S"), null)
+    assert.equal(pushFromAttribute(null, "Control+S"), null)
+  })
+})
+
+describe("handleKeydown with input widgets (R-026)", () => {
+  const CTRL_SHIFT_T = {key: "T", code: "KeyT", ctrlKey: true, shiftKey: true}
+
+  test("pushes the decoded on_change of a checkbox target", () => {
+    const h = hook(root(toggleInput("terms", "Control+Shift+T")))
+    const event = keydown(CTRL_SHIFT_T)
+    handleKeydown(h, event)
+
+    assert.deepEqual(h.pushed, [
+      ["terms", {lvn_event: "on_change", lvn_widget: "terms", value: "true", lvn_hotkey: "Control+Shift+T"}]
+    ])
+    assert.equal(event.prevented, 1)
+  })
+
+  test("pushes a radio's own value", () => {
+    const h = hook(root(toggleInput("size-m", "Alt+M", {type: "radio", handler: "size", value: "m"})))
+    handleKeydown(h, keydown({key: "m", code: "KeyM", altKey: true}))
+    assert.deepEqual(h.pushed, [
+      ["size", {lvn_event: "on_change", lvn_widget: "size-m", value: "m", lvn_hotkey: "Alt+M"}]
+    ])
+  })
+
+  test("skips a disabled toggle and leaves an unreadable command to the browser", () => {
+    const h = hook(root(toggleInput("terms", "Control+Shift+T", {disabled: true})))
+    const event = keydown(CTRL_SHIFT_T)
+    handleKeydown(h, event)
+    assert.deepEqual(h.pushed, [])
+    assert.equal(event.prevented, 0)
+
+    const broken = element("input", {"aria-keyshortcuts": "Control+Shift+T", "phx-click": "[oops"})
+    const h2 = hook(root(broken))
+    const event2 = keydown(CTRL_SHIFT_T)
+    handleKeydown(h2, event2)
+    assert.deepEqual(h2.pushed, [])
+    assert.equal(event2.prevented, 0)
   })
 })
 

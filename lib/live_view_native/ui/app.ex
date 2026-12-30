@@ -941,8 +941,9 @@ defmodule LiveViewNative.UI.App do
 
   defp apply_disabled_actions(tree, nil), do: tree
 
-  # Any button widget (`HTMLRenderer.__button_types__/0`) whose action is
-  # disabled. A button has no children, so there is nothing to recurse
+  # Any widget that may bind an action (`HTMLRenderer.__action_types__/0`:
+  # the button widgets, `Checkbox`, `Switch` and `Radio`) whose action is
+  # disabled. None of them has children, so there is nothing to recurse
   # into. Other widgets with an `action` prop fall through to the next
   # clause.
   defp apply_disabled_actions(
@@ -950,7 +951,7 @@ defmodule LiveViewNative.UI.App do
          keymap
        )
        when is_binary(action) and is_binary(type) do
-    if type in HTMLRenderer.__button_types__() do
+    if type in HTMLRenderer.__action_types__() do
       with {:ok, id} <- HTMLRenderer.__resolve_action__(keymap, action),
            {:ok, %{enabled: false}} <- Keymap.action(keymap, id) do
         %{widget | props: %{props | disabled: true}}

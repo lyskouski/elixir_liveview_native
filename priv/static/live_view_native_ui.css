@@ -196,6 +196,174 @@
 }
 
 /*
+ * Inputs (R-026, docs/adr/R-026.md). Each control is a native <input> in a
+ * <label>. Labels use --lvn-color-text and follow a color container; the
+ * text field's own text uses --lvn-base-text on --lvn-color-background, so
+ * a field inside a :primary box is never white on white (1.4.3). Sizes are
+ * rem, em, % and aspect-ratio only: the 2px borders and outlines are the
+ * only px, and there is no fixed height (1.4.4, 1.4.10). Checkboxes and
+ * radios keep the browser's native mark shapes, and a switch shows its
+ * state by the thumb position, so color is never the only cue (1.4.1).
+ * Disabled inputs get dashes, never opacity, so their label keeps its
+ * contrast. `--lvn-button-quiet` (on-primary inside a :primary box) keeps
+ * the accent and the boundaries visible on a primary fill (1.4.11).
+ */
+.lvn-text-field__form {
+  margin: 0;
+  max-width: 100%;
+}
+
+.lvn-text-field {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.25em;
+  max-width: 100%;
+  color: var(--lvn-color-text);
+  overflow-wrap: anywhere;
+}
+
+.lvn-text-field__label {
+  font-weight: 500;
+}
+
+.lvn-text-field__input {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 2.75em;
+  padding: 0.5em 0.75em;
+  font: inherit;
+  color: var(--lvn-base-text);
+  background-color: var(--lvn-color-background);
+  border: 2px solid var(--lvn-color-border);
+  border-radius: 0.25rem;
+}
+
+.lvn-text-field__input::placeholder {
+  color: var(--lvn-color-border);
+  opacity: 1;
+}
+
+.lvn-text-field__input:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}
+
+.lvn-text-field__input:disabled {
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+.lvn-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  max-width: 100%;
+  color: var(--lvn-color-text);
+  overflow-wrap: anywhere;
+}
+
+.lvn-checkbox__input {
+  flex: none;
+  width: 1.25em;
+  aspect-ratio: 1;
+  margin: 0;
+  accent-color: var(--lvn-button-quiet, var(--lvn-color-primary));
+}
+
+.lvn-checkbox__input:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}
+
+.lvn-checkbox__input:disabled {
+  outline: 2px dashed var(--lvn-button-quiet, var(--lvn-color-border));
+  outline-offset: 2px;
+  cursor: not-allowed;
+}
+
+.lvn-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  max-width: 100%;
+  color: var(--lvn-color-text);
+  overflow-wrap: anywhere;
+}
+
+.lvn-radio__input {
+  flex: none;
+  width: 1.25em;
+  aspect-ratio: 1;
+  margin: 0;
+  accent-color: var(--lvn-button-quiet, var(--lvn-color-primary));
+}
+
+.lvn-radio__input:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}
+
+.lvn-radio__input:disabled {
+  outline: 2px dashed var(--lvn-button-quiet, var(--lvn-color-border));
+  outline-offset: 2px;
+  cursor: not-allowed;
+}
+
+.lvn-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  max-width: 100%;
+  color: var(--lvn-color-text);
+  overflow-wrap: anywhere;
+}
+
+/*
+ * The switch draws its thumb with a background gradient: left and border
+ * colored when off, right and on-primary on a primary track when on.
+ */
+.lvn-switch__input {
+  flex: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: 2.75em;
+  aspect-ratio: 2;
+  margin: 0;
+  border: 2px solid var(--lvn-button-quiet, var(--lvn-color-border));
+  border-radius: 1em;
+  background-color: var(--lvn-color-background);
+  background-image: radial-gradient(circle closest-side, var(--lvn-color-border) 75%, transparent 80%);
+  background-repeat: no-repeat;
+  background-size: 50% 100%;
+  background-position: left center;
+}
+
+.lvn-switch__input:checked {
+  background-color: var(--lvn-color-primary);
+  border-color: var(--lvn-button-quiet, var(--lvn-color-primary));
+  background-image: radial-gradient(circle closest-side, var(--lvn-color-on-primary) 75%, transparent 80%);
+  background-position: right center;
+}
+
+.lvn-switch__input:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}
+
+.lvn-switch__input:disabled {
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+/* With author colors dropped, the native checkbox shows the state again. */
+@media (forced-colors: active) {
+  .lvn-switch__input {
+    appearance: auto;
+  }
+}
+
+/*
  * Box layout (docs/adr/R-020.md). Sizes come from custom properties in rem,
  * so they follow the text size (1.4.4). `--lvn-height` is a minimum height,
  * never a fixed one, so content is never clipped. Boxes never grow wider
