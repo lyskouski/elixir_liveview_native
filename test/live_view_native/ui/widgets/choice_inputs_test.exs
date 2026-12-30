@@ -116,7 +116,9 @@ defmodule LiveViewNative.UI.Widgets.ChoiceInputsTest do
                {:max, :number, false, 100},
                {:step, :number, false, 1},
                {:value_text, :string, false, nil},
-               {:disabled, :boolean, false, false}
+               {:disabled, :boolean, false, false},
+               {:field, :string, false, nil},
+               {:error, :string, false, nil}
              ]
 
       assert d.events == %{on_change: %{name: :on_change, value: :number}}
@@ -126,7 +128,8 @@ defmodule LiveViewNative.UI.Widgets.ChoiceInputsTest do
                role: :slider,
                name: {:prop, :label},
                value: {:prop, :value},
-               state: %{disabled: {:prop, :disabled}}
+               description: {:prop, :error},
+               state: %{disabled: {:prop, :disabled}, invalid: {:present, :error}}
              }
     end
 
@@ -138,7 +141,9 @@ defmodule LiveViewNative.UI.Widgets.ChoiceInputsTest do
                {:label, :string, true, nil},
                {:value, :string, false, nil},
                {:placeholder, :string, false, nil},
-               {:disabled, :boolean, false, false}
+               {:disabled, :boolean, false, false},
+               {:field, :string, false, nil},
+               {:error, :string, false, nil}
              ]
 
       assert d.events == %{on_change: %{name: :on_change, value: :string}}
@@ -148,7 +153,8 @@ defmodule LiveViewNative.UI.Widgets.ChoiceInputsTest do
                role: :combobox,
                name: {:prop, :label},
                value: {:prop, :value},
-               state: %{disabled: {:prop, :disabled}}
+               description: {:prop, :error},
+               state: %{disabled: {:prop, :disabled}, invalid: {:present, :error}}
              }
     end
 
@@ -182,7 +188,9 @@ defmodule LiveViewNative.UI.Widgets.ChoiceInputsTest do
                {:value, :string, false, ""},
                {:min, :string, false, nil},
                {:max, :string, false, nil},
-               {:disabled, :boolean, false, false}
+               {:disabled, :boolean, false, false},
+               {:field, :string, false, nil},
+               {:error, :string, false, nil}
              ]
 
       assert d.events == %{on_change: %{name: :on_change, value: :string}}
@@ -192,7 +200,8 @@ defmodule LiveViewNative.UI.Widgets.ChoiceInputsTest do
                role: :textbox,
                name: {:prop, :label},
                value: {:prop, :value},
-               state: %{disabled: {:prop, :disabled}}
+               description: {:prop, :error},
+               state: %{disabled: {:prop, :disabled}, invalid: {:present, :error}}
              }
     end
 
@@ -202,22 +211,23 @@ defmodule LiveViewNative.UI.Widgets.ChoiceInputsTest do
       end
     end
 
-    test "core/0 has 38 modules and ends with Radio and the four new widgets" do
+    test "core/0 has 39 modules, with Radio and the four new widgets before Form" do
       core = Widgets.core()
-      assert length(core) == 38
-      assert Enum.take(core, -5) == [Widgets.Radio | @modules]
+      assert length(core) == 39
+      assert Enum.take(core, -6) == [Widgets.Radio | @modules] ++ [Widgets.Form]
 
       assert Enum.map(@modules, & &1.__widget_def__().type) ==
                ~w(Slider Dropdown DropdownItem DatePicker)
     end
 
-    test "Widgets moduledoc lists each, points at the ADR and names R-028 to R-034" do
+    test "Widgets moduledoc lists each, points at the ADR and names R-029 to R-034" do
       {:docs_v1, _, _, _, %{"en" => doc}, _, _} = Code.fetch_docs(Widgets)
 
       for module <- @modules, do: assert(doc =~ inspect(module))
       assert doc =~ "docs/adr/R-027.md"
-      assert doc =~ "R-028 to R-034"
+      assert doc =~ "R-029 to R-034"
       refute doc =~ "R-027 to R-034"
+      refute doc =~ "R-028 to R-034"
     end
 
     test "each moduledoc has props, HTML and an Accessibility section" do

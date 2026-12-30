@@ -167,9 +167,9 @@ defmodule LiveViewNative.UI.WidgetDef do
       `:switch`, `:slider`, `:textbox`, `:combobox`, `:option`, `:tab`,
       `:tablist`, `:tabpanel`, `:menu`, `:menuitem`, `:list`, `:listitem`,
       `:image`, `:heading`, `:text`, `:progressbar`, `:status`, `:alert`,
-      `:dialog`, `:toolbar`, `:navigation`, `:group`, `:generic`. The names follow
-      WAI-ARIA 1.2; `:image` stands for ARIA `img`, and `:text` for static
-      text.
+      `:dialog`, `:form`, `:toolbar`, `:navigation`, `:group`, `:generic`. The
+      names follow WAI-ARIA 1.2; `:image` stands for ARIA `img`, and `:text`
+      for static text.
     * `:name` - where the accessible name comes from.
     * `:value` - where the current value comes from.
     * `:state` - a keyword list from a state key to its source. State keys
@@ -178,6 +178,10 @@ defmodule LiveViewNative.UI.WidgetDef do
     * `:hidden` - `{:prop, name}` naming a `:boolean` prop. When that prop
       is `true` on a node, the node and its subtree are hidden, as if the
       kind were decorative (see "Per-instance hidden" below).
+    * `:description` - `{:prop, name}` naming a `:string` prop. Its value is
+      the accessible description, read after the name and role, for example
+      a field's validation error (WCAG 3.3.1). A blank value means no
+      description. The key is in the accessibility map only when declared.
 
   ### Sources
 
@@ -186,10 +190,13 @@ defmodule LiveViewNative.UI.WidgetDef do
   | `:name` | `{:prop, name}`, `:children` or `:text_content` | `:string` |
   | `:value` | `{:prop, name}` | `:string`, `:integer`, `:float` or `:number` |
   | `state: [key: ...]` | `{:prop, name}` | `:boolean` |
+  | `state: [key: ...]`, any key but `:checked` | `{:present, name}`, true when the value is a string that is not blank after `String.trim/1` | `:string` |
   | `state: [checked: ...]` | `{:prop, name}` | `:boolean`, or for `role: :checkbox` only `{:one_of, values}` where `values` holds exactly `true`, `false` and `:mixed` |
   | `:hidden` | `{:prop, name}` | `:boolean` |
+  | `:description` | `{:prop, name}` | `:string` |
 
-  `{:prop, name}` must name a prop declared in the same module.
+  `{:prop, name}` and `{:present, name}` must name a prop declared in the
+  same module.
   `:children` means the text of the widget's text children, as for `Text`.
   `:text_content` means all text in the widget's subtree, in tree order,
   joined with no separator, as HTML reads a paragraph (used by `RichText`).
@@ -225,7 +232,7 @@ defmodule LiveViewNative.UI.WidgetDef do
 
   | Rule | Roles |
   |---|---|
-  | `:name` is required | `:button`, `:link`, `:checkbox`, `:radio`, `:switch`, `:slider`, `:textbox`, `:combobox`, `:option`, `:tab`, `:menuitem`, `:image`, `:heading`, `:dialog`, `:tabpanel` |
+  | `:name` is required | `:button`, `:link`, `:checkbox`, `:radio`, `:switch`, `:slider`, `:textbox`, `:combobox`, `:option`, `:tab`, `:menuitem`, `:image`, `:heading`, `:dialog`, `:form`, `:tabpanel` |
   | `:value` is required | `:slider`, `:textbox`, `:combobox` |
   | `:value` is allowed | `:progressbar` (no value means indeterminate) and the three roles above |
   | `state: [checked: ...]` is required | `:checkbox`, `:radio`, `:switch` |
@@ -245,11 +252,13 @@ defmodule LiveViewNative.UI.WidgetDef do
       or `:value` is given for a role that does not allow it;
     * `:name` or `:value` is not one of the allowed sources;
     * a state key is unknown or repeated, or its source is not
-      `{:prop, name}`;
+      `{:prop, name}` or (for any key but `:checked`) `{:present, name}`;
     * `{:prop, name}` names a prop that is not declared, or whose type does
       not fit the option;
     * `:hidden` is not `{:prop, name}`, or names a prop that is not
-      declared or is not `:boolean`.
+      declared or is not `:boolean`;
+    * `:description` is not `{:prop, name}`, or names a prop that is not
+      declared or is not `:string`.
 
   Whether a name prop has a non-empty value on a real widget is checked at
   run time, not here.
@@ -288,6 +297,7 @@ defmodule LiveViewNative.UI.WidgetDef do
     :status,
     :alert,
     :dialog,
+    :form,
     :toolbar,
     :navigation,
     :group,
@@ -308,6 +318,7 @@ defmodule LiveViewNative.UI.WidgetDef do
     :image,
     :heading,
     :dialog,
+    :form,
     :tabpanel
   ]
   @value_required_roles [:slider, :textbox, :combobox]
@@ -325,10 +336,12 @@ defmodule LiveViewNative.UI.WidgetDef do
     :required,
     :readonly
   ]
-  @accessibility_options [:role, :name, :value, :state, :hidden]
+  @accessibility_options [:role, :name, :value, :state, :hidden, :description]
   @name_prop_types [:string]
   @value_prop_types [:string, :integer, :float, :number]
   @state_prop_types [:boolean]
+  @present_prop_types [:string]
+  @description_prop_types [:string]
   @tri_state_values Enum.sort([true, false, :mixed])
 
   @typedoc "The type of a prop. See the module documentation for what each accepts."
@@ -405,6 +418,7 @@ defmodule LiveViewNative.UI.WidgetDef do
           | :status
           | :alert
           | :dialog
+          | :form
           | :toolbar
           | :navigation
           | :group
@@ -422,14 +436,20 @@ defmodule LiveViewNative.UI.WidgetDef do
           | :required
           | :readonly
 
-  @typedoc "A declared prop that holds the name, the value or a state."
+  @typedoc "A declared prop that holds the name, the value, a state or the description."
   @type prop_source :: {:prop, atom()}
+
+  @typedoc """
+  The source of one state. `{:prop, name}` reads a `:boolean` prop.
+  `{:present, name}` is true when a `:string` prop is not blank.
+  """
+  @type state_source :: prop_source() | {:present, atom()}
 
   @typedoc """
   The accessibility declaration of one widget kind, under the
   `:accessibility` key of `t:definition/0`. These five keys are always
   present: `:decorative`, `:role`, `:name`, `:value` and `:state`. `:hidden`
-  is present only when declared. A decorative widget has `decorative: true`,
+  and `:description` are present only when declared. A decorative widget has `decorative: true`,
   `role: nil`, `name: nil`, `value: nil` and `state: %{}`.
   """
   @type accessibility :: %{
@@ -437,8 +457,9 @@ defmodule LiveViewNative.UI.WidgetDef do
           required(:role) => accessibility_role() | nil,
           required(:name) => prop_source() | :children | :text_content | nil,
           required(:value) => prop_source() | nil,
-          required(:state) => %{optional(state_key()) => prop_source()},
-          optional(:hidden) => prop_source()
+          required(:state) => %{optional(state_key()) => state_source()},
+          optional(:hidden) => prop_source(),
+          optional(:description) => prop_source()
         }
 
   @typedoc "The machine-readable cause of a prop or type error."
@@ -885,12 +906,32 @@ defmodule LiveViewNative.UI.WidgetDef do
           &(&1 in @state_prop_types)
         )
 
+        check_prop_source!(
+          module,
+          props,
+          ":description",
+          Map.get(accessibility, :description),
+          &(&1 in @description_prop_types)
+        )
+
         tri_state? = accessibility.role in @tri_state_checked_roles
 
         for {key, source} <- Enum.sort(accessibility.state) do
-          check_prop_source!(module, props, "state #{inspect(key)}", source, fn type ->
-            type in @state_prop_types or (key == :checked and tri_state? and tri_state?(type))
-          end)
+          case source do
+            {:present, prop} ->
+              check_prop_source!(
+                module,
+                props,
+                "state #{inspect(key)} {:present, _}",
+                {:prop, prop},
+                &(&1 in @present_prop_types)
+              )
+
+            _ ->
+              check_prop_source!(module, props, "state #{inspect(key)}", source, fn type ->
+                type in @state_prop_types or (key == :checked and tri_state? and tri_state?(type))
+              end)
+          end
         end
 
         accessibility
@@ -954,6 +995,16 @@ defmodule LiveViewNative.UI.WidgetDef do
       )
     end
 
+    description = Keyword.get(opts, :description)
+
+    if Keyword.has_key?(opts, :description) and not prop_source?(description) do
+      accessibility_error!(
+        module,
+        ":description must be {:prop, prop_name} naming a :string prop that " <>
+          "holds the accessible description, got: #{inspect(description)}"
+      )
+    end
+
     unless is_nil(value) or prop_source?(value) do
       accessibility_error!(
         module,
@@ -1004,8 +1055,13 @@ defmodule LiveViewNative.UI.WidgetDef do
 
     accessibility = %{decorative: false, role: role, name: name, value: value, state: state}
 
-    if Keyword.has_key?(opts, :hidden),
-      do: Map.put(accessibility, :hidden, hidden),
+    accessibility =
+      if Keyword.has_key?(opts, :hidden),
+        do: Map.put(accessibility, :hidden, hidden),
+        else: accessibility
+
+    if Keyword.has_key?(opts, :description),
+      do: Map.put(accessibility, :description, description),
       else: accessibility
   end
 
@@ -1052,12 +1108,26 @@ defmodule LiveViewNative.UI.WidgetDef do
         accessibility_error!(module, "state #{inspect(key)} given more than once")
       end
 
-      unless prop_source?(source) do
-        accessibility_error!(
-          module,
-          "state #{inspect(key)} must be {:prop, prop_name} naming a :boolean prop, " <>
-            "got: #{inspect(source)}"
-        )
+      cond do
+        prop_source?(source) ->
+          :ok
+
+        key != :checked and present_source?(source) ->
+          :ok
+
+        key == :checked ->
+          accessibility_error!(
+            module,
+            "state :checked must be {:prop, prop_name} naming a :boolean prop, " <>
+              "got: #{inspect(source)}"
+          )
+
+        true ->
+          accessibility_error!(
+            module,
+            "state #{inspect(key)} must be {:prop, prop_name} naming a :boolean prop, " <>
+              "or {:present, prop_name} naming a :string prop, got: #{inspect(source)}"
+          )
       end
 
       Map.put(acc, key, source)
@@ -1098,14 +1168,22 @@ defmodule LiveViewNative.UI.WidgetDef do
         "{:one_of, [true, false, :mixed]} prop"
 
   defp expected_types(":hidden"), do: ":hidden needs a :boolean prop"
+  defp expected_types(":description"), do: ":description needs a prop of type :string"
 
-  defp expected_types(label), do: "#{label} needs a :boolean prop"
+  defp expected_types(label) do
+    if String.ends_with?(label, "{:present, _}"),
+      do: "#{label} needs a :string prop",
+      else: "#{label} needs a :boolean prop"
+  end
 
   defp tri_state?({:one_of, values}), do: Enum.sort(values) == @tri_state_values
   defp tri_state?(_type), do: false
 
   defp prop_source?({:prop, name}) when is_atom(name), do: true
   defp prop_source?(_source), do: false
+
+  defp present_source?({:present, name}) when is_atom(name), do: true
+  defp present_source?(_source), do: false
 
   defp hint(key, names) do
     case suggest(key, names) do

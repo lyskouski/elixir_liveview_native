@@ -16,6 +16,12 @@ defmodule LiveViewNative.UI.Widgets.Switch do
       `LiveViewNative.UI.Action` in the app's keymap, as text. The action's
       effective hotkey toggles the switch exactly as a click does, so
       `:on_change` must be bound. See `docs/adr/R-061.md`.
+    * `:field` (`:string`, optional) - the changeset key of this field. A
+      `LiveViewNative.UI.Widgets.Form` puts that key's errors into
+      `:error`. When absent, the widget's `id` is used.
+    * `:error` (`:string`, optional) - an error message shown with the
+      field. A non-blank error makes the field invalid and is its
+      accessible description (WCAG 3.3.1). See `docs/adr/R-028.md`.
 
   Events:
 
@@ -55,11 +61,18 @@ defmodule LiveViewNative.UI.Widgets.Switch do
   prop(:checked, :boolean, default: false)
   prop(:disabled, :boolean, default: false)
   prop(:action, :string)
+  prop(:field, :string)
+  prop(:error, :string)
   event(:on_change, value: :boolean)
 
   accessibility(
     role: :switch,
     name: {:prop, :label},
-    state: [checked: {:prop, :checked}, disabled: {:prop, :disabled}]
+    description: {:prop, :error},
+    state: [
+      checked: {:prop, :checked},
+      disabled: {:prop, :disabled},
+      invalid: {:present, :error}
+    ]
   )
 end

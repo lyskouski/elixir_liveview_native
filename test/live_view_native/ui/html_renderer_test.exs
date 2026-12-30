@@ -36,7 +36,7 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
   defp html!(tree), do: tree |> render!() |> HTMLRenderer.html()
 
   describe "core widgets" do
-    test "core/0 returns the thirty-eight definitions in order" do
+    test "core/0 returns the thirty-nine definitions in order" do
       assert Widgets.core() == [
                Widgets.Column,
                Widgets.Row,
@@ -75,7 +75,8 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.Slider,
                Widgets.Dropdown,
                Widgets.DropdownItem,
-               Widgets.DatePicker
+               Widgets.DatePicker,
+               Widgets.Form
              ]
     end
 
@@ -1254,7 +1255,7 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
       assert Map.keys(c) |> Enum.sort() ==
                Enum.sort(~w(--lvn-color-text --lvn-color-background --lvn-color-primary
                  --lvn-color-on-primary --lvn-color-border --lvn-color-focus
-                 --lvn-color-surface))
+                 --lvn-color-surface --lvn-color-error))
 
       assert Contrast.ratio(c["--lvn-color-text"], c["--lvn-color-background"]) >= 4.5
       assert Contrast.ratio(c["--lvn-color-on-primary"], c["--lvn-color-primary"]) >= 4.5
@@ -2916,8 +2917,9 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
 
       assert moduledoc =~ "| `GridView` |"
       # R-024 adds the labelled `Icon` as a fourth exception, R-025 the
-      # icon-only buttons as a fifth, R-026 the `Switch` role as a sixth.
-      assert moduledoc =~ "six exceptions"
+      # icon-only buttons as a fifth, R-026 the `Switch` role as a sixth,
+      # R-028 the `Form`'s aria-label and its summary's role="alert".
+      assert moduledoc =~ "eight exceptions"
     end
   end
 
@@ -3252,6 +3254,106 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
       end
     end
   end
+
+  describe "forms (R-028)" do
+    defp signup(changeset, children \\ nil) do
+      Widget.new(
+        "Form",
+        [
+          id: "signup",
+          label: "Sign up",
+          submit_label: "Send",
+          changeset: changeset,
+          events: [on_submit: "save"]
+        ],
+        children ||
+          [
+            Widget.new("TextField", id: "email", label: "Email", events: [on_change: "email"]),
+            Widget.new("Checkbox", id: "terms", label: "Terms", events: [on_change: "terms"])
+          ]
+      )
+    end
+
+    @invalid %{valid?: false, action: :validate, errors: [email: {"can't be blank", []}]}
+
+    test "the exact HTML of a valid form" do
+      assert html!(signup(%{valid?: true, errors: []})) ==
+               ~s(<form id="signup" class="lvn-form" aria-label="Sign up" ) <>
+                 ~s(phx-submit="[[&quot;push&quot;,{&quot;event&quot;:&quot;save&quot;,&quot;value&quot;:) <>
+                 ~s({&quot;lvn_event&quot;:&quot;on_submit&quot;,&quot;lvn_widget&quot;:&quot;signup&quot;}}]]">) <>
+                 ~s(<label class="lvn-text-field"><span class="lvn-text-field__label">Email</span>) <>
+                 ~s(<input id="email" class="lvn-text-field__input" type="text" name="email" value="" ) <>
+                 ~s(phx-change="[[&quot;push&quot;,{&quot;event&quot;:&quot;email&quot;,&quot;value&quot;:) <>
+                 ~s({&quot;lvn_event&quot;:&quot;on_change&quot;,&quot;lvn_value_name&quot;:&quot;email&quot;,) <>
+                 ~s(&quot;lvn_widget&quot;:&quot;email&quot;}}]]"></label>) <>
+                 checkbox_html() <>
+                 ~s(<button class="lvn-button lvn-button--filled lvn-form__submit" type="submit">) <>
+                 ~s(Send</button></form>)
+    end
+
+    test "the exact HTML of an invalid form with errors shown" do
+      html = html!(signup(@invalid))
+
+      assert html =~
+               ~s(<input id="email" class="lvn-text-field__input" type="text" name="email" value="" ) <>
+                 ~s(aria-invalid="true" aria-describedby="email-error" phx-change=)
+
+      assert html =~
+               ~s(</label><p class="lvn-form__error" id="email-error">can&#39;t be blank</p>)
+
+      assert html =~ checkbox_html()
+
+      assert html =~
+               ~s(<div class="lvn-form__summary" role="alert"><ul class="lvn-form__summary-list">) <>
+                 ~s(<li><a class="lvn-form__summary-link" href="#email">Email: can&#39;t be blank</a></li>) <>
+                 ~s(</ul></div><button class="lvn-button lvn-button--filled lvn-form__submit" ) <>
+                 ~s(type="submit" aria-disabled="true">Send</button></form>)
+
+      assert html =~
+               ~s({&quot;lvn_event&quot;:&quot;on_submit&quot;,&quot;lvn_widget&quot;:&quot;signup&quot;}}],) <>
+                 ~s([&quot;focus&quot;,{&quot;to&quot;:&quot;#email&quot;}]]")
+    end
+
+    test "apply_ops/2 gives the same HTML as a fresh render when errors appear and go" do
+      hidden = signup(%{@invalid | action: nil})
+      shown = signup(@invalid)
+      valid = signup(%{valid?: true, errors: [], action: :validate})
+
+      for {old, new} <- [{hidden, shown}, {shown, valid}, {valid, hidden}] do
+        {:ok, patched} = HTMLRenderer.apply_ops(render!(old), Diff.diff(old, new))
+        assert HTMLRenderer.html(patched) == html!(new)
+      end
+    end
+
+    test "render/2 and TestRenderer.render/2 see the same resolved :error props" do
+      {:ok, test_state} = TestRenderer.render(signup(@invalid), defs: Widgets.core())
+      {:ok, email} = TestRenderer.find(test_state, "email")
+      assert email.props.error == "can't be blank"
+      assert html!(signup(@invalid)) =~ ~s(id="email-error">can&#39;t be blank</p>)
+    end
+
+    test "the moduledoc documents the form contract" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, _} = Code.fetch_docs(HTMLRenderer)
+
+      for name <-
+            ~w(lvn-form lvn-form__error lvn-form__summary lvn-form__summary-list
+               lvn-form__summary-link lvn-form__submit aria-invalid aria-describedby
+               aria-disabled lvn_value_name :form_without_on_submit :nested_form
+               :field_submit_in_form :invalid_changeset docs/adr/R-028.md) ++
+              ["| `Form` |"] do
+        assert moduledoc =~ name, name
+      end
+    end
+  end
+
+  # The bound Checkbox inside a Form: its R-026 click push, no own form
+  # wrapper and no name, so it adds nothing to the form's fields.
+  defp checkbox_html do
+    ~s(<label class="lvn-checkbox"><input id="terms" class="lvn-checkbox__input" type="checkbox" ) <>
+      ~s(phx-click="[[&quot;push&quot;,{&quot;event&quot;:&quot;terms&quot;,&quot;value&quot;:) <>
+      ~s({&quot;lvn_event&quot;:&quot;on_change&quot;,&quot;lvn_widget&quot;:&quot;terms&quot;,) <>
+      ~s(&quot;value&quot;:&quot;true&quot;}}]]">Terms</label>)
+  end
 end
 
 defmodule LiveViewNative.UI.HTMLRendererInputWiringTest do
@@ -3517,6 +3619,6 @@ defmodule LiveViewNative.UI.HTMLRendererChoiceWiringTest do
     end
 
     assert moduledoc =~ "`aria-valuetext`"
-    assert moduledoc =~ "six exceptions"
+    assert moduledoc =~ "eight exceptions"
   end
 end

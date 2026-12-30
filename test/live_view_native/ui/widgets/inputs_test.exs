@@ -111,7 +111,9 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
                {:value, :string, false, ""},
                {:placeholder, :string, false, nil},
                {:obscure, :boolean, false, false},
-               {:disabled, :boolean, false, false}
+               {:disabled, :boolean, false, false},
+               {:field, :string, false, nil},
+               {:error, :string, false, nil}
              ]
 
       assert d.events == %{
@@ -124,7 +126,8 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
                role: :textbox,
                name: {:prop, :label},
                value: {:prop, :value},
-               state: %{disabled: {:prop, :disabled}}
+               description: {:prop, :error},
+               state: %{disabled: {:prop, :disabled}, invalid: {:present, :error}}
              }
     end
 
@@ -137,7 +140,9 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
                  {:label, :string, true, nil},
                  {:checked, :boolean, false, false},
                  {:disabled, :boolean, false, false},
-                 {:action, :string, false, nil}
+                 {:action, :string, false, nil},
+                 {:field, :string, false, nil},
+                 {:error, :string, false, nil}
                ]
 
         assert d.events == %{on_change: %{name: :on_change, value: :boolean}}
@@ -147,7 +152,12 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
                  role: role,
                  name: {:prop, :label},
                  value: nil,
-                 state: %{checked: {:prop, :checked}, disabled: {:prop, :disabled}}
+                 description: {:prop, :error},
+                 state: %{
+                   checked: {:prop, :checked},
+                   disabled: {:prop, :disabled},
+                   invalid: {:present, :error}
+                 }
                }
       end
     end
@@ -162,7 +172,9 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
                {:value, :string, true, nil},
                {:checked, :boolean, false, false},
                {:disabled, :boolean, false, false},
-               {:action, :string, false, nil}
+               {:action, :string, false, nil},
+               {:field, :string, false, nil},
+               {:error, :string, false, nil}
              ]
 
       assert d.events == %{on_change: %{name: :on_change, value: :string}}
@@ -172,7 +184,12 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
                role: :radio,
                name: {:prop, :label},
                value: nil,
-               state: %{checked: {:prop, :checked}, disabled: {:prop, :disabled}}
+               description: {:prop, :error},
+               state: %{
+                 checked: {:prop, :checked},
+                 disabled: {:prop, :disabled},
+                 invalid: {:present, :error}
+               }
              }
     end
 
@@ -192,7 +209,7 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
 
     test "core/0 has 34 modules and ends with FloatingActionButton and the four inputs" do
       core = Widgets.core()
-      assert length(core) == 38
+      assert length(core) == 39
       assert Enum.slice(core, 29, 5) == [Widgets.FloatingActionButton | @modules]
       assert Enum.map(@modules, & &1.__widget_def__().type) == @types
     end
@@ -202,7 +219,7 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
 
       for module <- @modules, do: assert(doc =~ inspect(module))
       assert doc =~ "docs/adr/R-026.md"
-      assert doc =~ "R-028 to R-034"
+      assert doc =~ "R-029 to R-034"
     end
 
     test "each moduledoc has props, events, HTML and an Accessibility section" do
@@ -521,9 +538,9 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
       end
     end
 
-    test "HTMLRenderer.__action_types__/0 lists the buttons and the three toggles" do
+    test "HTMLRenderer.__action_types__/0 lists the buttons, the three toggles and Form" do
       assert HTMLRenderer.__action_types__() ==
-               HTMLRenderer.__button_types__() ++ ["Checkbox", "Switch", "Radio"]
+               HTMLRenderer.__button_types__() ++ ["Checkbox", "Switch", "Radio", "Form"]
     end
   end
 

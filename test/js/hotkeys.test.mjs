@@ -9,6 +9,8 @@ import {loadHooks} from "./load_module.mjs"
 const {
   Hooks,
   KEYS,
+  commandAttribute,
+  focusSelector,
   handleKeydown,
   hotkeyFromEvent,
   isEditingKey,
@@ -538,6 +540,65 @@ describe("handleKeydown with choice inputs (R-027)", () => {
     handleKeydown(h, event)
     assert.equal(h.pushed.length, 1)
     assert.equal(event.prevented, 1)
+  })
+})
+
+// A Form (docs/adr/R-028.md, D7): a <form phx-submit> whose submit button
+// carries aria-keyshortcuts and no phx-click.
+const FORM_PUSH = ["push", {event: "signup", value: {lvn_event: "on_submit", lvn_widget: "signup"}}]
+
+function formSubmit(aria, commands, {ariaDisabled = false} = {}) {
+  const form = element("form", {id: "signup", "phx-submit": JSON.stringify(commands)})
+  const attrs = {type: "submit", "aria-keyshortcuts": aria}
+  if (ariaDisabled) attrs["aria-disabled"] = "true"
+  const submit = element("button", attrs, {form})
+  form.children = [submit]
+  return {form, submit}
+}
+
+describe("Form submit buttons (R-028)", () => {
+  test("commandAttribute reads phx-click, else the form's phx-submit for a submit button", () => {
+    const {submit} = formSubmit("Control+Enter", [FORM_PUSH])
+    assert.equal(commandAttribute(submit), JSON.stringify([FORM_PUSH]))
+    assert.equal(commandAttribute(button("save", "Control+S")), "save")
+    assert.equal(commandAttribute(element("button", {type: "button"})), null)
+    assert.equal(commandAttribute(element("button", {type: "submit"})), null)
+    assert.equal(commandAttribute(null), null)
+  })
+
+  test("focusSelector returns the first focus target of a JS command, or null", () => {
+    const commands = [FORM_PUSH, ["focus", {to: "#email"}], ["focus", {to: "#other"}]]
+    assert.equal(focusSelector(JSON.stringify(commands)), "#email")
+    assert.equal(focusSelector(JSON.stringify([FORM_PUSH])), null)
+    assert.equal(focusSelector("save"), null)
+    assert.equal(focusSelector("[not json"), null)
+    assert.equal(focusSelector(null), null)
+  })
+
+  test("the hotkey pushes the form's submit with lvn_hotkey", () => {
+    const {form} = formSubmit("Control+Enter", [FORM_PUSH])
+    const h = hook(root(form))
+    const event = keydown({key: "Enter", code: "Enter", ctrlKey: true})
+    handleKeydown(h, event)
+    assert.deepEqual(h.pushed, [
+      ["signup", {lvn_event: "on_submit", lvn_widget: "signup", lvn_hotkey: "Control+Enter"}]
+    ])
+    assert.equal(event.prevented, 1)
+  })
+
+  test("an aria-disabled submit button stays a target, and focus moves like a click", () => {
+    const focused = []
+    const email = {focus: () => focused.push("email")}
+    const commands = [FORM_PUSH, ["focus", {to: "#email"}]]
+    const {form, submit} = formSubmit("Control+Enter", commands, {ariaDisabled: true})
+    submit.ownerDocument = {
+      querySelector: (selector) => (selector === "#email" ? email : null)
+    }
+    const h = hook(root(form))
+    handleKeydown(h, keydown({key: "Enter", code: "Enter", ctrlKey: true}))
+    assert.equal(h.pushed.length, 1)
+    assert.equal(h.pushed[0][1].lvn_hotkey, "Control+Enter")
+    assert.deepEqual(focused, ["email"])
   })
 })
 

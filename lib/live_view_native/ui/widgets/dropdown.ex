@@ -14,6 +14,12 @@ defmodule LiveViewNative.UI.Widgets.Dropdown do
       chosen (`:value` absent).
     * `:disabled` (`:boolean`, default `false`) - when `true` the dropdown
       cannot be focused or changed.
+    * `:field` (`:string`, optional) - the changeset key of this field. A
+      `LiveViewNative.UI.Widgets.Form` puts that key's errors into
+      `:error`. When absent, the widget's `id` is used.
+    * `:error` (`:string`, optional) - an error message shown with the
+      field. A non-blank error makes the field invalid and is its
+      accessible description (WCAG 3.3.1). See `docs/adr/R-028.md`.
 
   Events:
 
@@ -61,12 +67,15 @@ defmodule LiveViewNative.UI.Widgets.Dropdown do
   prop(:value, :string)
   prop(:placeholder, :string)
   prop(:disabled, :boolean, default: false)
+  prop(:field, :string)
+  prop(:error, :string)
   event(:on_change, value: :string)
 
   accessibility(
     role: :combobox,
     name: {:prop, :label},
     value: {:prop, :value},
-    state: [disabled: {:prop, :disabled}]
+    description: {:prop, :error},
+    state: [disabled: {:prop, :disabled}, invalid: {:present, :error}]
   )
 end

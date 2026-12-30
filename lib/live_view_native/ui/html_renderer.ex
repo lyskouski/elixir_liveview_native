@@ -61,6 +61,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `Dropdown` | `<label class="lvn-dropdown"><span class="lvn-dropdown__label">label</span><select id="<id>" class="lvn-dropdown__select">…one <option> per DropdownItem…</select></label>` | `value: v` → `selected` on the item whose `value` is `v`; no `value` → a first `<option value="" disabled selected>placeholder</option>`; `disabled: true` → `disabled`; bound `on_change` → as `Slider`, with `lvn-dropdown__form` |
   | `DropdownItem` | `<option value="<value>">label</option>`, only inside its `Dropdown` | `id` → `id`; chosen → `selected`; `disabled: true` → `disabled` |
   | `DatePicker` | `<label class="lvn-date-picker"><span class="lvn-date-picker__label">label</span><input id="<id>" class="lvn-date-picker__input" type="date" value="<value>"></label>` | `min`, `max` → `min="<min>"`, `max="<max>"` before `value`; `disabled: true` → `disabled`; bound `on_change` → as `Slider`, with `lvn-date-picker__form` |
+  | `Form` | `<form id="<id>" class="lvn-form" aria-label="<label>" phx-submit="…">children<button class="lvn-button lvn-button--filled lvn-form__submit" type="submit">submit_label</button></form>` | errors shown → `<div class="lvn-form__summary" role="alert"><ul class="lvn-form__summary-list"><li><a class="lvn-form__summary-link" href="#<input id>">Label: message</a></li>…</ul></div>` before the button; changeset invalid → `aria-disabled="true"` on the button and a JS `focus` to the first invalid input in `phx-submit`; `action: "id"` with an enabled action and an effective `:web` hotkey → `aria-keyshortcuts` and the `lvn-hotkey` hint on the button |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-button--elevated`,
@@ -101,7 +102,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-slider__label`, `lvn-slider__input`, `lvn-slider__value`,
   `lvn-dropdown`, `lvn-dropdown__form`, `lvn-dropdown__label`,
   `lvn-dropdown__select`, `lvn-date-picker`, `lvn-date-picker__form`,
-  `lvn-date-picker__label` and `lvn-date-picker__input`. Body text has no style class of
+  `lvn-date-picker__label`, `lvn-date-picker__input`, `lvn-form`,
+  `lvn-form__error`, `lvn-form__summary`, `lvn-form__summary-list`,
+  `lvn-form__summary-link` and `lvn-form__submit`. Body text has no style class of
   its own: `.lvn-text` and `.lvn-rich-text` carry the `:body` size.
 
   Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
@@ -110,7 +113,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `--lvn-flex`, `--lvn-top`, `--lvn-bottom`, `--lvn-start`, `--lvn-end`,
   `--lvn-run-spacing`, `--lvn-columns` (a unitless integer, like
   `--lvn-flex`), `--lvn-max-extent` and `--lvn-safe-minimum`, plus the
-  color token `--lvn-color-surface`. `ScrollView` and `ListView` reuse
+  color tokens `--lvn-color-surface` and `--lvn-color-error`
+  (`docs/adr/R-028.md`). `ScrollView` and `ListView` reuse
   `--lvn-height` and `--lvn-spacing`; `GridView` reuses `--lvn-spacing` and
   `--lvn-run-spacing`. `--lvn-icon-size` sizes an `Icon`; `Image` reuses
   `--lvn-width` and `--lvn-height`. The type scale is
@@ -120,7 +124,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `--lvn-safe-inset-top|right|bottom|left` are internal. See
   `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
   `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md`,
-  `docs/adr/R-025.md`, `docs/adr/R-026.md` and `docs/adr/R-027.md`.
+  `docs/adr/R-025.md`, `docs/adr/R-026.md`, `docs/adr/R-027.md` and
+  `docs/adr/R-028.md`.
 
   ### Screen transitions
 
@@ -147,16 +152,18 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   rule under `.lvn-app`, and so turns all of them off with
   `prefers-reduced-motion: reduce`.
 
-    * **Attributes** come in a fixed order, `id`, `class`, `src`, `alt`,
+    * **Attributes** come in a fixed order, `id`, `class`, `href`, `src`, `alt`,
       `viewBox`, `focusable`, `type`, `role`, `name`,
       `aria-label`, `tabindex`, `min`, `max`, `step`, `value`,
-      `placeholder`, `checked`, `selected`, `disabled`,
+      `placeholder`, `checked`, `selected`, `disabled`, `aria-invalid`,
+      `aria-describedby`, `aria-disabled`,
       `aria-valuetext`, `aria-hidden`,
       `style`, `data-lvn-width`, `data-lvn-input`, `aria-keyshortcuts`,
       `phx-update`, `phx-click`, `phx-change`, `phx-submit`,
       `phx-value-lvn_widget`, `phx-value-lvn_event`, each only when
       present (`docs/adr/R-027.md` adds `min`, `max`, `step`, `selected`
-      and `aria-valuetext`). The placeholder `<option>` of a `Dropdown` is
+      and `aria-valuetext`; `docs/adr/R-028.md` adds `href`,
+      `aria-invalid`, `aria-describedby` and `aria-disabled`). The placeholder `<option>` of a `Dropdown` is
       written `<option value="" disabled selected>`. Values are
       double-quoted. `checked`, `selected` and `disabled` are written as
       the bare word.
@@ -323,6 +330,36 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       with the `prop`), its `min` must not be after its `max`
       (`:invalid_range`, `prop: :max`), and its `value` must lie between
       them (`:out_of_range`, `prop: :value`).
+    * **Forms** (`docs/adr/R-028.md`). Before rendering,
+      `LiveViewNative.UI.FormErrors.resolve/1` copies the shown changeset
+      errors of each `Form` into the `error` prop of its inputs. Inside a
+      `Form` an input renders no `lvn-*__form` wrapper of its own, so the
+      output of a `Form` holds exactly one `<form>`; a bound value input
+      (`TextField`, `Slider`, `Dropdown`, `DatePicker`) is named by its
+      `id` and its push carries `"lvn_value_name":"<id>"`, which names the
+      form field that holds the value; `Checkbox`, `Switch` and `Radio`
+      keep their `phx-click` push. Enter in a single-line field submits the
+      `Form`. An input whose `error` is non-blank, inside a `Form` or not,
+      gets `aria-invalid="true"` and `aria-describedby="<id>-error"`, and
+      `<p class="lvn-form__error" id="<id>-error">message</p>` right after
+      its `<label>`; for a `Radio` group the message follows the last radio
+      of the group and every radio points to it. The `phx-submit` of a
+      `Form` is the push of `on_submit`, plus a JS `focus` to the first
+      invalid input while the changeset is invalid. `LiveViewNative.UI.App`
+      blocks the submit while the changeset is invalid. Checked right
+      after the choice inputs: a `Form` must have an `id` (`:missing_id`,
+      `field: :id`), a non-blank `label` and `submit_label`
+      (`:blank_label`, with the `prop`), a bound `on_submit`
+      (`:form_without_on_submit`, `field: :events`, also when it has an
+      `action`), no `Form` around it (`:nested_form`, `field: :type`) and a
+      changeset of the shape `FormErrors.status/1` reads
+      (`:invalid_changeset`, `prop: :changeset`); a `TextField` inside a
+      `Form` must not bind `on_submit` (`:field_submit_in_form`,
+      `field: :events`). A `Form` inside an item of a `ListView` that binds
+      `on_select` is `:nested_interactive`. A `Form`'s `action` follows
+      the button rules (`:unknown_action`, `:duplicate_action`); its
+      hotkey is shown only while the action is enabled, because a form has
+      no disabled state.
 
   The styles for these classes are in
   `priv/static/live_view_native_ui.css`; `stylesheet_path/0` returns its
@@ -373,9 +410,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `<div>` with no role of their own, so their children are read as
       without them. The input widgets are native `<input>` elements in a
       `<label>` (see "Inputs" below). No `role` and no `aria-label`
-      attribute is emitted, with exactly six exceptions (`docs/adr/R-022.md`,
+      attribute is emitted, with exactly eight exceptions (`docs/adr/R-022.md`,
       `docs/adr/R-023.md`, `docs/adr/R-024.md`, `docs/adr/R-025.md`,
-      `docs/adr/R-026.md`): a `Switch` is
+      `docs/adr/R-026.md`, `docs/adr/R-028.md`): a `Form` is
+      `<form aria-label="<label>">`, because a `<form>` is exposed as a
+      form landmark only when it has a name; its error summary is
+      `<div role="alert">`, so the appearance of errors is announced
+      without moving focus; a `Switch` is
       `<input type="checkbox" role="switch">`, because HTML has no native
       switch and screen readers then say on/off instead of checked/not
       checked; an
@@ -420,6 +461,22 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `role` or `tabindex` is emitted. A slider's `value_text` becomes
       `aria-valuetext`, and its visible value is `aria-hidden` so it is
       read once.
+    * **Forms (1.3.1, 2.1.1, 2.4.3, 3.3.1, 3.3.2, 3.3.3, 4.1.2, 4.1.3;
+      `docs/adr/R-028.md`).** An input with an error gets
+      `aria-invalid="true"` and `aria-describedby` pointing to the visible
+      message, so the label stays the accessible name and the message is
+      read as its description; it is never put into `aria-label`. The
+      summary lists each shown message, prefixed by its field's label, as
+      a link to the field, and is rendered only while errors are shown.
+      The submit button is a native `<button type="submit">` named by
+      `submit_label`; while the changeset is invalid it gets
+      `aria-disabled="true"`, never `disabled`, so it stays in the tab
+      order and screen readers announce why nothing happened. The focus
+      order is the fields in tree order, then the summary links, then the
+      button. Adding or removing errors adds only `<p>`, `<div>`, `<ul>`,
+      `<li>` and `<a>` elements and never replaces an `<input>`, `<select>`
+      or `<button>`, so focus stays on the control. No `tabindex` and no
+      key handler is emitted, so nothing traps focus.
     * **Decorative widgets (1.1.1, 1.3.1).** `Spacer` always, and `Image`
       and `Icon` when `decorative: true`. A `Spacer` and a decorative
       `Icon` get `aria-hidden="true"`; a decorative `Image` gets the native
@@ -573,6 +630,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     Adaptive,
     Diff,
     Environment,
+    FormErrors,
     Icons,
     Transition,
     Widget,
@@ -656,14 +714,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @typedoc """
   Returned for a button widget, an input widget, a `DropdownItem`,
-  `ScrollView`, `ListView` or `GridView` whose `label` is empty or only
-  whitespace.
+  `ScrollView`, `ListView`, `GridView` or `Form` whose `label` is empty or
+  only whitespace, and for a `Form` whose `submit_label` is
+  (`prop: :submit_label`).
   """
   @type blank_label_error :: %{
           path: Widget.path(),
           field: :props,
           reason: :blank_label,
-          prop: :label,
+          prop: :label | :submit_label,
           message: String.t()
         }
 
@@ -721,7 +780,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @typedoc """
   Returned for a widget that has events but no `id` (`field: :events`),
-  and for a `ListView` or `GridView` without an `id` or an item of a
+  and for a `ListView`, `GridView` or `Form` without an `id` or an item of a
   static `ListView` or of a `GridView` without an `id` (`field: :id`).
   """
   @type missing_id_error :: %{
@@ -910,9 +969,28 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           message: String.t()
         }
 
+  @typedoc """
+  Returned for a `Form` (`docs/adr/R-028.md`): `:form_without_on_submit`
+  (`field: :events`) when `on_submit` is not bound, `:nested_form`
+  (`field: :type`) inside another `Form`, and `:invalid_changeset`
+  (`field: :props`, `prop: :changeset`) for a changeset that
+  `LiveViewNative.UI.FormErrors.status/1` cannot read; and for a
+  `TextField` that binds `on_submit` inside a `Form`
+  (`:field_submit_in_form`, `field: :events`).
+  """
+  @type form_error :: %{
+          required(:path) => Widget.path(),
+          required(:field) => :events | :type | :props,
+          required(:reason) =>
+            :form_without_on_submit | :nested_form | :invalid_changeset | :field_submit_in_form,
+          optional(:prop) => :changeset,
+          required(:message) => String.t()
+        }
+
   @typedoc "A `render/2` error."
   @type render_error ::
-          invalid_range_error()
+          form_error()
+          | invalid_range_error()
           | invalid_date_error()
           | dropdown_error()
           | duplicate_item_value_error()
@@ -976,8 +1054,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   @toggle_types ~w(Checkbox Switch Radio)
 
   # Every widget type that may set `action`: its hotkey triggers the
-  # widget's one event (`on_press` for buttons, `on_change` for toggles).
-  @action_types @button_types ++ @toggle_types
+  # widget's one event (`on_press` for buttons, `on_change` for toggles,
+  # `on_submit` for a `Form`, docs/adr/R-028.md, D5).
+  @action_types @button_types ++ @toggle_types ++ ["Form"]
+
+  # The inputs that carry a typed or chosen value in a form field. Inside a
+  # `Form` a bound one is named by its `id` (docs/adr/R-028.md, D3).
+  @value_input_types ~w(TextField Slider Dropdown DatePicker)
 
   # The Web binding for each declared event of a core widget. The inputs
   # carry the wire format in a LiveView JS `push` command
@@ -1049,14 +1132,16 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # errors are collected: the parent's type, whether it is an item of a
   # static `ListView` (and so needs an `id`), whether it is inside an item
   # of a `ListView` that binds `on_select` (so inside a button), whether
-  # it is inside a stream item, and whether it is inside an
-  # `AdaptiveLayout` (docs/adr/R-093.md, D6).
+  # it is inside a stream item, whether it is inside an
+  # `AdaptiveLayout` (docs/adr/R-093.md, D6), and whether it is inside a
+  # `Form` (docs/adr/R-028.md, D5).
   @root_ctx %{
     parent: nil,
     list_item?: false,
     select_item?: false,
     stream_item?: false,
-    in_adaptive?: false
+    in_adaptive?: false,
+    form?: false
   }
 
   @single_child_types ~w(Container Padding Center Align SizedBox Expanded Flexible Positioned
@@ -1188,6 +1273,16 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `:blank_label` and `:not_in_dropdown`; see "Choice inputs" in the module
   documentation.
 
+  A `Form` (`docs/adr/R-028.md`) adds, right after the choice input
+  checks: `:blank_label` for `label` and then `submit_label`,
+  `:form_without_on_submit`, `:nested_form` and `:invalid_changeset`, and
+  `:field_submit_in_form` for a `TextField` that binds `on_submit` inside
+  it; a `Form` without an `id` is `:missing_id` (`field: :id`). Its
+  `action` gets the button checks (`:unknown_action`,
+  `:duplicate_action`). Before rendering, the shown changeset errors are
+  copied into the inputs with `LiveViewNative.UI.FormErrors.resolve/1`;
+  see "Forms" in the module documentation.
+
   Raises `ArgumentError` for any other `opts`: another key, a repeated key,
   a value that is not a keyword list, a `keymap` that is neither `nil`
   nor a `%LiveViewNative.UI.Action.Keymap{}`, or an `environment` that is
@@ -1203,7 +1298,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       {:ok,
        %__MODULE__{
          tree: tree,
-         html: to_html(resolved, keymap, environment),
+         html: to_html(FormErrors.resolve(resolved), keymap, environment),
          keymap: keymap,
          environment: environment
        }}
@@ -1228,7 +1323,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     with {:ok, new_tree} <- Diff.patch(tree, ops) do
       with {:ok, filled} <- validate(new_tree, keymap),
            {:ok, resolved} <- Adaptive.resolve(filled, environment) do
-        {:ok, %{state | tree: new_tree, html: to_html(resolved, keymap, environment)}}
+        html = to_html(FormErrors.resolve(resolved), keymap, environment)
+        {:ok, %{state | tree: new_tree, html: html}}
       else
         {:error, errors} -> {:error, invalid_tree(errors)}
       end
@@ -1305,7 +1401,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     if stream_list?(tree) do
       {:ok, filled} = validate(tree, keymap)
       {:ok, resolved} = Adaptive.resolve(filled, state.environment)
-      resolved |> mark_adaptive(state.environment) |> render_node(keymap) |> segments()
+
+      resolved
+      |> FormErrors.resolve()
+      |> mark_adaptive(state.environment)
+      |> mark_forms()
+      |> render_node(keymap)
+      |> segments()
     else
       [html]
     end
@@ -1467,6 +1569,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     acc = button_errors(widget, path, acc)
     acc = input_errors(widget, path, acc)
     acc = choice_errors(widget, path, ctx, acc)
+    acc = form_errors(widget, path, ctx, acc)
     acc = label_errors(widget, path, acc)
     {acc, seen} = action_errors(widget, path, {acc, seen}, keymap)
     {acc, seen} = radio_errors(widget, path, {acc, seen})
@@ -1537,6 +1640,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # (docs/adr/R-093.md, D6).
   defp child_ctx(%Widget{type: "AdaptiveLayout"}, ctx),
     do: %{ctx | parent: "AdaptiveLayout", list_item?: false, in_adaptive?: true}
+
+  # Everything below a `Form` is inside its one `<form>` (docs/adr/R-028.md,
+  # D5).
+  defp child_ctx(%Widget{type: "Form"}, ctx),
+    do: %{ctx | parent: "Form", list_item?: false, form?: true}
 
   defp child_ctx(%Widget{type: type}, ctx), do: %{ctx | parent: type, list_item?: false}
 
@@ -1665,6 +1773,21 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     [error | acc]
   end
 
+  # A `Form` always needs an `id`: its submit names it, and a blocked
+  # attempt is recorded under it (docs/adr/R-028.md, D5).
+  defp id_errors(%Widget{id: nil, type: "Form"}, path, _ctx, acc) do
+    error = %{
+      path: path,
+      field: :id,
+      reason: :missing_id,
+      message:
+        "a Form must have an id: its submit names it, and a blocked submit is " <>
+          "remembered under it; set :id"
+    }
+
+    [error | acc]
+  end
+
   defp id_errors(%Widget{id: nil, events: events}, path, _ctx, acc) when map_size(events) > 0 do
     error = %{
       path: path,
@@ -1691,7 +1814,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         map_size(events) > 0 ->
           [nested_interactive_error(path, :events, "a widget with events") | acc]
 
-        type in @button_types or type in @input_types ->
+        type in @button_types or type in @input_types or type == "Form" ->
           [nested_interactive_error(path, :type, noun(type)) | acc]
 
         # A ScrollView is a tab stop (`tabindex="0"`), and a focusable
@@ -2191,7 +2314,102 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp noun("Slider"), do: "a Slider"
   defp noun("Dropdown"), do: "a Dropdown"
   defp noun("DatePicker"), do: "a DatePicker"
+  defp noun("Form"), do: "a Form"
   defp noun(type), do: button_noun(type)
+
+  # The errors of a `Form`, and of a `TextField` that binds `on_submit`
+  # inside one (docs/adr/R-028.md, D5), prepended to `acc`, in this order:
+  # `:blank_label` for `label` and then `submit_label`,
+  # `:form_without_on_submit`, `:nested_form`, `:invalid_changeset`.
+  defp form_errors(%Widget{type: "Form", props: props, events: events}, path, ctx, acc) do
+    names = [
+      label: "the accessible name of the form",
+      submit_label: "the visible text and accessible name of its submit button"
+    ]
+
+    blank =
+      for {prop, what} <- names, String.trim(props[prop]) == "" do
+        %{
+          path: path,
+          field: :props,
+          reason: :blank_label,
+          prop: prop,
+          message:
+            "a Form's #{inspect(prop)} is #{what}, so it cannot be empty or only " <>
+              "whitespace; set #{inspect(prop)} to text"
+        }
+      end
+
+    unbound =
+      if Map.has_key?(events, :on_submit) do
+        []
+      else
+        [
+          %{
+            path: path,
+            field: :events,
+            reason: :form_without_on_submit,
+            message:
+              "a Form must bind :on_submit, which its submit button, Enter in a field" <>
+                "#{if is_binary(props[:action]), do: " and its :action hotkey", else: ""} " <>
+                "trigger; add events: [on_submit: \"handler\"]"
+          }
+        ]
+      end
+
+    nested =
+      if ctx.form? do
+        [
+          %{
+            path: path,
+            field: :type,
+            reason: :nested_form,
+            message:
+              "a Form can't be inside another Form, because HTML does not allow nested " <>
+                "forms and Enter would submit only one of them; move it out of the outer Form"
+          }
+        ]
+      else
+        []
+      end
+
+    changeset =
+      case FormErrors.status(props.changeset) do
+        {:ok, _status} ->
+          []
+
+        :error ->
+          [
+            %{
+              path: path,
+              field: :props,
+              reason: :invalid_changeset,
+              prop: :changeset,
+              message:
+                "a Form's :changeset must be a map or struct whose :valid? is a boolean or " <>
+                  "absent, and whose :errors is a list of {field, {message, opts}} or " <>
+                  "{field, message}, as in an Ecto.Changeset"
+            }
+          ]
+      end
+
+    Enum.reverse(blank ++ unbound ++ nested ++ changeset, acc)
+  end
+
+  defp form_errors(%Widget{type: "TextField", events: %{on_submit: _}}, path, %{form?: true}, acc) do
+    error = %{
+      path: path,
+      field: :events,
+      reason: :field_submit_in_form,
+      message:
+        "a TextField inside a Form can't bind :on_submit, because Enter in the field " <>
+          "submits the Form; remove :on_submit and handle the Form's on_submit"
+    }
+
+    [error | acc]
+  end
+
+  defp form_errors(_widget, _path, _ctx, acc), do: acc
 
   # The errors of the choice inputs and of a `DropdownItem`
   # (docs/adr/R-027.md, D4), prepended to `acc`. Per node: the prop errors
@@ -2615,7 +2833,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # the iodata holds `{:stream_list, list, attrs}` markers (see
   # `segments/1`), each written as an empty `<ul>`.
   defp to_html(tree, keymap, environment) do
-    iodata = tree |> mark_adaptive(environment) |> render_node(keymap)
+    iodata = tree |> mark_adaptive(environment) |> mark_forms() |> render_node(keymap)
 
     if stream_list?(tree) do
       iodata |> segments() |> Enum.map(&segment_html/1) |> IO.iodata_to_binary()
@@ -2639,6 +2857,116 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   end
 
   defp mark_adaptive(text, _environment), do: text
+
+  # Marks the renderer's private copy for forms (docs/adr/R-028.md, D3),
+  # under internal prop keys that no widget definition declares: every
+  # input inside a `Form` gets `__lvn_in_form__: true`, and every input
+  # with a non-blank `error` gets `__lvn_error_id__` (the
+  # `aria-describedby` target) and `__lvn_error_here__` (whether the
+  # message follows this control). The radios of one `group` with an
+  # error in one scope (one `Form`, or the tree outside forms) all point
+  # to the message after the last of them.
+  defp mark_forms(tree) do
+    last_radios = collect_error_radios(tree, :root, %{})
+    do_mark_forms(tree, :root, false, last_radios)
+  end
+
+  defp collect_error_radios(%Widget{type: "Form", id: id, children: children}, _scope, acc) do
+    Enum.reduce(children, acc, &collect_error_radios(&1, {:form, id}, &2))
+  end
+
+  defp collect_error_radios(%Widget{type: "Radio", id: id, props: props}, scope, acc)
+       when is_binary(id) do
+    if present_error(props[:error]), do: Map.put(acc, {scope, props.group}, id), else: acc
+  end
+
+  defp collect_error_radios(%Widget{children: children}, scope, acc) do
+    Enum.reduce(children, acc, &collect_error_radios(&1, scope, &2))
+  end
+
+  defp collect_error_radios(_text, _scope, acc), do: acc
+
+  defp do_mark_forms(%Widget{type: "Form", id: id} = form, _scope, _in_form?, last_radios) do
+    children = Enum.map(form.children, &do_mark_forms(&1, {:form, id}, true, last_radios))
+    %{form | children: children}
+  end
+
+  defp do_mark_forms(%Widget{type: type} = input, scope, in_form?, last_radios)
+       when type in @input_types do
+    props = if in_form?, do: Map.put(input.props, :__lvn_in_form__, true), else: input.props
+
+    props =
+      cond do
+        is_nil(present_error(props[:error])) or is_nil(input.id) ->
+          props
+
+        type == "Radio" ->
+          last = Map.get(last_radios, {scope, props.group}, input.id)
+
+          props
+          |> Map.put(:__lvn_error_id__, last <> "-error")
+          |> Map.put(:__lvn_error_here__, last == input.id)
+
+        true ->
+          props
+          |> Map.put(:__lvn_error_id__, input.id <> "-error")
+          |> Map.put(:__lvn_error_here__, true)
+      end
+
+    %{input | props: props}
+  end
+
+  defp do_mark_forms(%Widget{children: children} = widget, scope, in_form?, last_radios) do
+    %{widget | children: Enum.map(children, &do_mark_forms(&1, scope, in_form?, last_radios))}
+  end
+
+  defp do_mark_forms(text, _scope, _in_form?, _last_radios), do: text
+
+  defp present_error(error) when is_binary(error) do
+    if String.trim(error) == "", do: nil, else: error
+  end
+
+  defp present_error(_error), do: nil
+
+  # `{error_id, message_iodata}` of an input: the `aria-describedby`
+  # target and the `<p class="lvn-form__error">` that follows the control
+  # (`[]` when another radio of its group carries it), or `{nil, []}` when
+  # the input has no error. An input rendered without `mark_forms/1` (a
+  # stream item) carries its own message.
+  defp error_parts(%Widget{id: id, props: props}) do
+    case present_error(props[:error]) do
+      nil ->
+        {nil, []}
+
+      message ->
+        error_id = Map.get(props, :__lvn_error_id__, id && id <> "-error")
+
+        if Map.get(props, :__lvn_error_here__, true) do
+          {error_id,
+           [
+             "<p",
+             attrs(class: "lvn-form__error", id: error_id),
+             ">",
+             escape(message),
+             "</p>"
+           ]}
+        else
+          {error_id, []}
+        end
+    end
+  end
+
+  # The `aria-invalid` and `aria-describedby` attributes of an input, in
+  # the documented order, or none without an error.
+  defp error_attrs(%Widget{props: props}, error_id) do
+    if present_error(props[:error]) do
+      ["aria-invalid": "true", "aria-describedby": error_id]
+    else
+      []
+    end
+  end
+
+  defp in_form?(%Widget{props: props}), do: Map.get(props, :__lvn_in_form__) == true
 
   defp stream_list?(%Widget{type: "ListView", props: %{stream: stream}}) when is_binary(stream),
     do: true
@@ -2774,26 +3102,29 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # gets `phx-submit="[]"`, an empty JS command, so Enter never reloads
   # the page. A disabled field gets no `phx-*` at all.
   defp render_node(%Widget{type: "TextField", props: props, events: events} = widget, _keymap) do
-    form? = map_size(events) > 0
-    wire = %{"lvn_widget" => widget.id}
+    in_form? = in_form?(widget)
+    form? = map_size(events) > 0 and not in_form?
+    wire = value_wire(widget)
+    {error_id, message} = error_parts(widget)
 
     input_attrs =
       [
         id: widget.id,
         class: "lvn-text-field__input",
         type: if(props.obscure, do: "password", else: "text"),
-        name: if(form?, do: "value"),
+        name: choice_name(widget),
         value: props.value,
         placeholder: props[:placeholder],
         disabled: props.disabled
-      ] ++ input_event_attr(widget, :on_change, wire)
+      ] ++ error_attrs(widget, error_id) ++ input_event_attr(widget, :on_change, wire)
 
     field = [
       ~s(<label class="lvn-text-field"><span class="lvn-text-field__label">),
       escape(props.label),
       "</span><input",
       attrs(input_attrs),
-      "></label>"
+      "></label>",
+      message
     ]
 
     if form? do
@@ -2840,6 +3171,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # `max` and `step` come before `value`, so a patch sets the bounds first.
   defp render_node(%Widget{type: "Slider", props: props} = widget, _keymap) do
     shown = props[:value_text] || to_string(props.value)
+    {error_id, message} = error_parts(widget)
 
     input_attrs =
       [
@@ -2851,9 +3183,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         max: to_string(props.max),
         step: to_string(props.step),
         value: to_string(props.value),
-        disabled: props.disabled,
-        "aria-valuetext": props[:value_text]
-      ] ++ input_event_attr(widget, :on_change, %{"lvn_widget" => widget.id})
+        disabled: props.disabled
+      ] ++
+        error_attrs(widget, error_id) ++
+        ["aria-valuetext": props[:value_text]] ++
+        input_event_attr(widget, :on_change, value_wire(widget))
 
     choice_form(widget, "lvn-slider", [
       ~s(<label class="lvn-slider"><span class="lvn-slider__label">),
@@ -2862,7 +3196,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       attrs(input_attrs),
       ~s(><span class="lvn-slider__value" aria-hidden="true">),
       escape(shown),
-      "</span></label>"
+      "</span></label>",
+      message
     ])
   end
 
@@ -2872,13 +3207,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # placeholder, so the browser never shows an item the server has not
   # chosen. A `DropdownItem` is rendered only here.
   defp render_node(%Widget{type: "Dropdown", props: props} = widget, _keymap) do
+    {error_id, message} = error_parts(widget)
+
     select_attrs =
       [
         id: widget.id,
         class: "lvn-dropdown__select",
         name: choice_name(widget),
         disabled: props.disabled
-      ] ++ input_event_attr(widget, :on_change, %{"lvn_widget" => widget.id})
+      ] ++
+        error_attrs(widget, error_id) ++
+        input_event_attr(widget, :on_change, value_wire(widget))
 
     placeholder =
       if is_nil(props[:value]) do
@@ -2913,13 +3252,16 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       ">",
       placeholder,
       options,
-      "</select></label>"
+      "</select></label>",
+      message
     ])
   end
 
   # A `DatePicker` (docs/adr/R-027.md, D3): a native `<input type="date">`
   # inside a `<label>`. `value` is always written, `""` for no date.
   defp render_node(%Widget{type: "DatePicker", props: props} = widget, _keymap) do
+    {error_id, message} = error_parts(widget)
+
     input_attrs =
       [
         id: widget.id,
@@ -2930,15 +3272,64 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         max: props[:max],
         value: props.value,
         disabled: props.disabled
-      ] ++ input_event_attr(widget, :on_change, %{"lvn_widget" => widget.id})
+      ] ++
+        error_attrs(widget, error_id) ++
+        input_event_attr(widget, :on_change, value_wire(widget))
 
     choice_form(widget, "lvn-date-picker", [
       ~s(<label class="lvn-date-picker"><span class="lvn-date-picker__label">),
       escape(props.label),
       "</span><input",
       attrs(input_attrs),
-      "></label>"
+      "></label>",
+      message
     ])
+  end
+
+  # A `Form` (docs/adr/R-028.md, D3): a native `<form>` named by
+  # `aria-label`, holding the children, then the error summary while errors
+  # are shown, then a native submit button. While the changeset is invalid
+  # the button is `aria-disabled="true"`, never `disabled`, so it stays
+  # focusable and Enter in a field still submits; the server blocks the
+  # submit, and `phx-submit` moves focus to the first invalid field.
+  defp render_node(%Widget{type: "Form", props: props} = widget, keymap) do
+    {valid?, shown?} =
+      case FormErrors.status(props.changeset) do
+        {:ok, status} -> {status.valid?, status.shown?}
+        :error -> {true, false}
+      end
+
+    {aria, hint} = form_hotkey_attrs(keymap, props[:action])
+
+    form_attrs = [
+      id: widget.id,
+      class: "lvn-form",
+      "aria-label": props.label,
+      "phx-submit": form_submit(widget, FormErrors.first_invalid(widget))
+    ]
+
+    button_attrs = [
+      class: "lvn-button lvn-button--filled lvn-form__submit",
+      type: "submit",
+      "aria-disabled": if(valid?, do: nil, else: "true"),
+      "aria-keyshortcuts": aria
+    ]
+
+    summary = if shown?, do: FormErrors.summary(widget), else: []
+
+    [
+      "<form",
+      attrs(form_attrs),
+      ">",
+      Enum.map(widget.children, &render_node(&1, keymap)),
+      form_summary(summary),
+      "<button",
+      attrs(button_attrs),
+      ">",
+      escape(props.submit_label),
+      hint,
+      "</button></form>"
+    ]
   end
 
   defp render_node(%Widget{type: "Container", props: props} = widget, keymap) do
@@ -3278,15 +3669,18 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp toggle(%Widget{props: props} = widget, keymap, class, type_attrs, new_value) do
     {aria, hint} = hotkey_attrs(keymap, props[:action])
     wire = %{"lvn_widget" => widget.id, "value" => new_value}
+    {error_id, message} = error_parts(widget)
 
     attrs =
       [id: widget.id, class: "#{class}__input"] ++
         type_attrs ++
-        [checked: props.checked, disabled: props.disabled, "aria-keyshortcuts": aria] ++
+        [checked: props.checked, disabled: props.disabled] ++
+        error_attrs(widget, error_id) ++
+        ["aria-keyshortcuts": aria] ++
         input_event_attr(widget, :on_change, wire)
 
     [~s(<label class="), class, ~s(">), "<input", attrs(attrs), ">", escape(props.label)] ++
-      [hint, "</label>"]
+      [hint, "</label>", message]
   end
 
   # The binding of one input event as a LiveView JS `push` command whose
@@ -3304,21 +3698,116 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     end
   end
 
-  # The form field name of a choice input: `"value"` inside its form, so
-  # the chosen value arrives as the form field `value`, else none.
-  defp choice_name(%Widget{events: events}), do: if(map_size(events) > 0, do: "value")
+  # The form field name of a bound `TextField` or choice input: `"value"`
+  # inside its own form, so the value arrives as the form field `value`;
+  # its `id` inside a `Form`, because LiveView sends every field with the
+  # input's name (docs/adr/R-028.md, D3); else none.
+  defp choice_name(%Widget{events: events} = widget) do
+    cond do
+      map_size(events) == 0 -> nil
+      in_form?(widget) -> widget.id
+      true -> "value"
+    end
+  end
+
+  # The wire keys of a value-carrying input's push. Inside a `Form` it
+  # also names the form field that holds the value (docs/adr/R-028.md,
+  # D4).
+  defp value_wire(%Widget{type: type, id: id} = widget) when type in @value_input_types do
+    if in_form?(widget),
+      do: %{"lvn_widget" => id, "lvn_value_name" => id},
+      else: %{"lvn_widget" => id}
+  end
 
   # A choice input (docs/adr/R-027.md, D3) that binds an event sits in a
   # `<form class="<class>__form">`, because `phx-change` needs a form. The
   # form gets `phx-submit="[]"`, an empty JS command, so Enter never
   # reloads the page; a disabled input's form gets no `phx-*` at all.
-  defp choice_form(%Widget{events: events, props: props}, class, field) do
-    if map_size(events) > 0 do
+  # Inside a `Form` there is no own form (docs/adr/R-028.md, D3).
+  defp choice_form(%Widget{events: events, props: props} = widget, class, field) do
+    if map_size(events) > 0 and not in_form?(widget) do
       submit = if props.disabled, do: [], else: ["phx-submit": "[]"]
       ["<form", attrs([{:class, "#{class}__form"} | submit]), ">", field, "</form>"]
     else
       field
     end
+  end
+
+  # The `phx-submit` of a `Form`: the R-026 push of `on_submit`, then,
+  # while the form is invalid, a JS `focus` to the first invalid input
+  # (docs/adr/R-028.md, D3). `"[]"` when `on_submit` is unbound, which is
+  # a render error anyway.
+  defp form_submit(%Widget{id: id, events: events}, first_invalid) do
+    case events do
+      %{on_submit: handler} ->
+        push = ["push", %{"event" => handler, "value" => submit_wire(id)}]
+
+        focus =
+          if first_invalid, do: [["focus", %{"to" => "#" <> css_id(first_invalid)}]], else: []
+
+        Phoenix.json_library().encode!([push | focus])
+
+      _unbound ->
+        "[]"
+    end
+  end
+
+  defp submit_wire(id), do: %{"lvn_event" => "on_submit", "lvn_widget" => id}
+
+  # An id as a CSS selector part: every character outside
+  # `[A-Za-z0-9_-]` is escaped with a backslash, and a leading digit is
+  # written as a hex escape, as CSS identifiers require.
+  defp css_id(<<digit, rest::binary>>) when digit in ?0..?9,
+    do: "\\3#{<<digit>>} " <> css_id_rest(rest)
+
+  defp css_id(id), do: css_id_rest(id)
+
+  defp css_id_rest(id) do
+    for <<char::utf8 <- id>>, into: "" do
+      if char in ?a..?z or char in ?A..?Z or char in ?0..?9 or char in [?_, ?-],
+        do: <<char::utf8>>,
+        else: "\\" <> <<char::utf8>>
+    end
+  end
+
+  # `{aria_keyshortcuts, hint}` of a `Form`'s `action`. Unlike a button, a
+  # form has no disabled state to show, so a disabled action shows no
+  # hotkey (docs/adr/R-028.md, D3).
+  defp form_hotkey_attrs(keymap, action) do
+    with {:ok, id} <- __resolve_action__(keymap, action),
+         {:ok, %{enabled: true}} <- Keymap.action(keymap, id) do
+      hotkey_attrs(keymap, action)
+    else
+      _disabled_or_unknown -> {nil, []}
+    end
+  end
+
+  # The error summary of a `Form` (docs/adr/R-028.md, D3): one `<li>` per
+  # shown message, a link to its field when it has one, prefixed by the
+  # field's label when it has one. Only app text is used.
+  defp form_summary([]), do: []
+
+  defp form_summary(items) do
+    lis =
+      for item <- items do
+        text = if item.label, do: [item.label, ": ", item.message], else: [item.message]
+        text = escape(IO.iodata_to_binary(text))
+
+        case item.target_id do
+          nil ->
+            ["<li>", text, "</li>"]
+
+          target ->
+            link = [class: "lvn-form__summary-link", href: "#" <> target]
+            ["<li><a", attrs(link), ">", text, "</a></li>"]
+        end
+      end
+
+    [
+      ~s(<div class="lvn-form__summary" role="alert"><ul class="lvn-form__summary-list">),
+      lis,
+      "</ul></div>"
+    ]
   end
 
   # `[["push",{"event":handler,"value":value}]]` as JSON. Small maps encode

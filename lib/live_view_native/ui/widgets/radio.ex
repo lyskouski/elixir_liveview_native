@@ -21,6 +21,13 @@ defmodule LiveViewNative.UI.Widgets.Radio do
       `LiveViewNative.UI.Action` in the app's keymap, as text. The action's
       effective hotkey chooses this radio exactly as a click does, so
       `:on_change` must be bound. See `docs/adr/R-061.md`.
+    * `:field` (`:string`, optional) - the changeset key of the group. A
+      `LiveViewNative.UI.Widgets.Form` puts that key's errors into
+      `:error`. When absent, `:group` is used.
+    * `:error` (`:string`, optional) - an error message for the group. A
+      non-blank error makes the radio invalid and is its accessible
+      description (WCAG 3.3.1). Every radio of an invalid group points to
+      one message after the last of them. See `docs/adr/R-028.md`.
 
   Events:
 
@@ -68,11 +75,18 @@ defmodule LiveViewNative.UI.Widgets.Radio do
   prop(:checked, :boolean, default: false)
   prop(:disabled, :boolean, default: false)
   prop(:action, :string)
+  prop(:field, :string)
+  prop(:error, :string)
   event(:on_change, value: :string)
 
   accessibility(
     role: :radio,
     name: {:prop, :label},
-    state: [checked: {:prop, :checked}, disabled: {:prop, :disabled}]
+    description: {:prop, :error},
+    state: [
+      checked: {:prop, :checked},
+      disabled: {:prop, :disabled},
+      invalid: {:present, :error}
+    ]
   )
 end

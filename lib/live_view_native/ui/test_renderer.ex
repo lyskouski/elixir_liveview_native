@@ -88,7 +88,7 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   @behaviour LiveViewNative.UI.Renderer
 
-  alias LiveViewNative.UI.{Adaptive, Diff, Environment, Widget, WidgetDef}
+  alias LiveViewNative.UI.{Adaptive, Diff, Environment, FormErrors, Widget, WidgetDef}
 
   defstruct tree: nil,
             source: nil,
@@ -139,6 +139,7 @@ defmodule LiveViewNative.UI.TestRenderer do
           name: String.t() | nil,
           value: term(),
           state: %{optional(WidgetDef.state_key()) => term()},
+          description: String.t() | nil,
           hidden: boolean()
         }
 
@@ -151,7 +152,9 @@ defmodule LiveViewNative.UI.TestRenderer do
   `LiveViewNative.UI.Environment.default/0`). With `defs: []` the tree is
   validated with `LiveViewNative.UI.Widget.validate/1`, otherwise with
   `LiveViewNative.UI.WidgetDef.validate_tree/2`. Then it is resolved with
-  `LiveViewNative.UI.Adaptive.resolve/2`.
+  `LiveViewNative.UI.Adaptive.resolve/2` and
+  `LiveViewNative.UI.FormErrors.resolve/1`, so the inputs of a `Form`
+  carry its shown changeset errors in `:error`, as in the HTML output.
 
   Returns `{:ok, state}` whose tree is the resolved tree (`tree` as given
   when it holds no `Adaptive`) and whose log is `[{:render, tree}]`, or
@@ -172,7 +175,7 @@ defmodule LiveViewNative.UI.TestRenderer do
          {:ok, resolved} <- Adaptive.resolve(tree, environment) do
       {:ok,
        %__MODULE__{
-         tree: resolved,
+         tree: FormErrors.resolve(resolved),
          source: tree,
          log: [{:render, tree}],
          defs: defs,
@@ -219,8 +222,9 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   @doc """
   Returns the current tree: the tree as given or patched, resolved with
-  `LiveViewNative.UI.Adaptive.resolve/2` for the state's environment. It is
-  the tree as given when it holds no `Adaptive`.
+  `LiveViewNative.UI.Adaptive.resolve/2` for the state's environment and
+  then `LiveViewNative.UI.FormErrors.resolve/1`. It is the tree as given
+  when it holds no `Adaptive` and no `Form` whose errors are shown.
   """
   @spec tree(t()) :: Widget.t()
   def tree(%__MODULE__{tree: tree}), do: tree
@@ -370,12 +374,17 @@ defmodule LiveViewNative.UI.TestRenderer do
   Returns what assistive technology is told about every widget node.
 
   One map per widget node (text nodes are skipped), in pre-order, with the
-  keys `:path`, `:id`, `:type`, `:role`, `:name`, `:value`, `:state` and
-  `:hidden`. Role, name, value and state come from the node's
-  `LiveViewNative.UI.WidgetDef` accessibility declaration:
+  keys `:path`, `:id`, `:type`, `:role`, `:name`, `:value`, `:state`,
+  `:description` and `:hidden`. Role, name, value, state and description
+  come from the node's `LiveViewNative.UI.WidgetDef` accessibility
+  declaration:
 
     * a `{:prop, key}` source reads `props[key]`; when the prop is absent or
       `nil`, the declared default is used, or `nil` when there is none;
+    * a `{:present, key}` state is `true` when `props[key]` is a string
+      that is not blank, and `false` otherwise;
+    * `description` is the declared description prop when it is a string
+      that is not blank, and `nil` otherwise or when none is declared;
     * the `:children` name joins the node's direct text children with
       `" "`, or is `nil` when it has none;
     * the `:text_content` name joins every text node in the node's subtree,
@@ -384,7 +393,8 @@ defmodule LiveViewNative.UI.TestRenderer do
     * `state` has every declared state key.
 
   A hidden node and all of its descendants are `hidden: true` with
-  `role: nil`, `name: nil`, `value: nil` and `state: %{}`. A node is hidden
+  `role: nil`, `name: nil`, `value: nil`, `state: %{}` and
+  `description: nil`. A node is hidden
   when its kind is decorative, or its declaration names a `hidden:` prop
   that is `true` on it (`LiveViewNative.UI.WidgetDef.hidden?/2`).
 
@@ -460,8 +470,8 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   defp validate_final(tree, defs, environment) do
     with :ok <- validate(tree, defs),
-         {:ok, _resolved} = ok <- Adaptive.resolve(tree, environment) do
-      ok
+         {:ok, resolved} <- Adaptive.resolve(tree, environment) do
+      {:ok, FormErrors.resolve(resolved)}
     else
       {:error, [first | _] = errors} ->
         {:error,
@@ -617,6 +627,7 @@ defmodule LiveViewNative.UI.TestRenderer do
       name: nil,
       value: nil,
       state: %{},
+      description: nil,
       hidden: true
     }
   end
@@ -633,11 +644,28 @@ defmodule LiveViewNative.UI.TestRenderer do
       value: resolve(a11y.value, node, definition),
       state:
         Map.new(a11y.state, fn {key, source} -> {key, resolve(source, node, definition)} end),
+      description: description(Map.get(a11y, :description), node, definition),
       hidden: false
     }
   end
 
+  defp description(nil, _node, _definition), do: nil
+
+  defp description(source, node, definition) do
+    case resolve(source, node, definition) do
+      text when is_binary(text) -> if String.trim(text) == "", do: nil, else: text
+      _other -> nil
+    end
+  end
+
   defp resolve(nil, _node, _definition), do: nil
+
+  defp resolve({:present, key}, %Widget{props: props}, _definition) do
+    case Map.get(props, key) do
+      text when is_binary(text) -> String.trim(text) != ""
+      _other -> false
+    end
+  end
 
   defp resolve(:children, %Widget{children: children}, _definition) do
     case Enum.filter(children, &is_binary/1) do

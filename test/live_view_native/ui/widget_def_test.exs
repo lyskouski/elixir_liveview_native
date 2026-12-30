@@ -294,6 +294,7 @@ defmodule LiveViewNative.UI.WidgetDefTest do
     :image,
     :heading,
     :dialog,
+    :form,
     :tabpanel
   ]
 
@@ -488,6 +489,93 @@ defmodule LiveViewNative.UI.WidgetDefTest do
     end
   end
 
+  describe "role :form, :description and {:present, _} (R-028)" do
+    test "a widget with role: :form and a name compiles; :form needs a name" do
+      module =
+        compile_widget(
+          "FormRole",
+          """
+          prop :label, :string, required: true
+          accessibility role: :form, name: {:prop, :label}
+          """,
+          ~s(, type: "MyForm")
+        )
+
+      assert module.__widget_def__().accessibility == %{
+               decorative: false,
+               role: :form,
+               name: {:prop, :label},
+               value: nil,
+               state: %{}
+             }
+
+      {name, message} =
+        compile_error("FormNoName", "prop :label, :string\naccessibility role: :form")
+
+      assert message =~ name
+      assert message =~ ":name"
+    end
+
+    test "description: {:prop, p} and an invalid: {:present, p} state compile for a string prop" do
+      module =
+        compile_widget(
+          "Described",
+          """
+          prop :label, :string, required: true
+          prop :error, :string
+          accessibility role: :textbox, name: {:prop, :label}, value: {:prop, :label},
+            description: {:prop, :error}, state: [invalid: {:present, :error}]
+          """,
+          ~s(, type: "Described")
+        )
+
+      assert %{description: {:prop, :error}, state: %{invalid: {:present, :error}}} =
+               module.__widget_def__().accessibility
+    end
+
+    test "a widget without :description has no :description key" do
+      refute Map.has_key?(Button.__widget_def__().accessibility, :description)
+    end
+
+    test "a non-string, undeclared or non-{:prop, _} description raises" do
+      for {suffix, decl, expected} <- [
+            {"DescNumber", "prop :n, :number\n", "description: {:prop, :n}"},
+            {"DescMissing", "", "description: {:prop, :nope}"},
+            {"DescLiteral", "", ~s(description: "text")}
+          ] do
+        {name, message} =
+          compile_error(
+            suffix,
+            """
+            prop :label, :string
+            #{decl}accessibility role: :button, name: {:prop, :label}, #{expected}
+            """
+          )
+
+        assert message =~ name, suffix
+        assert message =~ ":description", suffix
+      end
+    end
+
+    test "{:present, p} on a boolean prop, an undeclared prop, or for :checked raises" do
+      for {suffix, body} <- [
+            {"PresentBool",
+             "prop :label, :string\nprop :b, :boolean\n" <>
+               "accessibility role: :button, name: {:prop, :label}, state: [invalid: {:present, :b}]"},
+            {"PresentMissing",
+             "prop :label, :string\n" <>
+               "accessibility role: :button, name: {:prop, :label}, state: [invalid: {:present, :x}]"},
+            {"PresentChecked",
+             "prop :label, :string\nprop :e, :string\n" <>
+               "accessibility role: :checkbox, name: {:prop, :label}, state: [checked: {:present, :e}]"}
+          ] do
+        {name, message} = compile_error(suffix, body)
+        assert message =~ name, suffix
+        assert message =~ ":present" or message =~ ":checked", suffix
+      end
+    end
+  end
+
   describe "name_required_roles/0" do
     test "returns the \":name is required\" roles of the Rules per role table" do
       assert WidgetDef.name_required_roles() == @name_required_roles
@@ -518,6 +606,7 @@ defmodule LiveViewNative.UI.WidgetDefTest do
         :status,
         :alert,
         :dialog,
+        :form,
         :toolbar,
         :navigation,
         :group,
