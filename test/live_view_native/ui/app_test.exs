@@ -1121,4 +1121,131 @@ defmodule LiveViewNative.UI.AppTest do
                       %LiveViewNative.UI.Event{event: :on_select, value: "notes-2"}}
     end
   end
+
+  describe "themes (R-029)" do
+    use LiveViewNative.UI.Test
+
+    alias LiveViewNative.UI.Theme
+    alias LiveViewNativeTest.UI.{StreamListLive, ThemeAppLive}
+
+    defp opening_tag(html) do
+      [tag] = Regex.run(~r/<div class="lvn-app"[^>]*>/, html)
+      tag
+    end
+
+    defp control_ids(html) do
+      html
+      |> app_node()
+      |> Floki.find("button, input")
+      |> Enum.flat_map(&Floki.attribute(&1, "id"))
+    end
+
+    test "an lvn_theme with brightness: :dark puts its attributes on the wrapper", %{conn: conn} do
+      {:ok, view, _html} = live_isolated(conn, ThemeAppLive)
+      html = render(view)
+
+      assert opening_tag(html) ==
+               ~s(<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys" ) <>
+                 ~s(style="--lvn-space-m:1.25rem" data-lvn-brightness="dark">)
+
+      # The nested Theme widget writes the brightness in effect above it.
+      [theme] = html |> app_node() |> Floki.find("div.lvn-theme")
+      assert Floki.attribute(theme, "data-lvn-brightness") == ["dark"]
+      assert Floki.attribute(theme, "style") == ["--lvn-light-color-primary:#00507a"]
+
+      # The content is the HTMLRenderer output for the same theme.
+      {:ok, state} =
+        HTMLRenderer.render(ThemeAppLive.widget_tree(%{dark: true}),
+          keymap: ThemeAppLive.default_keymap(),
+          theme: ThemeAppLive.theme(:dark)
+        )
+
+      # Serialized the same way as `app_html/1`, which writes bare boolean
+      # attributes as `checked="checked"`.
+      assert app_html(html) ==
+               state |> HTMLRenderer.html() |> Floki.parse_fragment!() |> Floki.raw_html()
+    end
+
+    test "assigning a new theme in handle_event updates the wrapper and keeps element ids",
+         %{conn: conn} do
+      {:ok, view, _html} = live_isolated(conn, ThemeAppLive)
+      before = render(view)
+
+      toggle(view, "dark-mode")
+      after_toggle = render(view)
+
+      assert opening_tag(after_toggle) =~ ~s(data-lvn-brightness="light")
+      refute opening_tag(after_toggle) =~ ~s(data-lvn-brightness="dark")
+
+      [theme] = after_toggle |> app_node() |> Floki.find("div.lvn-theme")
+      assert Floki.attribute(theme, "data-lvn-brightness") == ["light"]
+
+      # The same elements, with the same ids, in the same order: LiveView
+      # patches them in place, so the focused element keeps its id.
+      assert control_ids(after_toggle) == control_ids(before)
+      assert control_ids(after_toggle) == ["dark-mode", "save"]
+      assert after_toggle |> app_node() |> Floki.find("input#dark-mode[checked]") == []
+
+      toggle(view, "dark-mode")
+      assert opening_tag(render(view)) =~ ~s(data-lvn-brightness="dark")
+    end
+
+    test "the Switch that changes the theme keeps its hotkey (2.1.4)", %{conn: conn} do
+      {:ok, view, _html} = live_isolated(conn, ThemeAppLive)
+      doc = Floki.parse_fragment!(render(view))
+
+      assert Floki.attribute(doc, "input#dark-mode", "aria-keyshortcuts") == ["Control+D"]
+      assert render(view) =~ ~s(<kbd class="lvn-hotkey" aria-hidden="true">Ctrl+D</kbd>)
+      assert_accessible(view)
+    end
+
+    test "a non-%Theme{} or invalid lvn_theme assign raises ArgumentError without its value" do
+      keymap = ThemeAppLive.default_keymap()
+
+      for bad <- [:dark, %{brightness: :dark}, "dark"] do
+        error =
+          assert_raise ArgumentError, ~r/the :lvn_theme assign must be nil or a/, fn ->
+            App.__render__(ThemeAppLive, %{keymap: keymap, dark: true, lvn_theme: bad})
+          end
+
+        refute error.message =~ inspect(bad)
+      end
+
+      broken = put_in(Theme.default().colors.dark.text, "#123456")
+
+      error =
+        assert_raise ArgumentError, ~r/is not a valid LiveViewNative.UI.Theme/, fn ->
+          App.__render__(ThemeAppLive, %{keymap: keymap, dark: true, lvn_theme: broken})
+        end
+
+      refute error.message =~ "#123456"
+      assert error.message =~ "[:colors, :dark]"
+    end
+
+    test "a nil or absent lvn_theme is the default theme, with no extra attributes" do
+      keymap = ThemeAppLive.default_keymap()
+
+      for assigns <- [
+            %{keymap: keymap, dark: true},
+            %{keymap: keymap, dark: true, lvn_theme: nil}
+          ] do
+        html = ThemeAppLive |> App.__render__(assigns) |> to_html()
+        assert opening_tag(html) == ~s(<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys">)
+      end
+    end
+
+    test "the stream path writes the theme attributes and checks item themes against the list's theme" do
+      {:ok, dark} = Theme.new(brightness: :dark)
+
+      html =
+        [%{id: 1, title: "Milk"}]
+        |> stream_assigns()
+        |> Map.put(:lvn_theme, dark)
+        |> StreamListLive.render()
+        |> to_html()
+
+      assert opening_tag(html) == ~s(<div class="lvn-app" data-lvn-brightness="dark">)
+      assert html =~ "Milk"
+    end
+  end
 end

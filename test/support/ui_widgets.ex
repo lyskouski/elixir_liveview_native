@@ -3,17 +3,19 @@ defmodule LiveViewNative.UI.TestWidgets do
   # Test-only widget definitions for `LiveViewNative.UI.Template` (R-004).
   # The real core widgets are roadmap item R-007.
 
+  # `spacing` mirrors the core definition, which also takes a spacing token
+  # since R-029 (docs/adr/R-029.md, D4).
   defmodule Column do
     @moduledoc false
     use LiveViewNative.UI.WidgetDef, type: "Column"
-    prop(:spacing, :integer)
+    prop(:spacing, {:or, [:integer, {:one_of, [:xs, :s, :m, :l, :xl]}]})
     accessibility(role: :generic)
   end
 
   defmodule Row do
     @moduledoc false
     use LiveViewNative.UI.WidgetDef, type: "Row"
-    prop(:spacing, :integer)
+    prop(:spacing, {:or, [:integer, {:one_of, [:xs, :s, :m, :l, :xl]}]})
     accessibility(role: :generic)
   end
 

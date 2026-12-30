@@ -157,7 +157,7 @@ defmodule LiveViewNative.UI.Widgets.ButtonsTest do
 
     test "core/0 has the five buttons in order after Icon (R-026 adds four inputs after them)" do
       core = Widgets.core()
-      assert length(core) == 39
+      assert length(core) == 40
       assert Enum.slice(core, 24, 6) == [Widgets.Icon | @modules]
     end
 
@@ -169,7 +169,7 @@ defmodule LiveViewNative.UI.Widgets.ButtonsTest do
       end
 
       assert doc =~ "docs/adr/R-025.md"
-      assert doc =~ "R-029 to R-034"
+      assert doc =~ "R-030 to R-034"
     end
 
     test "each moduledoc has an Accessibility section" do

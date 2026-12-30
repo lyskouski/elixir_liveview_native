@@ -750,4 +750,76 @@ defmodule LiveViewNative.UI.TestRendererTest do
 
   defp relabel_save(%Widget{id: "save"} = button), do: put_in(button.props.label, "Save note")
   defp relabel_save(other), do: other
+
+  describe "themes (R-029)" do
+    alias LiveViewNative.UI.{Theme, Widgets}
+
+    test "theme_at/2 returns the merged theme and brightness two Theme widgets deep" do
+      {:ok, app} = Theme.new(spacing: %{xs: 2})
+
+      tree =
+        w("Theme", [overrides: %{spacing: %{m: 20}}, brightness: :dark], [
+          w("Column", [], [
+            w("Theme", [overrides: %{colors: %{light: %{primary: "#00507a"}}}], [
+              w("Text", [id: "t"], ["Hi"])
+            ])
+          ])
+        ])
+
+      for opts <- [[theme: app], [theme: app, defs: Widgets.core()]] do
+        state = render!(tree, opts)
+
+        assert {:ok, %Theme{} = theme} = TestRenderer.theme_at(state, [0, 0, 0])
+        assert theme.brightness == :dark
+        assert theme.spacing == %{xs: 2, s: 8, m: 20, l: 24, xl: 32}
+        assert theme.colors.light.primary == "#00507a"
+        assert theme.colors.dark == Theme.default().colors.dark
+
+        assert TestRenderer.theme_at(state, []) ==
+                 Theme.apply_widget(app, %{spacing: %{m: 20}}, :dark)
+
+        assert TestRenderer.theme_at(state, [0, 5]) == :error
+      end
+
+      assert TestRenderer.theme_at(render!(w("Text", [], ["x"])), []) == {:ok, Theme.default()}
+    end
+
+    test ":theme is validated like the HTML renderer's option" do
+      for bad <- [
+            :dark,
+            %{},
+            %Theme{spacing: nil},
+            put_in(Theme.default().colors.light.text, "#fff")
+          ] do
+        assert_raise ArgumentError, ~r/expected :theme to be a valid/, fn ->
+          TestRenderer.render(w("Column"), theme: bad)
+        end
+      end
+
+      assert_raise ArgumentError, ~r/:theme, :defs and :environment/, fn ->
+        TestRenderer.render(w("Column"), foo: 1)
+      end
+    end
+
+    test "render/2 and apply_ops/2 return the Theme widget errors" do
+      bad = w("Column", [], [w("Theme", [overrides: %{colors: %{dark: %{text: "#777777"}}}], [])])
+
+      assert {:error, [%{path: [0], reason: :insufficient_contrast, variant: :dark} | _]} =
+               TestRenderer.render(bad, [])
+
+      old = w("Column", [], [w("Theme", [], [])])
+      state = render!(old)
+
+      assert {:error, %{reason: :invalid_tree, errors: [%{reason: :insufficient_contrast} | _]}} =
+               TestRenderer.apply_ops(state, Diff.diff(old, bad))
+
+      {:ok, grey} = Theme.new(colors: %{light: %{background: "#dddddd"}})
+      inner = w("Theme", [overrides: %{colors: %{light: %{text: "#6b6b6b"}}}], [])
+
+      assert {:ok, _state} = TestRenderer.render(inner, [])
+
+      assert {:error, [%{path: [], reason: :insufficient_contrast}]} =
+               TestRenderer.render(inner, theme: grey)
+    end
+  end
 end
