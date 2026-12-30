@@ -131,22 +131,33 @@ defmodule LiveViewNative.UI.Widgets do
       horizontal progress bar.
     * `LiveViewNative.UI.Widgets.CircularProgress` (`"CircularProgress"`):
       a round progress indicator.
+    * `LiveViewNative.UI.Widgets.AnimatedContainer` (`"AnimatedContainer"`):
+      a `Container` that animates to its new size and color.
+    * `LiveViewNative.UI.Widgets.AnimatedOpacity` (`"AnimatedOpacity"`): one
+      child that fades in or out.
+    * `LiveViewNative.UI.Widgets.AnimatedSwitcher` (`"AnimatedSwitcher"`):
+      one child that fades in when it is replaced by one with another `id`.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
   renderer that accepts definitions. Later widget items (R-031 to R-034)
-  extend `core/0` and the renderers' mappings; R-031 added the overlays
-  and R-032 the display widgets above, so R-033 and R-034 remain. See
+  extend `core/0` and the renderers' mappings; R-031 added the overlays,
+  R-032 the display widgets and R-033 the implicit animations above, so
+  R-034 remains. See
   `docs/adr/R-007.md`, `docs/adr/R-020.md`, `docs/adr/R-021.md`,
   `docs/adr/R-022.md`, `docs/adr/R-023.md`, `docs/adr/R-093.md`,
   `docs/adr/R-024.md`, `docs/adr/R-025.md`, `docs/adr/R-026.md`,
   `docs/adr/R-027.md`, `docs/adr/R-028.md`, `docs/adr/R-029.md`,
-  `docs/adr/R-030.md`, `docs/adr/R-031.md` and `docs/adr/R-032.md`.
+  `docs/adr/R-030.md`, `docs/adr/R-031.md`, `docs/adr/R-032.md` and
+  `docs/adr/R-033.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
     Adaptive,
     AdaptiveLayout,
     Align,
+    AnimatedContainer,
+    AnimatedOpacity,
+    AnimatedSwitcher,
     AppBar,
     Avatar,
     Badge,
@@ -272,7 +283,10 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.Badge,
         LiveViewNative.UI.Widgets.Avatar,
         LiveViewNative.UI.Widgets.LinearProgress,
-        LiveViewNative.UI.Widgets.CircularProgress
+        LiveViewNative.UI.Widgets.CircularProgress,
+        LiveViewNative.UI.Widgets.AnimatedContainer,
+        LiveViewNative.UI.Widgets.AnimatedOpacity,
+        LiveViewNative.UI.Widgets.AnimatedSwitcher
       ]
 
   """
@@ -338,6 +352,9 @@ defmodule LiveViewNative.UI.Widgets do
       Badge,
       Avatar,
       LinearProgress,
-      CircularProgress
+      CircularProgress,
+      AnimatedContainer,
+      AnimatedOpacity,
+      AnimatedSwitcher
     ]
 end

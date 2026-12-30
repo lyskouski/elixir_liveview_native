@@ -366,6 +366,29 @@ defmodule LiveViewNative.UI.AssertAccessibleTest do
       assert accessibility_problems(divided_button(disabled: true)) == []
     end
 
+    test "an enabled control inside content hidden per instance (inert) is not :unreachable (R-033)" do
+      button = Widget.new("Button", id: "b", label: "Go", events: [on_press: "go"])
+
+      for props <- [[opacity: 0], [decorative: true]] do
+        state = state(Widget.new("AnimatedOpacity", props, [column([button])]))
+        assert accessibility_problems(state) == [], inspect(props)
+        assert TestRenderer.focus(state, "b") == {:error, :not_focusable}
+      end
+    end
+
+    test "a decorative widget inside content hidden per instance still makes its control :unreachable" do
+      button = Widget.new("Button", id: "b", label: "Go", events: [on_press: "go"])
+      divider = Widget.new("Divider", [], [button])
+
+      state =
+        state(
+          Widget.new("AnimatedOpacity", [opacity: 0], [divider]),
+          [Widgets.AnimatedOpacity, TestWidgets.Divider, TestWidgets.Button]
+        )
+
+      assert [%{reason: :unreachable, id: "b"}] = accessibility_problems(state)
+    end
+
     test "an event no keyboard can trigger gives :pointer_only" do
       long_press = Widget.new("LongPress", id: "lp", label: "Hold", events: [on_long_press: "x"])
 

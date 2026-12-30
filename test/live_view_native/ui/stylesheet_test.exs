@@ -131,8 +131,12 @@ defmodule LiveViewNative.UI.StylesheetTest do
         assert Map.has_key?(frames, "lvn-transition-#{class}"), class
       end
 
+      # R-033 adds the one entry animation of the AnimatedSwitcher child.
       assert frames |> Map.keys() |> Enum.sort() ==
-               Enum.sort(Enum.map(@transition_classes, &"lvn-transition-#{&1}"))
+               Enum.sort(
+                 Enum.map(@transition_classes, &"lvn-transition-#{&1}") ++
+                   ["lvn-animated-switcher-fade"]
+               )
     end
 
     test "every transition keyframes block ends at opacity: 1 and transform: none (1.4.3, 1.4.11, 2.4.7)",
@@ -205,9 +209,159 @@ defmodule LiveViewNative.UI.StylesheetTest do
                Regex.scan(~r/([^{}]+)\{([^}]*)\}/, body, capture: :all_but_first)
                |> Enum.map(fn [s, d] -> {s, d} end)
 
+      # R-033 adds the two implicit animation classes, which may be
+      # rendered outside an App (docs/adr/R-033.md, D5).
       assert selectors |> String.split(",") |> Enum.map(&String.trim/1) ==
-               [".lvn-app", ".lvn-app *", ".lvn-app *::before", ".lvn-app *::after"]
+               [
+                 ".lvn-app",
+                 ".lvn-app *",
+                 ".lvn-app *::before",
+                 ".lvn-app *::after",
+                 ".lvn-animated",
+                 ".lvn-animated-switcher__child"
+               ]
 
+      assert declarations =~ ~r/animation:\s*none\s*!important;/
+      assert declarations =~ ~r/transition:\s*none\s*!important;/
+    end
+  end
+
+  describe "implicit animations (R-033)" do
+    @curves %{
+      "linear" => "linear",
+      "ease" => "ease",
+      "ease-in" => "ease-in",
+      "ease-out" => "ease-out",
+      "ease-in-out" => "ease-in-out"
+    }
+
+    # The CSS of the commented R-033 section, up to the R-032 section,
+    # without comments.
+    defp animation_block(css) do
+      [_, rest] = String.split(css, "Implicit animations (R-033", parts: 2)
+      [block, _] = String.split(rest, "Display widgets (R-032", parts: 2)
+      [_comment_end, block] = String.split(block, "*/", parts: 2)
+      strip_comments(block)
+    end
+
+    test ".lvn-animated sets the duration from the custom property, 300ms by default",
+         %{css: css} do
+      assert rule(css, ".lvn-animated") =~
+               ~r/transition-duration:\s*var\(--lvn-animation-duration,\s*300ms\);/
+    end
+
+    test "each of the five curve classes sets the matching timing functions", %{css: css} do
+      for {class, function} <- @curves do
+        assert rule(css, ".lvn-animated--#{class}") =~
+                 ~r/transition-timing-function:\s*#{function};/,
+               class
+
+        assert rule(css, ".lvn-animated-switcher__child.lvn-animated--#{class}") =~
+                 ~r/animation-timing-function:\s*#{function};/,
+               class
+      end
+    end
+
+    test "AnimatedContainer transitions its size and color properties", %{css: css} do
+      assert rule(css, ".lvn-container.lvn-animated") =~
+               ~r/transition-property:\s*padding,\s*margin,\s*width,\s*min-height,\s*border-width,\s*border-radius,\s*background-color,\s*color;/
+    end
+
+    test "AnimatedOpacity reads --lvn-opacity and transitions only opacity", %{css: css} do
+      body = rule(css, ".lvn-animated-opacity")
+      assert body =~ ~r/(^|[\s;])opacity:\s*var\(--lvn-opacity,\s*1\);/
+      assert body =~ ~r/transition-property:\s*opacity;/
+    end
+
+    test "the switcher child fades in once from opacity 0 to 1", %{css: css} do
+      body = rule(css, ".lvn-animated-switcher__child")
+      assert body =~ ~r/animation-name:\s*lvn-animated-switcher-fade;/
+      assert body =~ ~r/animation-duration:\s*var\(--lvn-animation-duration,\s*300ms\);/
+
+      stops = css |> keyframes() |> Map.fetch!("lvn-animated-switcher-fade") |> stops()
+      assert [{"from", first}, {"to", last}] = stops
+      assert first =~ ~r/opacity:\s*0;/
+      assert last =~ ~r/opacity:\s*1;/
+    end
+
+    test "nothing in the section loops, waits, keeps a fill mode or hides content (2.2.2, 2.3.1)",
+         %{css: css} do
+      block = animation_block(css)
+
+      for forbidden <- [
+            ~r/animation-fill-mode/,
+            ~r/animation-delay/,
+            ~r/transition-delay/,
+            ~r/infinite/,
+            ~r/alternate/,
+            ~r/(^|[\s;{])visibility\s*:/,
+            ~r/pointer-events/,
+            ~r/(^|[\s;{])overflow\s*:/,
+            ~r/(^|[\s;{])animation\s*:/
+          ] do
+        refute block =~ forbidden, inspect(forbidden)
+      end
+
+      for [count] <- Regex.scan(~r/animation-iteration-count:\s*([^;]+);/, block) do
+        assert String.trim(count) == "1"
+      end
+    end
+
+    test "the section sets no color, size or focus ring of its own (1.4.3, 1.4.11, 2.4.7)",
+         %{css: css} do
+      block = animation_block(css)
+
+      refute block =~ ~r/(^|[\s;{])(color|background-color|outline|box-shadow)\s*:/
+      refute block =~ ~r/--lvn-color-/
+      refute block =~ ~r/:focus/
+      refute block =~ ~r/(^|[\s;{])(width|height|min-height|max-width|padding|margin)\s*:/
+      refute block =~ ~r/\d+px/
+    end
+
+    test "AnimatedContainer shares .lvn-container: reflow and a minimum height (1.4.4, 1.4.10)",
+         %{css: css} do
+      body = rule(css, ".lvn-container")
+      assert body =~ ~r/max-width:\s*100%;/
+      assert body =~ ~r/min-height:\s*var\(--lvn-height,\s*auto\);/
+      refute body =~ ~r/(^|[\s;])height\s*:/
+    end
+
+    test "AnimatedContainer shares the lvn-container--<color> text and focus tokens (1.4.3, 1.4.11)",
+         %{css: css} do
+      for color <- ~w(background surface primary) do
+        body = rule(css, ".lvn-container--#{color}")
+        assert body =~ ~r/(^|[\s;])color:/, color
+        assert body =~ ~r/--lvn-color-focus:/, color
+      end
+
+      # No rule names lvn-animated together with a color class.
+      refute css =~ ~r/\.lvn-animated[^{]*\.lvn-container--/
+      refute css =~ ~r/\.lvn-container--[a-z]+\.lvn-animated/
+    end
+
+    test "the focus ring of a child is unchanged inside the widgets (2.4.7)", %{css: css} do
+      body = rule(css, ".lvn-button:focus-visible")
+      assert body =~ ~r/outline:\s*2px\s+solid\s+var\(--lvn-color-focus\);/
+
+      for {selectors, _declarations} <- all_rules(css),
+          selector <- selectors,
+          selector =~ "lvn-animated" do
+        refute selector =~ "focus", selector
+        refute selector =~ "lvn-button", selector
+      end
+    end
+
+    test "reduced motion covers both classes outside .lvn-app as well (2.3.3)", %{css: css} do
+      body = media(css, "(prefers-reduced-motion: reduce)")
+
+      [{selectors, declarations}] =
+        Regex.scan(~r/([^{}]+)\{([^}]*)\}/, body, capture: :all_but_first)
+        |> Enum.map(&List.to_tuple/1)
+
+      selectors = selectors |> String.split(",") |> Enum.map(&String.trim/1)
+
+      assert ".lvn-animated" in selectors
+      assert ".lvn-animated-switcher__child" in selectors
       assert declarations =~ ~r/animation:\s*none\s*!important;/
       assert declarations =~ ~r/transition:\s*none\s*!important;/
     end

@@ -88,7 +88,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-033** Implicit animations: `AnimatedContainer`, `AnimatedOpacity` and `AnimatedSwitcher` with duration and curve props, rendered as CSS transitions and checked by tests
 - [ ] **R-034** Gestures: `GestureDetector` with tap, double tap, long press and swipe events delivered through a LiveView JS hook, with server-side event tests
 - [ ] **R-035** Accessibility audit of the library: a test runs `assert_accessible/1` on every widget in every state and checks theme color contrast against WCAG 2.1 AA, all gaps found are fixed, and `docs/accessibility.md` lists how each criterion is met
 - [ ] **R-036** Custom composite widgets: users build new widgets from existing ones with validated props via `WidgetDef`, documented with a tested example
@@ -251,7 +250,7 @@ To let `SafeArea` see a phone's notch and system bars, add `viewport-fit=cover` 
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 ```
 
-Register the browser hooks in `assets/js/app.js`. They handle hotkeys, move the focus when screens switch, add arrow key navigation to tabs and focus handling to the drawer, and report the window size so that a layout can adapt. Add the import, and add `hooks` to the existing `LiveSocket` options:
+Register the browser hooks in `assets/js/app.js`. They handle hotkeys, move the focus when screens switch, add arrow key navigation to tabs and focus handling to the drawer, keep the focus when an `AnimatedSwitcher` replaces its child, and report the window size so that a layout can adapt. Add the import, and add `hooks` to the existing `LiveSocket` options:
 
 ```javascript
 import {Hooks as LvnUiHooks} from "../../deps/live_view_native/priv/static/live_view_native_ui.js"
@@ -322,6 +321,9 @@ Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one"
 | Inputs | `TextField`, `Checkbox`, `Switch`, `Radio`, `Slider`, `Dropdown` with `DropdownItem`, `DatePicker` |
 | Forms | `Form`, which shows field errors and blocks submitting while they remain |
 | App structure | `Scaffold`, `AppBar`, `TabBar` with `Tab`, `BottomNavigationBar` and `Drawer` with `NavigationItem`, which switch screens of a `ScreenManager` |
+| Overlays | `Dialog` with `DialogAction`, `BottomSheet`, `Snackbar`, `Tooltip` |
+| Display | `Card`, `ListTile`, `Divider`, `Chip`, `Badge`, `Avatar`, `LinearProgress`, `CircularProgress` |
+| Animations | `AnimatedContainer`, `AnimatedOpacity`, `AnimatedSwitcher` |
 
 ### Next steps
 

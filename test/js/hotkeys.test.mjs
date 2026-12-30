@@ -237,6 +237,23 @@ describe("handleKeydown", () => {
     assert.equal(h2.pushed.length, 1)
   })
 
+  test("skips a match inside an [inert] subtree, such as a hidden AnimatedOpacity (R-033)", () => {
+    const hidden = button("hidden", "Control+S")
+    hidden.closest = (selector) => (selector === "[inert]" ? element("div", {inert: ""}) : null)
+    const visible = button("visible", "Control+S")
+    visible.closest = () => null
+
+    const h = hook(root(hidden, visible))
+    handleKeydown(h, keydown(CTRL_S))
+    assert.deepEqual(h.pushed.map(([, p]) => p.lvn_widget), ["visible"])
+
+    const only = hook(root(hidden))
+    const event = keydown(CTRL_S)
+    handleKeydown(only, event)
+    assert.deepEqual(only.pushed, [])
+    assert.equal(event.prevented, 0)
+  })
+
   test("picks the first enabled, bound match in document order", () => {
     const h = hook(
       root(

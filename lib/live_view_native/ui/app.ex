@@ -458,6 +458,12 @@ defmodule LiveViewNative.UI.App do
       `:disabled`), and an `:on_dismiss` of a dialog with `dismissible:
       false` is `:unbound_event`. A `DialogAction`'s `:action` hotkey sends
       its dialog's `:on_result` with the action's `:value`.
+    * **Hidden content (4.1.2, 2.1.4, `docs/adr/R-033.md`).** An event for a
+      widget that is hidden from assistive technology, by its own
+      definition or by an ancestor's (for example inside an
+      `AnimatedOpacity` with `opacity: 0` or `decorative: true`, see
+      `LiveViewNative.UI.WidgetDef.hidden_in_tree?/3`), is rejected as
+      `:inert`, right after the overlay checks.
 
   Not applicable here, or left to later items:
 
@@ -701,6 +707,12 @@ defmodule LiveViewNative.UI.App do
           overlay != :ok ->
             {:error, reason} = overlay
             reject(module, reason, event, params, socket)
+
+          # A control inside hidden content, such as an `AnimatedOpacity`
+          # at opacity 0, is inert: it cannot be clicked or fired by a
+          # hotkey (docs/adr/R-033.md, D7).
+          WidgetDef.hidden_in_tree?(tree, payload.widget_id, widgets) ->
+            reject(module, :inert, event, params, socket)
 
           selection != :ok ->
             {:error, reason} = selection

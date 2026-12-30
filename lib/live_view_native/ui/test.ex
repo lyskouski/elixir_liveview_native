@@ -133,7 +133,7 @@ defmodule LiveViewNative.UI.Test do
   | `:missing_role` | 1.3.1, 4.1.2 | no definition covers the node's type, or the node binds an event that the keyboard-operable table does not list for its role, and its role is not interactive (for example `:text` or `:generic`) |
   | `:missing_name` | 4.1.2 | the node is not hidden, its role is in `LiveViewNative.UI.WidgetDef.name_required_roles/0`, or is `:list`, `:group`, `:tablist`, `:navigation` or `:banner` and its definition declares a name source, and its name is `nil` or blank after `String.trim/1` |
   | `:adjacent_text` | 1.3.1, 2.5.3 | the node is not hidden, takes its name from `:children` or `:text_content`, and has two text children next to each other |
-  | `:unreachable` | 2.1.1, 2.4.3 | the node is a control, is hidden (so `LiveViewNative.UI.TestRenderer.focus/2` returns `{:error, :not_focusable}`) and is not disabled |
+  | `:unreachable` | 2.1.1, 2.4.3 | the node is a control, is hidden (so `LiveViewNative.UI.TestRenderer.focus/2` returns `{:error, :not_focusable}`) and is not disabled; not reported when the only reason is an ancestor hidden per instance (its `hidden:` holds, for example an `AnimatedOpacity` at `opacity: 0`), because that subtree is inert for every input, not only the keyboard (`docs/adr/R-033.md`) |
   | `:pointer_only` | 2.1.1, 2.5.1 | one problem per bound event that no keyboard can trigger for the node's role (table below) |
   | `:hotkey_conflict` | 2.1.4, 2.1.1 | see "Hotkeys" below; checked only when there is a keymap |
 
@@ -374,8 +374,11 @@ defmodule LiveViewNative.UI.Test do
 
   Raises `ExUnit.AssertionError`, without sending anything, when no widget
   has `id`, when the widget's definition does not declare `:on_press` or
-  the tree does not bind it, or when the widget's declared `disabled` state
-  is `true`.
+  the tree does not bind it, when the widget's declared `disabled` state
+  is `true`, or when the widget is inside content hidden from assistive
+  technology (`LiveViewNative.UI.WidgetDef.hidden_in_tree?/3`, for example
+  an `AnimatedOpacity` with `opacity: 0`), which the app would reject as
+  `:inert` (`docs/adr/R-033.md`).
 
   Otherwise it clicks the rendered element that carries the widget's
   `on_press` wiring (`[phx-value-lvn_widget="<id>"][phx-value-lvn_event="on_press"]`)
@@ -403,6 +406,13 @@ defmodule LiveViewNative.UI.Test do
 
     if disabled?(widget, definition) do
       fail!("tap/2: widget #{inspect(id)} is disabled")
+    end
+
+    if WidgetDef.hidden_in_tree?(tree, id, module.__lvn_ui_app__().widgets) do
+      fail!(
+        "tap/2: widget #{inspect(id)} is inside content hidden from assistive technology " <>
+          "(for example an AnimatedOpacity with opacity: 0), so it cannot be pressed"
+      )
     end
 
     view
@@ -1577,11 +1587,32 @@ defmodule LiveViewNative.UI.Test do
     end)
   end
 
-  defp walk_node(%Widget{} = node, path, hidden?, index, defs, acc) do
+  # `hidden` is `false`, `true`, or `:inert` when the only reason is an
+  # ancestor hidden per instance (its `hidden:` holds, for example an
+  # `AnimatedOpacity` at opacity 0). Such a subtree is inert on every
+  # platform: no Tab stop, no pointer, and its events and hotkeys are
+  # rejected (`WidgetDef.hidden_in_tree?/3`). Nobody can operate a control
+  # in it, so it is not a keyboard-only barrier and gets no `:unreachable`
+  # (docs/adr/R-033.md, D7). Inside a decorative kind it still does.
+  defp walk_node(%Widget{} = node, path, hidden, index, defs, acc) do
     definition = Map.get(index, node.type)
-    hidden? = hidden? or (definition != nil and WidgetDef.hidden?(definition, node))
-    acc = Enum.reverse(node_problems(node, path, definition, hidden?, defs), acc)
-    walk_children(node, path, hidden?, index, defs, acc)
+    own? = definition != nil and WidgetDef.hidden?(definition, node)
+    hidden? = hidden != false or own?
+
+    problems =
+      node
+      |> node_problems(path, definition, hidden?, defs)
+      |> Enum.reject(&(hidden == :inert and not own? and &1.reason == :unreachable))
+
+    children_hidden =
+      cond do
+        hidden == true or (own? and decorative?(definition)) -> true
+        hidden == :inert or own? -> :inert
+        true -> false
+      end
+
+    acc = Enum.reverse(problems, acc)
+    walk_children(node, path, children_hidden, index, defs, acc)
   end
 
   defp node_problems(node, path, nil = _definition, _hidden?, _defs) do
