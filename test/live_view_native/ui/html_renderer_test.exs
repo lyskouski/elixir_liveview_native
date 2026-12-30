@@ -89,7 +89,15 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.DialogAction,
                Widgets.BottomSheet,
                Widgets.Snackbar,
-               Widgets.Tooltip
+               Widgets.Tooltip,
+               Widgets.Card,
+               Widgets.ListTile,
+               Widgets.Divider,
+               Widgets.Chip,
+               Widgets.Badge,
+               Widgets.Avatar,
+               Widgets.LinearProgress,
+               Widgets.CircularProgress
              ]
     end
 
@@ -127,7 +135,8 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
     end
 
     test "an unknown widget type is :unknown_widget_type" do
-      tree = Widget.new("Column", [], [Widget.new("Divider")])
+      # "Divider" was used here until R-032 made it a core widget.
+      tree = Widget.new("Column", [], [Widget.new("Ornament")])
 
       assert {:error, [%{reason: :unknown_widget_type, path: [0]}]} =
                HTMLRenderer.render(tree, [])

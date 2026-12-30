@@ -38,13 +38,31 @@ defmodule LiveViewNative.UI.WidgetDef do
   `event name, opts \\\\ []` declares one event the widget can emit, for
   example `event :on_press` or `event :on_change, value: :string`. `name` is
   an atom that matches `~r/^on_[a-z0-9_]+$/` and is not also a prop name.
-  The only option is `:value`, the type of the payload value delivered in
+  The option `:value` is the type of the payload value delivered in
   `%LiveViewNative.UI.Event{value: ...}`. It defaults to `nil`, meaning the
   event carries no value. Allowed value types are `:string`, `:integer`,
   `:float`, `:number`, `:boolean` and `{:one_of, values}`, the types a
   string sent by a client can be converted to (see
   `LiveViewNative.UI.Template`). A widget binds a declared event by putting
   a handler name in `Widget.events`, for example `events: [on_press: "inc"]`.
+
+  The option `:part` (`docs/adr/R-032.md`, D2.5) says that the event is
+  sent by a separate native button inside the widget, with its own name,
+  hotkey and disabled state, for example the remove button of a `Chip`:
+
+      event :on_delete,
+        part: [
+          role: :button,
+          name: {:prop, :delete_label},
+          action: :delete_action,
+          disabled: {:prop, :delete_disabled}
+        ]
+
+  `:role` must be `:button`. `:name` is required and names a `:string`
+  prop. `:action` is optional and names a `:string` prop that holds a
+  keymap action id. `:disabled` is optional and names a `:boolean` prop.
+  The button exists only while the event is bound. The event spec in
+  `__widget_def__/0` has a `:part` key only when it is declared.
 
   ## Types
 
@@ -164,8 +182,8 @@ defmodule LiveViewNative.UI.WidgetDef do
   A decorative widget is hidden from assistive technology together with all
   its children:
 
-      defmodule MyApp.Widgets.Divider do
-        use LiveViewNative.UI.WidgetDef, type: "Divider"
+      defmodule MyApp.Widgets.Ornament do
+        use LiveViewNative.UI.WidgetDef, type: "Ornament"
         accessibility :decorative
       end
 
@@ -181,11 +199,12 @@ defmodule LiveViewNative.UI.WidgetDef do
       `:tablist`, `:tabpanel`, `:menu`, `:menuitem`, `:list`, `:listitem`,
       `:image`, `:heading`, `:text`, `:progressbar`, `:status`, `:alert`,
       `:dialog`, `:form`, `:toolbar`, `:navigation`, `:group`, `:generic`,
-      `:banner`, `:main`, `:tooltip`. The names follow WAI-ARIA 1.2; `:image`
-      stands for ARIA `img`, and `:text` for static text. `:banner` and
-      `:main` are the page landmarks of an app shell (`docs/adr/R-030.md`).
-      `:tooltip` is a short description of one control, shown on hover or
-      focus (`docs/adr/R-031.md`).
+      `:banner`, `:main`, `:tooltip`, `:separator`. The names follow
+      WAI-ARIA 1.2; `:image` stands for ARIA `img`, and `:text` for static
+      text. `:banner` and `:main` are the page landmarks of an app shell
+      (`docs/adr/R-030.md`). `:tooltip` is a short description of one
+      control, shown on hover or focus (`docs/adr/R-031.md`). `:separator`
+      is a line between sections (`docs/adr/R-032.md`).
     * `:name` - where the accessible name comes from.
     * `:value` - where the current value comes from.
     * `:state` - a keyword list from a state key to its source. State keys
@@ -201,6 +220,16 @@ defmodule LiveViewNative.UI.WidgetDef do
       the accessible description, read after the name and role, for example
       a field's validation error (WCAG 3.3.1). A blank value means no
       description. The key is in the accessibility map only when declared.
+    * `:role_if` and `:else_role` - always given together. `:role_if` is
+      `{:bound, event}` (the instance binds that declared event) or
+      `{:present, name}` (a declared `:string` prop is not blank after
+      `String.trim/1`). `:else_role` is `:text` or `:generic`. When the
+      condition is false, the instance has `:else_role`, the same name and
+      description sources, and no state. See "Conditional role" below.
+    * `:orientation` - `{:prop, name}` naming a
+      `{:one_of, [:horizontal, :vertical]}` prop. Allowed only for
+      `role: :separator`. The key is in the accessibility map only when
+      declared.
 
   ### Sources
 
@@ -210,12 +239,13 @@ defmodule LiveViewNative.UI.WidgetDef do
   | `:value` | `{:prop, name}` | `:string`, `:integer`, `:float` or `:number` |
   | `state: [key: ...]` | `{:prop, name}` | `:boolean` |
   | `state: [key: ...]`, any key but `:checked` | `{:present, name}`, true when the value is a string that is not blank after `String.trim/1` | `:string` |
+  | `state: [key: ...]`, any key but `:checked` | `{:absent, name}`, true when the value is `nil` and the prop has no default (`docs/adr/R-032.md`) | any |
   | `state: [checked: ...]` | `{:prop, name}` | `:boolean`, or for `role: :checkbox` only `{:one_of, values}` where `values` holds exactly `true`, `false` and `:mixed` |
   | `:hidden` | `{:prop, name}` | `:boolean` |
   | `:description` | `{:prop, name}` | `:string` |
 
-  `{:prop, name}` and `{:present, name}` must name a prop declared in the
-  same module.
+  `{:prop, name}`, `{:present, name}` and `{:absent, name}` must name a
+  prop declared in the same module.
   `:children` means the text of the widget's text children, as for `Text`.
   `:text_content` means all text in the widget's subtree, in tree order,
   joined with no separator, as HTML reads a paragraph (used by `RichText`).
@@ -247,11 +277,30 @@ defmodule LiveViewNative.UI.WidgetDef do
   `:hidden` key is in the accessibility map only when it is declared. It
   cannot be combined with `:decorative`.
 
+  ### Conditional role
+
+  Some kinds are a control only in some instances: a `ListTile` is a
+  button only when it binds `on_press`, and a `Card` is a named group only
+  when it has a `label` (`docs/adr/R-032.md`, D2.2). `role_if:` and
+  `else_role:` put that rule in the declaration, so every renderer reads
+  the same rule:
+
+      accessibility role: :button,
+                    name: {:prop, :title},
+                    state: [disabled: {:prop, :disabled}],
+                    role_if: {:bound, :on_press},
+                    else_role: :text
+
+  `role/2` returns the role of one instance. Every reader of the role must
+  call it instead of reading `definition.accessibility.role`. The per-role
+  compile rules apply to `:role`. `:else_role` may only be a role that
+  needs no name, value or `checked` state.
+
   ### Rules per role
 
   | Rule | Roles |
   |---|---|
-  | `:name` is required | `:button`, `:link`, `:checkbox`, `:radio`, `:switch`, `:slider`, `:textbox`, `:combobox`, `:option`, `:tab`, `:menuitem`, `:image`, `:heading`, `:dialog`, `:form`, `:tabpanel` |
+  | `:name` is required | `:button`, `:link`, `:checkbox`, `:radio`, `:switch`, `:slider`, `:textbox`, `:combobox`, `:option`, `:tab`, `:menuitem`, `:image`, `:heading`, `:dialog`, `:form`, `:tabpanel`, `:progressbar` |
   | `:value` is required | `:slider`, `:textbox`, `:combobox` |
   | `:value` is allowed | `:progressbar` (no value means indeterminate) and the three roles above |
   | `state: [checked: ...]` is required | `:checkbox`, `:radio`, `:switch` |
@@ -277,7 +326,17 @@ defmodule LiveViewNative.UI.WidgetDef do
     * `:hidden` is not `{:prop, name}`, or names a prop that is not
       declared or is not `:boolean`;
     * `:description` is not `{:prop, name}`, or names a prop that is not
-      declared or is not `:string`.
+      declared or is not `:string`;
+    * only one of `:role_if` and `:else_role` is given, `:role_if` is not
+      `{:bound, event}` naming a declared event or `{:present, name}`
+      naming a declared `:string` prop, or `:else_role` is not `:text` or
+      `:generic`;
+    * `:orientation` is given for a role other than `:separator`, is not
+      `{:prop, name}`, or names a prop that is not declared or is not
+      `{:one_of, [:horizontal, :vertical]}`;
+    * an event's `:part` is not a keyword list, has an unknown key, has a
+      `:role` other than `:button`, has no `:name`, or names a prop that is
+      not declared or has the wrong type.
 
   Whether a name prop has a non-empty value on a real widget is checked at
   run time, not here.
@@ -288,7 +347,8 @@ defmodule LiveViewNative.UI.WidgetDef do
   @simple_types [:any, :string, :integer, :float, :number, :boolean, :atom, :map, :list]
   @reserved_prop_names [:id, :events, :children]
   @prop_options [:required, :default, :doc]
-  @event_options [:value]
+  @event_options [:value, :part]
+  @part_options [:role, :name, :action, :disabled]
   @event_value_types [:string, :integer, :float, :number, :boolean]
   @use_options [:type]
 
@@ -323,7 +383,8 @@ defmodule LiveViewNative.UI.WidgetDef do
     :generic,
     :banner,
     :main,
-    :tooltip
+    :tooltip,
+    :separator
   ]
   @name_required_roles [
     :button,
@@ -341,7 +402,8 @@ defmodule LiveViewNative.UI.WidgetDef do
     :heading,
     :dialog,
     :form,
-    :tabpanel
+    :tabpanel,
+    :progressbar
   ]
   @value_required_roles [:slider, :textbox, :combobox]
   @value_allowed_roles @value_required_roles ++ [:progressbar]
@@ -359,7 +421,19 @@ defmodule LiveViewNative.UI.WidgetDef do
     :readonly,
     :current
   ]
-  @accessibility_options [:role, :name, :value, :state, :hidden, :description]
+  @accessibility_options [
+    :role,
+    :name,
+    :value,
+    :state,
+    :hidden,
+    :description,
+    :role_if,
+    :else_role,
+    :orientation
+  ]
+  @else_roles [:text, :generic]
+  @orientation_values Enum.sort([:horizontal, :vertical])
   @name_prop_types [:string]
   @value_prop_types [:string, :integer, :float, :number]
   @state_prop_types [:boolean]
@@ -414,7 +488,20 @@ defmodule LiveViewNative.UI.WidgetDef do
   """
   @type event_spec :: %{
           required(:name) => atom(),
-          required(:value) => prop_type() | nil
+          required(:value) => prop_type() | nil,
+          optional(:part) => part()
+        }
+
+  @typedoc """
+  The separate button that sends one event (`docs/adr/R-032.md`, D2.5):
+  its role, the prop that names it, and the optional props that hold its
+  keymap action and its disabled state.
+  """
+  @type part :: %{
+          required(:role) => :button,
+          required(:name) => prop_source(),
+          required(:action) => atom() | nil,
+          required(:disabled) => prop_source() | nil
         }
 
   @typedoc "A role a widget can declare. The names follow WAI-ARIA 1.2."
@@ -450,6 +537,7 @@ defmodule LiveViewNative.UI.WidgetDef do
           | :banner
           | :main
           | :tooltip
+          | :separator
 
   @typedoc "A state a widget can expose to assistive technology."
   @type state_key ::
@@ -470,14 +558,22 @@ defmodule LiveViewNative.UI.WidgetDef do
   @typedoc """
   The source of one state. `{:prop, name}` reads a `:boolean` prop.
   `{:present, name}` is true when a `:string` prop is not blank.
+  `{:absent, name}` is true when a prop is `nil` and has no default.
   """
-  @type state_source :: prop_source() | {:present, atom()}
+  @type state_source :: prop_source() | {:present, atom()} | {:absent, atom()}
+
+  @typedoc """
+  The condition of a conditional role: the instance binds an event, or a
+  `:string` prop is not blank.
+  """
+  @type role_condition :: {:bound, atom()} | {:present, atom()}
 
   @typedoc """
   The accessibility declaration of one widget kind, under the
   `:accessibility` key of `t:definition/0`. These five keys are always
-  present: `:decorative`, `:role`, `:name`, `:value` and `:state`. `:hidden`
-  and `:description` are present only when declared. A decorative widget has `decorative: true`,
+  present: `:decorative`, `:role`, `:name`, `:value` and `:state`.
+  `:hidden`, `:description`, `:role_if`, `:else_role` and `:orientation`
+  are present only when declared. A decorative widget has `decorative: true`,
   `role: nil`, `name: nil`, `value: nil` and `state: %{}`.
   """
   @type accessibility :: %{
@@ -487,7 +583,10 @@ defmodule LiveViewNative.UI.WidgetDef do
           required(:value) => prop_source() | nil,
           required(:state) => %{optional(state_key()) => state_source()},
           optional(:hidden) => prop_source(),
-          optional(:description) => prop_source()
+          optional(:description) => prop_source(),
+          optional(:role_if) => role_condition(),
+          optional(:else_role) => :text | :generic,
+          optional(:orientation) => prop_source()
         }
 
   @typedoc "The machine-readable cause of a prop or type error."
@@ -501,6 +600,7 @@ defmodule LiveViewNative.UI.WidgetDef do
           | :not_a_widget
           | :unknown_event
           | LiveViewNative.UI.Navigation.structure_reason()
+          | LiveViewNative.UI.Display.structure_reason()
 
   @typedoc """
   A validation error. `message` is for people; code should match on
@@ -587,6 +687,40 @@ defmodule LiveViewNative.UI.WidgetDef do
   end
 
   def hidden?(_definition, _widget), do: false
+
+  @doc """
+  Returns the role of one instance of a widget kind.
+
+  That is `nil` for a decorative kind, the declared `:role` when the kind
+  declares no `:role_if` or its condition holds for `widget`, and
+  `:else_role` otherwise (`docs/adr/R-032.md`, D2.2). `hidden` is not
+  looked at; use `hidden?/2` for that.
+
+      iex> alias LiveViewNative.UI.{Widget, WidgetDef}
+      iex> alias LiveViewNative.UI.Widgets.Button
+      iex> WidgetDef.role(Button.__widget_def__(), Widget.new("Button", label: "Go"))
+      :button
+  """
+  @spec role(definition(), Widget.t()) :: accessibility_role() | nil
+  def role(%{accessibility: %{decorative: true}}, _widget), do: nil
+
+  def role(%{accessibility: %{role_if: condition, else_role: else_role, role: role}}, widget) do
+    if condition_holds?(condition, widget), do: role, else: else_role
+  end
+
+  def role(%{accessibility: %{role: role}}, _widget), do: role
+
+  defp condition_holds?({:bound, event}, %Widget{events: events}) when is_map(events),
+    do: is_map_key(events, event)
+
+  defp condition_holds?({:present, prop}, %Widget{props: props}) when is_map(props) do
+    case Map.get(props, prop) do
+      text when is_binary(text) -> String.trim(text) != ""
+      _other -> false
+    end
+  end
+
+  defp condition_holds?(_condition, _widget), do: false
 
   defp prop_default(%{props: specs}, prop) do
     case Enum.find(specs, &(&1.name == prop)) do
@@ -880,6 +1014,7 @@ defmodule LiveViewNative.UI.WidgetDef do
     end
 
     value = Keyword.get(opts, :value)
+    part = if Keyword.has_key?(opts, :part), do: normalize_part!(module, name, opts[:part])
 
     unless is_nil(value) or event_value_type?(value) do
       event_error!(
@@ -892,8 +1027,116 @@ defmodule LiveViewNative.UI.WidgetDef do
       )
     end
 
-    Module.put_attribute(module, :__widget_def_events__, %{name: name, value: value})
+    spec = %{name: name, value: value}
+    spec = if part, do: Map.put(spec, :part, part), else: spec
+    Module.put_attribute(module, :__widget_def_events__, spec)
     :ok
+  end
+
+  defp normalize_part!(module, name, part) do
+    unless is_list(part) and Keyword.keyword?(part) do
+      event_error!(
+        module,
+        name,
+        ":part must be a keyword list such as `[role: :button, name: {:prop, :delete_label}]`, " <>
+          "got: #{inspect(part)}"
+      )
+    end
+
+    case Keyword.keys(part) -- @part_options do
+      [] ->
+        :ok
+
+      [unknown | _] ->
+        event_error!(
+          module,
+          name,
+          ":part has unknown option #{inspect(unknown)}, allowed options are " <>
+            inspect(@part_options)
+        )
+    end
+
+    unless Keyword.get(part, :role) == :button do
+      event_error!(module, name, ":part needs `role: :button`, got: #{inspect(part[:role])}")
+    end
+
+    unless prop_source?(Keyword.get(part, :name)) do
+      event_error!(
+        module,
+        name,
+        ":part needs `name: {:prop, prop_name}` naming a :string prop, the accessible name " <>
+          "of the button, got: #{inspect(part[:name])}"
+      )
+    end
+
+    action = Keyword.get(part, :action)
+
+    unless is_nil(action) or (is_atom(action) and not is_boolean(action)) do
+      event_error!(
+        module,
+        name,
+        ":part :action must be the name of a :string prop, got: #{inspect(action)}"
+      )
+    end
+
+    disabled = Keyword.get(part, :disabled)
+
+    unless is_nil(disabled) or prop_source?(disabled) do
+      event_error!(
+        module,
+        name,
+        ":part :disabled must be {:prop, prop_name} naming a :boolean prop, got: " <>
+          inspect(disabled)
+      )
+    end
+
+    %{role: :button, name: part[:name], action: action, disabled: disabled}
+  end
+
+  # The props an event's `part:` names must be declared with the right
+  # type. Props may be declared after the event, so this runs when the
+  # module finishes compiling.
+  defp check_parts!(module, props) do
+    events =
+      module
+      |> Module.get_attribute(:__widget_def_events__)
+      |> List.wrap()
+
+    for %{name: name, part: part} <- events do
+      {:prop, name_prop} = part.name
+      check_part_prop!(module, props, name, ":name", name_prop, :string)
+      if part.action, do: check_part_prop!(module, props, name, ":action", part.action, :string)
+
+      case part.disabled do
+        {:prop, prop} -> check_part_prop!(module, props, name, ":disabled", prop, :boolean)
+        nil -> :ok
+      end
+    end
+
+    :ok
+  end
+
+  defp check_part_prop!(module, props, event, label, prop, expected) do
+    case Map.fetch(props, prop) do
+      {:ok, ^expected} ->
+        :ok
+
+      {:ok, type} ->
+        event_error!(
+          module,
+          event,
+          ":part #{label} uses prop #{inspect(prop)} of type #{inspect(type)}, which does " <>
+            "not fit; it needs a #{inspect(expected)} prop"
+        )
+
+      :error ->
+        event_error!(
+          module,
+          event,
+          ":part #{label} uses prop #{inspect(prop)}, which is not declared; declare it as " <>
+            "a #{inspect(expected)} prop"
+        )
+    end
   end
 
   defp event_value_type?(type) when type in @event_value_types, do: true
@@ -925,6 +1168,14 @@ defmodule LiveViewNative.UI.WidgetDef do
   @doc false
   @spec __check_accessibility__(module()) :: accessibility()
   def __check_accessibility__(module) do
+    check_parts!(
+      module,
+      module
+      |> Module.get_attribute(:__widget_def_props__)
+      |> List.wrap()
+      |> Map.new(&{&1.name, &1.type})
+    )
+
     case Module.get_attribute(module, :__widget_def_accessibility__) do
       nil ->
         compile_error!(
@@ -972,10 +1223,29 @@ defmodule LiveViewNative.UI.WidgetDef do
           &(&1 in @description_prop_types)
         )
 
+        check_role_if!(module, props, Map.get(accessibility, :role_if))
+
+        check_prop_source!(
+          module,
+          props,
+          ":orientation",
+          Map.get(accessibility, :orientation),
+          &orientation_type?/1
+        )
+
         tri_state? = accessibility.role in @tri_state_checked_roles
 
         for {key, source} <- Enum.sort(accessibility.state) do
           case source do
+            {:absent, prop} ->
+              check_prop_source!(
+                module,
+                props,
+                "state #{inspect(key)} {:absent, _}",
+                {:prop, prop},
+                fn _type -> true end
+              )
+
             {:present, prop} ->
               check_prop_source!(
                 module,
@@ -995,6 +1265,35 @@ defmodule LiveViewNative.UI.WidgetDef do
         accessibility
     end
   end
+
+  defp check_role_if!(_module, _props, nil), do: :ok
+
+  defp check_role_if!(module, props, {:present, prop}) do
+    check_prop_source!(module, props, ":role_if {:present, _}", {:prop, prop}, &(&1 == :string))
+  end
+
+  defp check_role_if!(module, _props, {:bound, event}) do
+    declared =
+      module
+      |> Module.get_attribute(:__widget_def_events__)
+      |> List.wrap()
+      |> Enum.any?(&(&1.name == event))
+
+    unless declared do
+      accessibility_error!(
+        module,
+        ":role_if {:bound, #{inspect(event)}} names an event that is not declared; " <>
+          "declare it with `event #{inspect(event)}`"
+      )
+    end
+
+    :ok
+  end
+
+  defp orientation_type?({:one_of, values}) when is_list(values),
+    do: Enum.sort(values) == @orientation_values
+
+  defp orientation_type?(_type), do: false
 
   defp normalize_accessibility!(_module, :decorative) do
     %{decorative: true, role: nil, name: nil, value: nil, state: %{}}
@@ -1111,16 +1410,75 @@ defmodule LiveViewNative.UI.WidgetDef do
       )
     end
 
+    check_conditional_role!(module, opts)
+    orientation = Keyword.get(opts, :orientation)
+
+    if Keyword.has_key?(opts, :orientation) do
+      unless role == :separator do
+        accessibility_error!(
+          module,
+          ":orientation is allowed only for role :separator, remove it for role " <>
+            inspect(role)
+        )
+      end
+
+      unless prop_source?(orientation) do
+        accessibility_error!(
+          module,
+          ":orientation must be {:prop, prop_name} naming a " <>
+            "{:one_of, [:horizontal, :vertical]} prop, got: #{inspect(orientation)}"
+        )
+      end
+    end
+
     accessibility = %{decorative: false, role: role, name: name, value: value, state: state}
 
-    accessibility =
-      if Keyword.has_key?(opts, :hidden),
-        do: Map.put(accessibility, :hidden, hidden),
-        else: accessibility
+    [
+      hidden: hidden,
+      description: description,
+      role_if: Keyword.get(opts, :role_if),
+      else_role: Keyword.get(opts, :else_role),
+      orientation: orientation
+    ]
+    |> Enum.filter(fn {key, _value} -> Keyword.has_key?(opts, key) end)
+    |> Enum.into(accessibility)
+  end
 
-    if Keyword.has_key?(opts, :description),
-      do: Map.put(accessibility, :description, description),
-      else: accessibility
+  defp check_conditional_role!(module, opts) do
+    case {Keyword.fetch(opts, :role_if), Keyword.fetch(opts, :else_role)} do
+      {:error, :error} ->
+        :ok
+
+      {{:ok, _condition}, :error} ->
+        accessibility_error!(
+          module,
+          ":role_if needs :else_role, the role an instance has when the condition is " <>
+            "false, for example `else_role: :text`"
+        )
+
+      {:error, {:ok, _role}} ->
+        accessibility_error!(
+          module,
+          ":else_role needs :role_if, the condition under which the instance has :role"
+        )
+
+      {{:ok, condition}, {:ok, else_role}} ->
+        unless match?({kind, name} when kind in [:bound, :present] and is_atom(name), condition) do
+          accessibility_error!(
+            module,
+            ":role_if must be {:bound, event} or {:present, prop_name}, got: " <>
+              inspect(condition)
+          )
+        end
+
+        unless else_role in @else_roles do
+          accessibility_error!(
+            module,
+            ":else_role must be one of #{inspect(@else_roles)}, roles that need no name, " <>
+              "value or checked state, got: #{inspect(else_role)}"
+          )
+        end
+    end
   end
 
   defp check_role!(module, opts) do
@@ -1173,6 +1531,9 @@ defmodule LiveViewNative.UI.WidgetDef do
         key != :checked and present_source?(source) ->
           :ok
 
+        key != :checked and absent_source?(source) ->
+          :ok
+
         key == :checked ->
           accessibility_error!(
             module,
@@ -1184,7 +1545,8 @@ defmodule LiveViewNative.UI.WidgetDef do
           accessibility_error!(
             module,
             "state #{inspect(key)} must be {:prop, prop_name} naming a :boolean prop, " <>
-              "or {:present, prop_name} naming a :string prop, got: #{inspect(source)}"
+              "{:present, prop_name} naming a :string prop, or {:absent, prop_name}, " <>
+              "got: #{inspect(source)}"
           )
       end
 
@@ -1228,10 +1590,15 @@ defmodule LiveViewNative.UI.WidgetDef do
   defp expected_types(":hidden"), do: ":hidden needs a :boolean prop"
   defp expected_types(":description"), do: ":description needs a prop of type :string"
 
+  defp expected_types(":orientation"),
+    do: ":orientation needs a {:one_of, [:horizontal, :vertical]} prop"
+
   defp expected_types(label) do
-    if String.ends_with?(label, "{:present, _}"),
-      do: "#{label} needs a :string prop",
-      else: "#{label} needs a :boolean prop"
+    cond do
+      String.ends_with?(label, "{:present, _}") -> "#{label} needs a :string prop"
+      String.ends_with?(label, "{:absent, _}") -> "#{label} needs a declared prop"
+      true -> "#{label} needs a :boolean prop"
+    end
   end
 
   defp tri_state?({:one_of, values}), do: Enum.sort(values) == @tri_state_values
@@ -1242,6 +1609,9 @@ defmodule LiveViewNative.UI.WidgetDef do
 
   defp present_source?({:present, name}) when is_atom(name), do: true
   defp present_source?(_source), do: false
+
+  defp absent_source?({:absent, name}) when is_atom(name), do: true
+  defp absent_source?(_source), do: false
 
   defp hint(key, names) do
     case suggest(key, names) do

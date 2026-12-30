@@ -175,7 +175,7 @@ defmodule LiveViewNative.UI.Widgets.FormTest do
 
     test "Widgets.core/0 has 47 modules, with DatePicker, Form before Theme" do
       core = Widgets.core()
-      assert length(core) == 52
+      assert length(core) == 60
       assert Enum.slice(core, 37, 3) == [Widgets.DatePicker, Form, Widgets.Theme]
     end
 

@@ -51,7 +51,7 @@ defmodule LiveViewNative.UI.Widgets.ThemeTest do
       assert def.accessibility.role == :generic
       assert def.accessibility.decorative == false
       # R-030 appends the app structure widgets right after Theme, and
-      # R-031 the overlays after them.
+      # R-031 the overlays after them, and R-032 the display widgets.
       assert Enum.drop_while(Widgets.core(), &(&1 != Widgets.Theme)) == [
                Widgets.Theme,
                Widgets.Scaffold,
@@ -65,7 +65,15 @@ defmodule LiveViewNative.UI.Widgets.ThemeTest do
                Widgets.DialogAction,
                Widgets.BottomSheet,
                Widgets.Snackbar,
-               Widgets.Tooltip
+               Widgets.Tooltip,
+               Widgets.Card,
+               Widgets.ListTile,
+               Widgets.Divider,
+               Widgets.Chip,
+               Widgets.Badge,
+               Widgets.Avatar,
+               Widgets.LinearProgress,
+               Widgets.CircularProgress
              ]
     end
 
