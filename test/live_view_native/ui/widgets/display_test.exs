@@ -295,6 +295,32 @@ defmodule LiveViewNative.UI.Widgets.DisplayTest do
       end
     end
 
+    test "a Badge child where screen readers read no description is :invalid_child" do
+      # Static text, a static tile or chip and a Card drop aria-describedby,
+      # so the count would never be heard.
+      for child <- [
+            text(),
+            tile(title: "Inbox"),
+            chip(id: "c"),
+            chip(id: "c", delete_label: "Remove Python", events: [on_delete: "d"]),
+            card()
+          ] do
+        assert [%{reason: :invalid_child, path: [0], field: :children}] =
+                 errors(page([badge([], [child])])),
+               inspect(child)
+      end
+
+      for child <- [
+            mail(),
+            tile(id: "t", title: "Inbox", events: [on_press: "open"]),
+            chip(id: "c", events: [on_press: "tag"]),
+            avatar(label: "Ada", initials: "AL"),
+            Widget.new("Tooltip", [id: "tip", message: "Opens your inbox"], [mail()])
+          ] do
+        assert {:ok, _} = validate(page([badge([], [child])])), inspect(child)
+      end
+    end
+
     test "a negative Badge count or a max below 1 is :out_of_range" do
       assert [%{reason: :out_of_range, prop: :count}] = errors(page([badge(count: -1)]))
       assert [%{reason: :out_of_range, prop: :max}] = errors(page([badge(max: 0)]))
@@ -874,6 +900,20 @@ defmodule LiveViewNative.UI.Widgets.DisplayTest do
       tree = chip(id: "c", delete_label: "Remove Python", events: [on_delete: "x"])
       assert attr(doc(tree), "button.lvn-chip__delete", "aria-label") == "Remove Python"
       assert attr(doc(tree), "button.lvn-chip__delete", "phx-value-lvn_event") == "on_delete"
+    end
+
+    test "a pressable Chip as a list item: the id is on the <li> only, never twice" do
+      pressable = chip(id: "py", events: [on_press: "tag"])
+
+      for list <- [
+            list([id: "tags", label: "Tags"], [pressable]),
+            Widget.new("GridView", [id: "tags", label: "Tags", columns: 2], [pressable])
+          ] do
+        doc = doc(list)
+        assert length(Floki.find(doc, "#py")) == 1
+        assert [{"li", _, _}] = Floki.find(doc, "#py")
+        assert attr(doc, "button.lvn-chip__main", "phx-value-lvn_widget") == "py"
+      end
     end
 
     test "Badge: the count is aria-hidden and the child is described by the hidden label" do

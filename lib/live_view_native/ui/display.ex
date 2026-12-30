@@ -21,6 +21,21 @@ defmodule LiveViewNative.UI.Display do
 
   @url_schemes ["http", "https"]
 
+  # The roles a `Badge` child may have: those whose HTML element takes
+  # `aria-describedby` and whose description screen readers read. Static
+  # text, a `:generic` box and an unlabelled group drop it, so the count
+  # would never be heard (docs/adr/R-032.md, D3).
+  @describable_roles [
+    :button,
+    :checkbox,
+    :radio,
+    :switch,
+    :slider,
+    :textbox,
+    :combobox,
+    :image
+  ]
+
   @typedoc "The reason of a structure error of the display widgets."
   @type structure_reason ::
           :missing_alt
@@ -347,14 +362,29 @@ defmodule LiveViewNative.UI.Display do
   def __badge_errors__(%Widget{props: props, children: children}, ctx) do
     problem =
       case children do
+        # The child of a `Tooltip` is already a focusable control
+        # (`Overlay`'s own `:invalid_child`), and the badge's label passes
+        # through to it.
+        [%Widget{type: "Tooltip"}] ->
+          nil
+
         [%Widget{type: type} = child] ->
           case Map.get(ctx.definitions, type) do
             %{} = definition ->
-              if WidgetDef.hidden?(definition, child),
-                do:
+              cond do
+                WidgetDef.hidden?(definition, child) ->
                   "its child #{type} is hidden from screen readers, so it cannot carry the " <>
-                    "badge's description; give it a child that is exposed",
-                else: nil
+                    "badge's description; give it a child that is exposed"
+
+                WidgetDef.role(definition, child) not in @describable_roles ->
+                  "its child #{type} has role " <>
+                    "#{inspect(WidgetDef.role(definition, child))}, and screen readers do " <>
+                    "not read a description there; mark a button, an input or an image " <>
+                    "instead"
+
+                true ->
+                  nil
+              end
 
             nil ->
               nil

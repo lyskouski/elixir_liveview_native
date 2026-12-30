@@ -4584,7 +4584,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
         attrs =
           [
-            id: widget.id,
+            id: if(props[:__lvn_list_item__], do: nil, else: widget.id),
             class: "lvn-chip__main",
             type: "button",
             disabled: props.disabled,
@@ -4789,7 +4789,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # and names the list, which is always in the server tree, with the item's
   # `id` as the value.
   defp item_content(list, %Widget{id: id} = item, keymap) do
-    content = item |> render_node(keymap) |> drop_root_id()
+    content = item |> mark_list_item() |> render_node(keymap) |> drop_root_id()
 
     case event_attrs(list, :on_select, false) do
       [] ->
@@ -4814,6 +4814,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     do: [open, attrs | rest]
 
   defp drop_root_id(iodata), do: iodata
+
+  # A pressable `Chip` writes its `id` on the inner main button, not on its
+  # root `<span>`, so `drop_root_id/1` cannot remove it. As a list item it
+  # is told to leave the `id` out, which the `<li>` already carries.
+  defp mark_list_item(%Widget{type: "Chip", props: props} = item) when is_map(props),
+    do: %{item | props: Map.put(props, :__lvn_list_item__, true)}
+
+  defp mark_list_item(item), do: item
 
   defp container(tag, %Widget{id: id, children: children} = widget, class, style, keymap) do
     [

@@ -18,9 +18,13 @@ defmodule LiveViewNative.UI.Widgets.Badge do
 
   Events: none.
 
-  Its only child is the one widget it marks, which must be exposed to
-  screen readers (`:invalid_child`). A `Badge` needs an `id`: the label's
-  element is `<id>-label`.
+  Its only child is the one widget it marks (`:invalid_child` otherwise).
+  The child must be exposed to screen readers and be a control (a button,
+  an input, a pressable `ListTile` or `Chip`), an image
+  (`Image`, `Icon`, a named `Avatar`), or a `Tooltip` around a control.
+  Static text, a static tile or chip and a `Card` are refused, because
+  screen readers read no description there and the count would be lost.
+  A `Badge` needs an `id`: the label's element is `<id>-label`.
 
   A change of the count is not announced (`docs/adr/R-032.md`). Announce
   important changes with a `LiveViewNative.UI.Widgets.Snackbar`.
