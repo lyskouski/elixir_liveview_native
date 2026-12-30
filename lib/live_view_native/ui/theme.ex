@@ -25,8 +25,11 @@ defmodule LiveViewNative.UI.Theme do
       `focus`, `surface` and `error`, each a `#rrggbb` string (stored in
       lower case).
     * `typography` - `font_family` and `monospace_family` (`nil` or a
-      string of letters, digits, spaces and `, ' _ -`, at most 200
-      characters; `nil` for `font_family` means the page font), and for each
+      string of letters, digits, spaces and `, _ -`, at most 200
+      characters, where `'` may only come in pairs around a name such as
+      `'Open Sans'`; `nil` for `font_family` means the page font at the app
+      root, and inside a `"Theme"` widget it keeps the font in effect
+      around the widget, because CSS cannot name the page font), and for each
       `Text` style (`display`, `headline`, `title`, `body`, `label`,
       `caption`) a `size` (an integer of 1 or more, in CSS pixels at the
       default text size) and a `line_height` (a number above 0, no unit).
@@ -67,8 +70,8 @@ defmodule LiveViewNative.UI.Theme do
       integer of 0 or more, or a brightness that is not one of the three
       values.
     * `:invalid_font` - a font family that is not `nil` or a string of 1 to
-      200 allowed characters. This keeps `;`, `:`, quotes, backslashes,
-      braces and parentheses out of CSS.
+      200 allowed characters. This keeps `;`, `:`, double quotes,
+      unpaired apostrophes, backslashes, braces and parentheses out of CSS.
     * `:invalid_shape` - overrides or a group that is neither a map nor a
       keyword list, or a struct missing a token.
     * `:insufficient_contrast` - also carries `variant` (`:light` or
@@ -644,7 +647,7 @@ defmodule LiveViewNative.UI.Theme do
   defp merge_font(field, value, errors) do
     if is_nil(value) or
          (is_binary(value) and String.length(value) <= 200 and
-            Regex.match?(~r/\A[A-Za-z0-9 ,'_-]+\z/, value)) do
+            Regex.match?(~r/\A(?:[A-Za-z0-9 ,_-]|'[A-Za-z0-9 ,_-]*')+\z/, value)) do
       {value, errors}
     else
       error = %{
@@ -652,7 +655,8 @@ defmodule LiveViewNative.UI.Theme do
         reason: :invalid_font,
         message:
           "#{name(field)} must be nil or a non-empty string of at most two hundred " <>
-            "letters, digits, spaces, commas, apostrophes, underscores and hyphens"
+            "letters, digits, spaces, commas, underscores and hyphens, where " <>
+            "apostrophes come in pairs around a name"
       }
 
       {nil, [error | errors]}

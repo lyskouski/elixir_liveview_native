@@ -147,6 +147,12 @@ defmodule LiveViewNative.UI.ThemeTest do
          [{[:typography, :monospace_family], :invalid_font}]},
         {[typography: %{font_family: String.duplicate("a", 201)}],
          [{[:typography, :font_family], :invalid_font}]},
+        # An unclosed quote would swallow every later declaration of the
+        # inline style the theme is written to.
+        {[typography: %{font_family: "'Open Sans, serif"}],
+         [{[:typography, :font_family], :invalid_font}]},
+        {[typography: %{monospace_family: "Fira'Code"}],
+         [{[:typography, :monospace_family], :invalid_font}]},
         {[brightness: :dim], [{[:brightness], :out_of_range}]},
         {[colors: 5], [{[:colors], :invalid_shape}]},
         {[colors: %{light: [1, 2]}], [{[:colors, :light], :invalid_shape}]},
@@ -176,6 +182,11 @@ defmodule LiveViewNative.UI.ThemeTest do
 
       assert theme.colors.light.primary == "#00507a"
       assert theme.typography.body == %{size: 18, line_height: 1.5}
+    end
+
+    test "a font family may hold closed quotes" do
+      assert {:ok, theme} = Theme.new(typography: %{font_family: "'Open Sans', sans-serif"})
+      assert theme.typography.font_family == "'Open Sans', sans-serif"
     end
 
     test "never raises for any term, and no message holds the rejected value" do

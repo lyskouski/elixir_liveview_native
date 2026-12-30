@@ -3828,9 +3828,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp token_value(theme, path), do: theme |> Map.from_struct() |> get_in(path)
 
-  # A `nil` font family writes `initial`, the guaranteed-invalid value, so
-  # the stylesheet's fallback (the page font, or the monospace fallback)
-  # applies inside the subtree.
+  # A `nil` font family writes `initial`, the guaranteed-invalid value. The
+  # monospace rule then uses its fallback; `font-family:
+  # var(--lvn-font-family)` becomes invalid at computed-value time and
+  # inherits, so inside a `Theme` widget the surrounding font stays.
   defp token_css([:typography, _font], nil), do: "initial"
   defp token_css([:typography, _style, :size], n), do: "#{__rem__(n)}rem"
 
