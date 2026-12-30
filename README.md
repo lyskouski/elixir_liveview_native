@@ -76,7 +76,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-024** Text and media: `Text` styles, `RichText` spans, `Image` (asset and network, fit modes) and an `Icon` widget with a bundled icon set, with tests
 - [ ] **R-025** Buttons: `ElevatedButton`, `TextButton`, `OutlinedButton`, `IconButton` and `FloatingActionButton` with a disabled state, with event and rendering tests
 - [ ] **R-026** Basic inputs: `TextField` (value, placeholder, obscure, on_change, on_submit), `Checkbox`, `Switch` and `Radio`, with event tests
 - [ ] **R-027** Choice inputs: `Slider`, `Dropdown` and `DatePicker`, with event tests
