@@ -36,7 +36,7 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
   defp html!(tree), do: tree |> render!() |> HTMLRenderer.html()
 
   describe "core widgets" do
-    test "core/0 returns the thirty-four definitions in order" do
+    test "core/0 returns the thirty-eight definitions in order" do
       assert Widgets.core() == [
                Widgets.Column,
                Widgets.Row,
@@ -71,7 +71,11 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.TextField,
                Widgets.Checkbox,
                Widgets.Switch,
-               Widgets.Radio
+               Widgets.Radio,
+               Widgets.Slider,
+               Widgets.Dropdown,
+               Widgets.DropdownItem,
+               Widgets.DatePicker
              ]
     end
 
@@ -3376,5 +3380,143 @@ defmodule LiveViewNative.UI.HTMLRendererInputWiringTest do
 
     refute html =~ "aria-checked"
     refute html =~ "aria-disabled"
+  end
+end
+
+defmodule LiveViewNative.UI.HTMLRendererChoiceWiringTest do
+  # The rendered wiring of the choice inputs (docs/adr/R-027.md, D3),
+  # driven on the rendered elements through Phoenix.LiveViewTest. Not
+  # async: it runs a LiveView under the shared test endpoint.
+  use ExUnit.Case, async: false
+  use LiveViewNative.UI.Test
+
+  import Phoenix.ConnTest
+  import Phoenix.LiveViewTest
+
+  alias LiveViewNative.UI.{Event, HTMLRenderer, Widget}
+  alias LiveViewNativeTest.UI.ChoiceInputsAppLive
+
+  @endpoint LiveViewNativeTest.Endpoint
+
+  setup do
+    conn =
+      build_conn()
+      |> Plug.Test.init_test_session(%{})
+      |> Plug.Conn.put_req_header("accept", "text/html")
+
+    {:ok, view, _html} = live_isolated(conn, ChoiceInputsAppLive)
+    send(view.pid, {:observe, self()})
+    _ = render(view)
+    {:ok, view: view}
+  end
+
+  defp next_event do
+    assert_receive {:lvn_event, handler, %Event{} = event}
+    {handler, event}
+  end
+
+  test "phx-change on the range input delivers the same %Event{} as set_value/3", %{view: view} do
+    view |> element("#volume") |> render_change(%{"value" => "70"})
+    wired = next_event()
+
+    send(view.pid, {:set, :volume, 40})
+    set_value(view, "volume", 70)
+    assert next_event() == wired
+
+    assert wired ==
+             {"volume",
+              %Event{event: :on_change, widget_id: "volume", widget_type: "Slider", value: 70}}
+  end
+
+  test "phx-change on the select delivers the same %Event{} as set_value/3", %{view: view} do
+    view |> element("#size") |> render_change(%{"value" => "l"})
+    wired = next_event()
+
+    send(view.pid, {:set, :size, nil})
+    set_value(view, "size", "l")
+    assert next_event() == wired
+
+    assert wired ==
+             {"size",
+              %Event{event: :on_change, widget_id: "size", widget_type: "Dropdown", value: "l"}}
+  end
+
+  test "phx-change on the date input delivers the same %Event{} as enter_text/3", %{view: view} do
+    view |> element("#start") |> render_change(%{"value" => "2027-01-15"})
+    wired = next_event()
+
+    send(view.pid, {:set, :start, "2026-12-30"})
+    enter_text(view, "start", "2027-01-15")
+    assert next_event() == wired
+
+    assert wired ==
+             {"start",
+              %Event{
+                event: :on_change,
+                widget_id: "start",
+                widget_type: "DatePicker",
+                value: "2027-01-15"
+              }}
+  end
+
+  test "rendering each choice input with a bound event never reaches Map.fetch!/2 without an entry" do
+    for widget <- [
+          Widget.new("Slider", id: "a", label: "A", events: [on_change: "c"]),
+          Widget.new("Dropdown", [id: "a", label: "A", events: [on_change: "c"]], [
+            Widget.new("DropdownItem", label: "B", value: "b")
+          ]),
+          Widget.new("DatePicker", id: "a", label: "A", events: [on_change: "c"])
+        ] do
+      assert {:ok, html} = HTMLRenderer.render_to_string(widget), widget.type
+      assert html =~ "phx-change=", widget.type
+    end
+  end
+
+  test "render_to_string/1 gives the documented markup for a bound slider" do
+    assert {:ok, html} =
+             HTMLRenderer.render_to_string(
+               Widget.new("Slider",
+                 id: "vol",
+                 label: "Volume",
+                 value: 40,
+                 value_text: "40 %",
+                 events: [on_change: "vol"]
+               )
+             )
+
+    push =
+      ~s([["push",{"event":"vol","value":{"lvn_event":"on_change","lvn_widget":"vol"}}]])
+      |> Phoenix.HTML.html_escape()
+      |> Phoenix.HTML.safe_to_string()
+
+    assert html ==
+             ~s(<form class="lvn-slider__form" phx-submit="[]"><label class="lvn-slider">) <>
+               ~s(<span class="lvn-slider__label">Volume</span><input id="vol" class="lvn-slider__input" ) <>
+               ~s(type="range" name="value" min="0" max="100" step="1" value="40" aria-valuetext="40 %" ) <>
+               ~s(phx-change="#{push}"><span class="lvn-slider__value" aria-hidden="true">40 %</span>) <>
+               ~s(</label></form>)
+  end
+
+  test "the HTMLRenderer moduledoc maps the new widgets and lists their classes" do
+    {:docs_v1, _, _, _, %{"en" => moduledoc}, _, _} = Code.fetch_docs(HTMLRenderer)
+
+    for widget <- ~w(Slider Dropdown DropdownItem DatePicker) do
+      assert moduledoc =~ "| `#{widget}` |", widget
+    end
+
+    for class <- ~w(lvn-slider lvn-slider__form lvn-slider__label lvn-slider__input
+                    lvn-slider__value lvn-dropdown lvn-dropdown__form lvn-dropdown__label
+                    lvn-dropdown__select lvn-date-picker lvn-date-picker__form
+                    lvn-date-picker__label lvn-date-picker__input) do
+      assert moduledoc =~ "`#{class}`", class
+    end
+
+    for reason <- ~w(invalid_range invalid_date invalid_dropdown_child empty_dropdown
+                     duplicate_item_value unknown_value not_in_dropdown) do
+      assert moduledoc =~ ":#{reason}", reason
+    end
+
+    assert moduledoc =~ "`aria-valuetext`"
+    assert moduledoc =~ "six exceptions"
   end
 end

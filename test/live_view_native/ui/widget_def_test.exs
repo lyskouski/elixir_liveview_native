@@ -288,6 +288,7 @@ defmodule LiveViewNative.UI.WidgetDefTest do
     :slider,
     :textbox,
     :combobox,
+    :option,
     :tab,
     :menuitem,
     :image,
@@ -441,6 +442,52 @@ defmodule LiveViewNative.UI.WidgetDefTest do
     end
   end
 
+  describe "role :option (R-027)" do
+    test "a widget with role: :option and a name compiles; :option needs a name" do
+      module =
+        compile_widget(
+          "OptionRole",
+          """
+          prop :label, :string, required: true
+          prop :disabled, :boolean, default: false
+          accessibility role: :option, name: {:prop, :label}, state: [disabled: {:prop, :disabled}]
+          """,
+          ~s(, type: "Choice")
+        )
+
+      assert module.__widget_def__().accessibility == %{
+               decorative: false,
+               role: :option,
+               name: {:prop, :label},
+               value: nil,
+               state: %{disabled: {:prop, :disabled}}
+             }
+
+      assert :option in WidgetDef.name_required_roles()
+
+      {name, message} =
+        compile_error("OptionNoName", "prop :label, :string\naccessibility role: :option")
+
+      assert message =~ name
+      assert message =~ ":name"
+    end
+
+    test "an :option may not declare :value" do
+      {name, message} =
+        compile_error(
+          "OptionValue",
+          """
+          prop :label, :string
+          prop :v, :string
+          accessibility role: :option, name: {:prop, :label}, value: {:prop, :v}
+          """
+        )
+
+      assert message =~ name
+      assert message =~ ":value"
+    end
+  end
+
   describe "name_required_roles/0" do
     test "returns the \":name is required\" roles of the Rules per role table" do
       assert WidgetDef.name_required_roles() == @name_required_roles
@@ -456,6 +503,7 @@ defmodule LiveViewNative.UI.WidgetDefTest do
         :slider,
         :textbox,
         :combobox,
+        :option,
         :tab,
         :tablist,
         :tabpanel,

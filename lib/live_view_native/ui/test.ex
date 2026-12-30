@@ -61,7 +61,8 @@ defmodule LiveViewNative.UI.Test do
       no app, so the hotkey checks run only with the `keymap:` option (a
       `%LiveViewNative.UI.Action.Keymap{}` or `nil`, the default). A
       renderer state has no app to receive events, so `tap/2`,
-      `enter_text/3`, `toggle/2` and `submit_text/2` raise `ArgumentError`.
+      `enter_text/3`, `toggle/2`, `set_value/3` and `submit_text/2` raise
+      `ArgumentError`.
 
   Any other value raises `ArgumentError`.
 
@@ -77,8 +78,13 @@ defmodule LiveViewNative.UI.Test do
       browser fires the same `click` on Space and on arrow-key selection.
       `enter_text/3` types into a core `TextField` through its rendered
       `phx-change`, and `submit_text/2` submits its rendered form, as Enter
-      does (`docs/adr/R-026.md`).
-    * `tap/2`, `enter_text/3`, `toggle/2` and `submit_text/2` refuse a
+      does (`docs/adr/R-026.md`). `set_value/3` changes a core `Slider` or
+      `Dropdown` through its rendered `phx-change`, as the arrow keys,
+      type-ahead or the pointer do, and accepts only values a user could
+      choose; `enter_text/3` also types a date into a core `DatePicker`
+      (`docs/adr/R-027.md`).
+    * `tap/2`, `enter_text/3`, `toggle/2`, `set_value/3` and
+      `submit_text/2` refuse a
       widget whose declared `disabled`
       state is `true` and fail with a message that says "disabled". A
       screen reader announces such a control as unavailable, and the server
@@ -102,7 +108,9 @@ defmodule LiveViewNative.UI.Test do
 
     * a **control** is a widget node that binds at least one event, or
       whose role is interactive: `:button`, `:link`, `:checkbox`, `:radio`,
-      `:switch`, `:slider`, `:textbox`, `:combobox`, `:tab` or `:menuitem`;
+      `:switch`, `:slider`, `:textbox`, `:combobox`, `:tab` or `:menuitem`
+      (an `:option` is not a control: its `:combobox` is, but its name is
+      still checked);
     * a node is **hidden** when its definition is decorative, its
       `hidden:` prop is `true` (for example an `Image` with
       `decorative: true`, see `LiveViewNative.UI.WidgetDef.hidden?/2`), or
@@ -436,6 +444,10 @@ defmodule LiveViewNative.UI.Test do
   with `Phoenix.LiveViewTest.render_hook/3`. Either way `handle_event/3`
   receives `%LiveViewNative.UI.Event{event: :on_change, value: text}`.
   Returns `view`, or the redirect tuple as `tap/2` does.
+
+  A `LiveViewNative.UI.Widgets.DatePicker` is a text box too: for a date
+  field, pass an ISO 8601 date such as `"2027-01-15"`, or `""` to clear
+  it (`docs/adr/R-027.md`).
   """
   @spec enter_text(%Phoenix.LiveViewTest.View{}, String.t(), String.t()) ::
           %Phoenix.LiveViewTest.View{} | redirect()
@@ -518,6 +530,140 @@ defmodule LiveViewNative.UI.Test do
     |> Phoenix.LiveViewTest.element(~s([id="#{escape(id)}"]))
     |> Phoenix.LiveViewTest.render_click()
     |> result(view)
+  end
+
+  @doc """
+  Moves the slider with `id` to `value`, or chooses the item whose `value`
+  is `value` in the dropdown with `id`, the way a user does with the
+  pointer or the keyboard.
+
+  Raises `ExUnit.AssertionError`, without sending anything, in this order:
+  when no widget has `id`; when the widget's declared role is not
+  `:slider` or `:combobox`; when the definition does not declare
+  `:on_change` or the tree does not bind it; when the widget is disabled;
+  for a slider, when `value` is not a number or is outside the slider's
+  `min..max` (its props, or the definition's defaults); for a dropdown,
+  when `value` is not a string or is not the `value` of a `DropdownItem`
+  child that is not disabled. So a test can only do what a user can.
+
+  Otherwise, for a widget the app defines with a core module
+  (`LiveViewNative.UI.Widgets.Slider` or
+  `LiveViewNative.UI.Widgets.Dropdown`), it changes the rendered control
+  with `Phoenix.LiveViewTest.render_change/2`, so the rendered
+  `phx-change` wiring is exercised (`docs/adr/R-027.md`), and
+  `handle_event/3` receives `%LiveViewNative.UI.Event{event: :on_change}`
+  with the number or the item value. For any other widget with one of
+  these roles, only the type of `value` is checked, and the widget event
+  wire format is sent to the bound handler with
+  `Phoenix.LiveViewTest.render_hook/3`, as `enter_text/3` does. Returns
+  `view`, or the redirect tuple as `tap/2` does.
+
+  Raises `ArgumentError` for a target that is not a UI App view. For a
+  `DatePicker`, use `enter_text/3` with an ISO 8601 date.
+
+      view
+      |> set_value("volume", 70)
+      |> assert_widget(id: "volume", value: 70)
+  """
+  @spec set_value(%Phoenix.LiveViewTest.View{}, String.t(), number() | String.t()) ::
+          %Phoenix.LiveViewTest.View{} | redirect()
+  def set_value(view, id, value) do
+    {view, module, tree} = view_target!(view, "set_value/3")
+    widget = fetch_widget!(tree, id, "set_value/3")
+    definition = definition(module, widget.type)
+    role = role(definition)
+
+    unless role in [:slider, :combobox] do
+      fail!("set_value/3: widget #{inspect(id)} (#{widget.type}) is not a slider or dropdown")
+    end
+
+    unless bound?(widget, definition, :on_change) do
+      fail!("set_value/3: widget #{inspect(id)} (#{widget.type}) has no bound on_change")
+    end
+
+    if disabled?(widget, definition) do
+      fail!("set_value/3: widget #{inspect(id)} is disabled")
+    end
+
+    core? = core_definition?(module, widget.type)
+    check_value!(role, widget, definition, value, core?)
+
+    if core? do
+      view
+      |> Phoenix.LiveViewTest.element(~s([id="#{escape(id)}"]))
+      |> Phoenix.LiveViewTest.render_change(%{"value" => to_string(value)})
+      |> result(view)
+    else
+      view
+      |> Phoenix.LiveViewTest.render_hook(
+        widget.events.on_change,
+        __change_params__(id, to_string(value))
+      )
+      |> result(view)
+    end
+  end
+
+  # The value checks of `set_value/3` (docs/adr/R-027.md, D6). The range
+  # and item checks read the core prop and child names, so they run only
+  # for a core definition.
+  defp check_value!(:slider, widget, definition, value, core?) do
+    unless is_number(value) do
+      fail!("set_value/3: slider #{inspect(widget.id)} takes a number, got: #{inspect(value)}")
+    end
+
+    if core? do
+      min = prop_or_default(widget, definition, :min)
+      max = prop_or_default(widget, definition, :max)
+
+      unless value >= min and value <= max do
+        fail!(
+          "set_value/3: slider #{inspect(widget.id)} value #{inspect(value)} is outside " <>
+            "#{min}..#{max}"
+        )
+      end
+    end
+
+    :ok
+  end
+
+  defp check_value!(:combobox, widget, _definition, value, core?) do
+    unless is_binary(value) do
+      fail!(
+        "set_value/3: dropdown #{inspect(widget.id)} takes an item value string, got: " <>
+          inspect(value)
+      )
+    end
+
+    enabled? =
+      Enum.any?(widget.children, fn
+        %Widget{type: "DropdownItem", props: props} ->
+          Map.get(props, :value) == value and Map.get(props, :disabled) != true
+
+        _other ->
+          false
+      end)
+
+    if core? and not enabled? do
+      fail!(
+        "set_value/3: dropdown #{inspect(widget.id)} value #{inspect(value)} is not an " <>
+          "enabled item of the dropdown"
+      )
+    end
+
+    :ok
+  end
+
+  defp prop_or_default(%Widget{props: props}, definition, name) do
+    case Map.get(props, name) do
+      nil ->
+        case Enum.find(definition.props, &(&1.name == name)) do
+          %{has_default: true, default: default} -> default
+          _none -> nil
+        end
+
+      value ->
+        value
+    end
   end
 
   @doc """

@@ -427,6 +427,93 @@ defmodule LiveViewNative.UI.TestTest do
     end
   end
 
+  describe "set_value/3 (R-027)" do
+    defp choice_view(conn) do
+      {:ok, view, _html} = live_isolated(conn, LiveViewNativeTest.UI.ChoiceInputsAppLive)
+      send(view.pid, {:observe, self()})
+      _ = render(view)
+      view
+    end
+
+    # As `refused/1` above, kept separate so the two describes stay
+    # independent.
+    defp set_value_refused(fun) do
+      log =
+        capture_log(fn ->
+          error = assert_raise ExUnit.AssertionError, fun
+          send(self(), {:refused, error.message})
+        end)
+
+      assert_received {:refused, message}
+      refute log =~ "ignored a widget event"
+      refute_received {:lvn_event, _, _}
+      message
+    end
+
+    test "fails for an unknown id, another role and an unbound on_change", %{conn: conn} do
+      view = choice_view(conn)
+
+      assert set_value_refused(fn -> set_value(view, "missing", 1) end) ==
+               ~s(set_value/3: no widget has id "missing")
+
+      assert set_value_refused(fn -> set_value(view, "start", "2027-01-01") end) ==
+               ~s(set_value/3: widget "start" \(DatePicker\) is not a slider or dropdown)
+
+      assert set_value_refused(fn -> set_value(view, "fixed", 20) end) ==
+               ~s(set_value/3: widget "fixed" \(Slider\) has no bound on_change)
+    end
+
+    test "fails with \"disabled\" for a disabled slider or dropdown", %{conn: conn} do
+      view = choice_view(conn)
+      send(view.pid, {:disable, "volume"})
+      send(view.pid, {:disable, "size"})
+      _ = render(view)
+
+      assert set_value_refused(fn -> set_value(view, "volume", 50) end) ==
+               ~s(set_value/3: widget "volume" is disabled)
+
+      assert set_value_refused(fn -> set_value(view, "size", "m") end) ==
+               ~s(set_value/3: widget "size" is disabled)
+    end
+
+    test "fails for a slider value outside min..max or not a number", %{conn: conn} do
+      view = choice_view(conn)
+
+      assert set_value_refused(fn -> set_value(view, "volume", 120) end) ==
+               ~s(set_value/3: slider "volume" value 120 is outside 0..100)
+
+      assert set_value_refused(fn -> set_value(view, "volume", -1) end) =~ "outside 0..100"
+      assert set_value_refused(fn -> set_value(view, "ratio", 1.5) end) =~ "outside 0..1"
+      assert set_value_refused(fn -> set_value(view, "volume", "50") end) =~ "takes a number"
+    end
+
+    test "fails for a dropdown value that is no item or a disabled item", %{conn: conn} do
+      view = choice_view(conn)
+
+      assert set_value_refused(fn -> set_value(view, "size", "xl") end) ==
+               ~s(set_value/3: dropdown "size" value "xl" is not an enabled item of the dropdown)
+
+      assert set_value_refused(fn -> set_value(view, "size", "s") end) =~
+               "is not an enabled item"
+
+      assert set_value_refused(fn -> set_value(view, "size", 1) end) =~ "takes an item value"
+    end
+
+    test "sends through the rendered control on success", %{conn: conn} do
+      view = choice_view(conn)
+      assert %Phoenix.LiveViewTest.View{} = set_value(view, "volume", 0)
+      assert_receive {:lvn_event, "volume", %Event{event: :on_change, value: 0}}
+
+      assert %Phoenix.LiveViewTest.View{} = set_value(view, "size", "m")
+      assert_receive {:lvn_event, "size", %Event{event: :on_change, value: "m"}}
+    end
+
+    test "raises ArgumentError for a TestRenderer state" do
+      {:ok, state} = TestRenderer.render(renderer_tree(), defs: Widgets.core())
+      assert_raise ArgumentError, ~r/set_value\/3/, fn -> set_value(state, "ok", 1) end
+    end
+  end
+
   describe "assert_widget/2" do
     test "checks screen reader semantics and returns the widget", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/ui/counter")

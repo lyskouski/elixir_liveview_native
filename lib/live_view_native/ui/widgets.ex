@@ -74,13 +74,21 @@ defmodule LiveViewNative.UI.Widgets do
       switch.
     * `LiveViewNative.UI.Widgets.Radio` (`"Radio"`): one labelled option of
       a group, of which one can be chosen.
+    * `LiveViewNative.UI.Widgets.Slider` (`"Slider"`): a labelled control
+      that picks a number in a range.
+    * `LiveViewNative.UI.Widgets.Dropdown` (`"Dropdown"`): a labelled
+      control that picks one item of a list.
+    * `LiveViewNative.UI.Widgets.DropdownItem` (`"DropdownItem"`): one
+      option of a `Dropdown`.
+    * `LiveViewNative.UI.Widgets.DatePicker` (`"DatePicker"`): a labelled
+      field that picks a calendar date.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
-  renderer that accepts definitions. Later widget items (R-027 to R-034)
+  renderer that accepts definitions. Later widget items (R-028 to R-034)
   extend `core/0` and the renderers' mappings. See `docs/adr/R-007.md`,
   `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
   `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md`,
-  `docs/adr/R-025.md` and `docs/adr/R-026.md`.
+  `docs/adr/R-025.md`, `docs/adr/R-026.md` and `docs/adr/R-027.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
@@ -92,6 +100,9 @@ defmodule LiveViewNative.UI.Widgets do
     Checkbox,
     Column,
     Container,
+    DatePicker,
+    Dropdown,
+    DropdownItem,
     ElevatedButton,
     Expanded,
     Flexible,
@@ -110,6 +121,7 @@ defmodule LiveViewNative.UI.Widgets do
     SafeArea,
     ScrollView,
     SizedBox,
+    Slider,
     Spacer,
     Span,
     Stack,
@@ -160,7 +172,11 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.TextField,
         LiveViewNative.UI.Widgets.Checkbox,
         LiveViewNative.UI.Widgets.Switch,
-        LiveViewNative.UI.Widgets.Radio
+        LiveViewNative.UI.Widgets.Radio,
+        LiveViewNative.UI.Widgets.Slider,
+        LiveViewNative.UI.Widgets.Dropdown,
+        LiveViewNative.UI.Widgets.DropdownItem,
+        LiveViewNative.UI.Widgets.DatePicker
       ]
 
   """
@@ -200,6 +216,10 @@ defmodule LiveViewNative.UI.Widgets do
       TextField,
       Checkbox,
       Switch,
-      Radio
+      Radio,
+      Slider,
+      Dropdown,
+      DropdownItem,
+      DatePicker
     ]
 end

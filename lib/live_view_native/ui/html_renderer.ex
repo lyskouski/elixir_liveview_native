@@ -57,6 +57,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `Checkbox` | `<label class="lvn-checkbox"><input id="<id>" class="lvn-checkbox__input" type="checkbox">label</label>` | `checked: true` → `checked`; `disabled: true` → `disabled`; bound `on_change` → `phx-click`; `action` as `Button`, the hint after the label |
   | `Switch` | `<label class="lvn-switch"><input id="<id>" class="lvn-switch__input" type="checkbox" role="switch">label</label>` | as `Checkbox` |
   | `Radio` | `<label class="lvn-radio"><input id="<id>" class="lvn-radio__input" type="radio" name="<group>" value="<value>">label</label>` | as `Checkbox` |
+  | `Slider` | `<label class="lvn-slider"><span class="lvn-slider__label">label</span><input id="<id>" class="lvn-slider__input" type="range" min="<min>" max="<max>" step="<step>" value="<value>"><span class="lvn-slider__value" aria-hidden="true">value</span></label>` | `value_text: t` → `aria-valuetext="<t>"` and `t` in the visible value; `disabled: true` → `disabled`; bound `on_change` → the `<label>` inside `<form class="lvn-slider__form" phx-submit="[]">`, `name="value"` and `phx-change` on the input |
+  | `Dropdown` | `<label class="lvn-dropdown"><span class="lvn-dropdown__label">label</span><select id="<id>" class="lvn-dropdown__select">…one <option> per DropdownItem…</select></label>` | `value: v` → `selected` on the item whose `value` is `v`; no `value` → a first `<option value="" disabled selected>placeholder</option>`; `disabled: true` → `disabled`; bound `on_change` → as `Slider`, with `lvn-dropdown__form` |
+  | `DropdownItem` | `<option value="<value>">label</option>`, only inside its `Dropdown` | `id` → `id`; chosen → `selected`; `disabled: true` → `disabled` |
+  | `DatePicker` | `<label class="lvn-date-picker"><span class="lvn-date-picker__label">label</span><input id="<id>" class="lvn-date-picker__input" type="date" value="<value>"></label>` | `min`, `max` → `min="<min>"`, `max="<max>"` before `value`; `disabled: true` → `disabled`; bound `on_change` → as `Slider`, with `lvn-date-picker__form` |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-button--elevated`,
@@ -93,7 +97,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-image--scale-down`, `lvn-icon`, `lvn-text-field`,
   `lvn-text-field__form`, `lvn-text-field__label`, `lvn-text-field__input`,
   `lvn-checkbox`, `lvn-checkbox__input`, `lvn-switch`, `lvn-switch__input`,
-  `lvn-radio` and `lvn-radio__input`. Body text has no style class of
+  `lvn-radio`, `lvn-radio__input`, `lvn-slider`, `lvn-slider__form`,
+  `lvn-slider__label`, `lvn-slider__input`, `lvn-slider__value`,
+  `lvn-dropdown`, `lvn-dropdown__form`, `lvn-dropdown__label`,
+  `lvn-dropdown__select`, `lvn-date-picker`, `lvn-date-picker__form`,
+  `lvn-date-picker__label` and `lvn-date-picker__input`. Body text has no style class of
   its own: `.lvn-text` and `.lvn-rich-text` carry the `:body` size.
 
   Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
@@ -112,7 +120,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `--lvn-safe-inset-top|right|bottom|left` are internal. See
   `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
   `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md`,
-  `docs/adr/R-025.md` and `docs/adr/R-026.md`.
+  `docs/adr/R-025.md`, `docs/adr/R-026.md` and `docs/adr/R-027.md`.
 
   ### Screen transitions
 
@@ -141,13 +149,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
     * **Attributes** come in a fixed order, `id`, `class`, `src`, `alt`,
       `viewBox`, `focusable`, `type`, `role`, `name`,
-      `aria-label`, `tabindex`, `value`, `placeholder`, `checked`,
-      `disabled`, `aria-hidden`,
+      `aria-label`, `tabindex`, `min`, `max`, `step`, `value`,
+      `placeholder`, `checked`, `selected`, `disabled`,
+      `aria-valuetext`, `aria-hidden`,
       `style`, `data-lvn-width`, `data-lvn-input`, `aria-keyshortcuts`,
       `phx-update`, `phx-click`, `phx-change`, `phx-submit`,
       `phx-value-lvn_widget`, `phx-value-lvn_event`, each only when
-      present. Values are
-      double-quoted. `checked` and `disabled` are written as the bare word.
+      present (`docs/adr/R-027.md` adds `min`, `max`, `step`, `selected`
+      and `aria-valuetext`). The placeholder `<option>` of a `Dropdown` is
+      written `<option value="" disabled selected>`. Values are
+      double-quoted. `checked`, `selected` and `disabled` are written as
+      the bare word.
     * **`id`:** a widget's non-nil `id` becomes the `id` attribute, without a
       prefix. Unkeyed widgets get no `id`.
     * **Text nodes** are emitted exactly as given, untrimmed. No whitespace
@@ -194,11 +206,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       gets no `phx-*` attribute, also not on its form. No key, mouse-down,
       pointer or touch binding and no `tabindex` is added: the native
       inputs fire `click` for Space and arrow keys, and `input` and
-      `submit` for typing and Enter.
-    * **Input widgets** are `TextField`, `Checkbox`, `Switch` and `Radio`.
+      `submit` for typing and Enter. A `Slider`, `Dropdown` or
+      `DatePicker` with a bound event is wrapped in a `<form>` like a
+      `TextField` (`docs/adr/R-027.md`): `on_change` is `phx-change` on the
+      control, the chosen value arrives as the form field `value`, and the
+      form always gets `phx-submit="[]"` unless the control is disabled.
+    * **Input widgets** are `TextField`, `Checkbox`, `Switch`, `Radio`,
+      `Slider`, `Dropdown` and `DatePicker`.
       Each must have a non-blank `label` (`:blank_label`), which is its
       visible label and its accessible name, and no children
-      (`:children_not_allowed`), checked right after the `Button` checks.
+      (`:children_not_allowed`, except a `Dropdown`), checked right after
+      the `Button` checks.
       Inside an item of a `ListView` that binds `on_select` each is
       `:nested_interactive`, bound or not. `Checkbox`, `Switch` and `Radio`
       accept `action` like a `Button`, with `:action_without_on_change`
@@ -286,6 +304,25 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `Image` or `Icon` has no children (`:children_not_allowed`), its
       `width` and `height` must be `0` or more and an `Icon`'s `size` `1`
       or more (`:out_of_range`).
+    * **Choice inputs** (`docs/adr/R-027.md`), checked right after the
+      input checks, props first in declaration order and then the
+      children in child order. A `Slider`'s `min` must be below its `max`
+      (`:invalid_range`, `prop: :max`), its `step` above `0`
+      (`:invalid_range`, `prop: :step`), and, when the range is valid, its
+      `value` within `min..max` (`:out_of_range`, `prop: :value`). A
+      `Dropdown` holds only `DropdownItem` children
+      (`:invalid_dropdown_child`, with `field: :children` and the child's
+      path) and at least one (`:empty_dropdown`, `field: :children`); its
+      `value`, when set, must be the `value` of an item (`:unknown_value`,
+      `prop: :value`), and two items must not share a `value`
+      (`:duplicate_item_value`, with the later item's path and
+      `first_path`). A `DropdownItem` must have a non-blank `label`
+      (`:blank_label`) and be a direct child of a `Dropdown`
+      (`:not_in_dropdown`, `field: :type`). A `DatePicker`'s `value` (when
+      not `""`), `min` and `max` must be ISO 8601 dates (`:invalid_date`,
+      with the `prop`), its `min` must not be after its `max`
+      (`:invalid_range`, `prop: :max`), and its `value` must lie between
+      them (`:out_of_range`, `prop: :value`).
 
   The styles for these classes are in
   `priv/static/live_view_native_ui.css`; `stylesheet_path/0` returns its
@@ -375,7 +412,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `checked`, `disabled` and `value`. A placeholder never replaces the
       label. Radios of one `group` share `name`, so the arrow keys move
       between them. Changing `checked`, `value` or `disabled` keeps the
-      same elements, so focus stays on the input.
+      same elements, so focus stays on the input. `Slider`, `Dropdown` and
+      `DatePicker` (`docs/adr/R-027.md`) are a native
+      `<input type="range">`, `<select>` and `<input type="date">` in the
+      same kind of `<label>`; the browser exposes their value, bounds and
+      options, so no `aria-valuenow`, `aria-valuemin`, `aria-valuemax`,
+      `role` or `tabindex` is emitted. A slider's `value_text` becomes
+      `aria-valuetext`, and its visible value is `aria-hidden` so it is
+      read once.
     * **Decorative widgets (1.1.1, 1.3.1).** `Spacer` always, and `Image`
       and `Icon` when `decorative: true`. A `Spacer` and a decorative
       `Icon` get `aria-hidden="true"`; a decorative `Image` gets the native
@@ -598,7 +642,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @typedoc """
   Returned for a button widget, an input widget (`TextField`, `Checkbox`,
-  `Switch`, `Radio`), `Spacer`, `Image` or `Icon` that has children,
+  `Switch`, `Radio`, `Slider`, `DatePicker`), `Spacer`, `Image` or `Icon`
+  that has children,
   for a `Span` with a widget child, and for a `ListView` with `stream` set
   that has children.
   """
@@ -610,8 +655,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         }
 
   @typedoc """
-  Returned for a button widget, an input widget, `ScrollView`, `ListView`
-  or `GridView` whose `label` is empty or only whitespace.
+  Returned for a button widget, an input widget, a `DropdownItem`,
+  `ScrollView`, `ListView` or `GridView` whose `label` is empty or only
+  whitespace.
   """
   @type blank_label_error :: %{
           path: Widget.path(),
@@ -628,7 +674,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `ListView` `height` or `ListView` `spacing`, and for a `GridView`
   `columns` or `max_item_extent` below `1` or a negative `spacing` or
   `run_spacing`, a negative `SafeArea` `minimum`, a negative `Image`
-  `width` or `height`, and an `Icon` `size` below `1`.
+  `width` or `height`, an `Icon` `size` below `1`, a `Slider` `value`
+  outside `min..max`, and a `DatePicker` `value` before its `min` or after
+  its `max` (`prop: :value`).
   """
   @type range_error :: %{
           path: Widget.path(),
@@ -794,9 +842,82 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           message: String.t()
         }
 
+  @typedoc """
+  Returned for a `Slider` whose `min` is not below its `max`
+  (`prop: :max`) or whose `step` is not above `0` (`prop: :step`), and for
+  a `DatePicker` whose `min` is after its `max` (`prop: :max`)
+  (`docs/adr/R-027.md`).
+  """
+  @type invalid_range_error :: %{
+          path: Widget.path(),
+          field: :props,
+          reason: :invalid_range,
+          prop: :max | :step,
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for a `DatePicker` `value` (unless `""`), `min` or `max` that
+  `Date.from_iso8601/1` rejects.
+  """
+  @type invalid_date_error :: %{
+          path: Widget.path(),
+          field: :props,
+          reason: :invalid_date,
+          prop: :value | :min | :max,
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for a `Dropdown`: `:invalid_dropdown_child` once per child that
+  is text or not a `DropdownItem` (the path is the child's),
+  `:empty_dropdown` when no child is a `DropdownItem`, and `:unknown_value`
+  when its `value` matches no item.
+  """
+  @type dropdown_error ::
+          %{
+            path: Widget.path(),
+            field: :children,
+            reason: :invalid_dropdown_child | :empty_dropdown,
+            message: String.t()
+          }
+          | %{
+              path: Widget.path(),
+              field: :props,
+              reason: :unknown_value,
+              prop: :value,
+              message: String.t()
+            }
+
+  @typedoc """
+  Returned for a `DropdownItem` whose `value` an earlier item of the same
+  `Dropdown` already has. `first_path` is the earlier item's path.
+  """
+  @type duplicate_item_value_error :: %{
+          path: Widget.path(),
+          field: :props,
+          reason: :duplicate_item_value,
+          prop: :value,
+          first_path: Widget.path(),
+          message: String.t()
+        }
+
+  @typedoc "Returned for a `DropdownItem` that is the root or whose parent is not a `Dropdown`."
+  @type not_in_dropdown_error :: %{
+          path: Widget.path(),
+          field: :type,
+          reason: :not_in_dropdown,
+          message: String.t()
+        }
+
   @typedoc "A `render/2` error."
   @type render_error ::
-          not_in_rich_text_error()
+          invalid_range_error()
+          | invalid_date_error()
+          | dropdown_error()
+          | duplicate_item_value_error()
+          | not_in_dropdown_error()
+          | not_in_rich_text_error()
           | invalid_rich_text_child_error()
           | invalid_image_source_error()
           | alt_error()
@@ -840,10 +961,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # `:nested_interactive`. A new button kind is added here.
   @button_types ~w(Button ElevatedButton TextButton OutlinedButton IconButton FloatingActionButton)
 
-  # The input widgets (docs/adr/R-026.md, D3). Each is a native `<input>`
-  # inside a `<label>`, and shares the input checks: `:blank_label`,
-  # `:children_not_allowed` and `:nested_interactive` even when unbound.
-  @input_types ~w(TextField Checkbox Switch Radio)
+  # The input widgets (docs/adr/R-026.md, D3; docs/adr/R-027.md, D4). Each
+  # is a native `<input>` or `<select>` inside a `<label>`, and shares the
+  # input checks: `:blank_label`, `:children_not_allowed` (except a
+  # `Dropdown`, whose children are its items) and `:nested_interactive`
+  # even when unbound.
+  @input_types ~w(TextField Checkbox Switch Radio Slider Dropdown DatePicker)
+
+  # The inputs that hold their options or items as children.
+  @parent_input_types ~w(Dropdown)
 
   # The inputs that are toggled by a click and may bind an action
   # (docs/adr/R-026.md, D5).
@@ -861,6 +987,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
                 |> Map.put({"ListView", :on_select}, :"phx-click")
                 |> Map.put({"TextField", :on_change}, :"phx-change")
                 |> Map.put({"TextField", :on_submit}, :"phx-submit")
+                |> Map.put({"Slider", :on_change}, :"phx-change")
+                |> Map.put({"Dropdown", :on_change}, :"phx-change")
+                |> Map.put({"DatePicker", :on_change}, :"phx-change")
                 |> Map.merge(Map.new(@toggle_types, &{{&1, :on_change}, :"phx-click"}))
 
   # The buttons that show only a glyph, named by `aria-label`.
@@ -1050,6 +1179,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `Radio` whose `group` already has a checked radio earlier in pre-order.
   `:nested_interactive` (`field: :type`) also covers an input without
   events inside an item of a `ListView` that binds `on_select`.
+
+  Choice inputs (`docs/adr/R-027.md`) are input widgets too (a `Dropdown`
+  may have children) and add, right after the input checks:
+  `:invalid_range`, `:out_of_range`, `:invalid_date`,
+  `:invalid_dropdown_child`, `:empty_dropdown`, `:duplicate_item_value`
+  (with `first_path`), `:unknown_value`, and for a `DropdownItem`
+  `:blank_label` and `:not_in_dropdown`; see "Choice inputs" in the module
+  documentation.
 
   Raises `ArgumentError` for any other `opts`: another key, a repeated key,
   a value that is not a keyword list, a `keymap` that is neither `nil`
@@ -1329,6 +1466,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp node_errors(%Widget{} = widget, path, {acc, seen}, keymap, ctx) do
     acc = button_errors(widget, path, acc)
     acc = input_errors(widget, path, acc)
+    acc = choice_errors(widget, path, ctx, acc)
     acc = label_errors(widget, path, acc)
     {acc, seen} = action_errors(widget, path, {acc, seen}, keymap)
     {acc, seen} = radio_errors(widget, path, {acc, seen})
@@ -2017,6 +2155,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       [] ->
         acc
 
+      [_ | _] when type in @parent_input_types ->
+        acc
+
       [_ | _] ->
         error = %{
           path: path,
@@ -2037,6 +2178,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp input_what("Checkbox"), do: "checkbox"
   defp input_what("Switch"), do: "switch"
   defp input_what("Radio"), do: "option"
+  defp input_what("Slider"), do: "slider"
+  defp input_what("Dropdown"), do: "list"
+  defp input_what("DatePicker"), do: "date field"
 
   # The noun of a button or input widget type in error messages, with its
   # article.
@@ -2044,7 +2188,261 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp noun("Switch"), do: "a Switch"
   defp noun("Radio"), do: "a Radio"
   defp noun("TextField"), do: "a TextField"
+  defp noun("Slider"), do: "a Slider"
+  defp noun("Dropdown"), do: "a Dropdown"
+  defp noun("DatePicker"), do: "a DatePicker"
   defp noun(type), do: button_noun(type)
+
+  # The errors of the choice inputs and of a `DropdownItem`
+  # (docs/adr/R-027.md, D4), prepended to `acc`. Per node: the prop errors
+  # in declaration order, then the errors of the children in child order.
+  defp choice_errors(%Widget{type: "DropdownItem", props: props}, path, ctx, acc) do
+    blank =
+      if String.trim(props.label) == "" do
+        [
+          %{
+            path: path,
+            field: :props,
+            reason: :blank_label,
+            prop: :label,
+            message:
+              "a DropdownItem's :label is its visible text and its accessible name, so it " <>
+                "cannot be empty or only whitespace; set :label to text that names the option"
+          }
+        ]
+      else
+        []
+      end
+
+    outside =
+      if ctx.parent == "Dropdown" do
+        []
+      else
+        [
+          %{
+            path: path,
+            field: :type,
+            reason: :not_in_dropdown,
+            message:
+              "a DropdownItem is one option of a Dropdown and renders only inside one; " <>
+                "move it into a Dropdown"
+          }
+        ]
+      end
+
+    Enum.reverse(blank ++ outside, acc)
+  end
+
+  defp choice_errors(%Widget{type: "Slider", props: props}, path, _ctx, acc) do
+    %{value: value, min: min, max: max, step: step} = props
+    range_ok? = min < max
+
+    out =
+      if range_ok? and (value < min or value > max) do
+        [
+          %{
+            path: path,
+            field: :props,
+            reason: :out_of_range,
+            prop: :value,
+            message:
+              "a Slider's :value must be within :min..:max (#{min}..#{max}), " <>
+                "got: #{inspect(value)}"
+          }
+        ]
+      else
+        []
+      end
+
+    bad_range =
+      if range_ok? do
+        []
+      else
+        [
+          invalid_range_error(
+            path,
+            :max,
+            "a Slider's :max must be greater than its :min, got min #{inspect(min)} and " <>
+              "max #{inspect(max)}"
+          )
+        ]
+      end
+
+    bad_step =
+      if step > 0 do
+        []
+      else
+        [
+          invalid_range_error(
+            path,
+            :step,
+            "a Slider's :step must be greater than 0, got: #{inspect(step)}"
+          )
+        ]
+      end
+
+    Enum.reverse(out ++ bad_range ++ bad_step, acc)
+  end
+
+  defp choice_errors(%Widget{type: "DatePicker", props: props}, path, _ctx, acc) do
+    {value, value_errors} = parse_date(props.value, :value, path, true)
+    {min, min_errors} = parse_date(props[:min], :min, path, false)
+    {max, max_errors} = parse_date(props[:max], :max, path, false)
+
+    bad_range =
+      if min != nil and max != nil and Date.compare(min, max) == :gt do
+        [
+          invalid_range_error(
+            path,
+            :max,
+            "a DatePicker's :max must not be before its :min, got min #{props.min} and " <>
+              "max #{props.max}"
+          )
+        ]
+      else
+        []
+      end
+
+    out =
+      cond do
+        is_nil(value) or bad_range != [] ->
+          []
+
+        (min != nil and Date.compare(value, min) == :lt) or
+            (max != nil and Date.compare(value, max) == :gt) ->
+          [
+            %{
+              path: path,
+              field: :props,
+              reason: :out_of_range,
+              prop: :value,
+              message:
+                "a DatePicker's :value must be within :min..:max " <>
+                  "(#{props[:min] || "any"}..#{props[:max] || "any"}), got: #{props.value}"
+            }
+          ]
+
+        true ->
+          []
+      end
+
+    Enum.reverse(value_errors ++ min_errors ++ max_errors ++ bad_range ++ out, acc)
+  end
+
+  defp choice_errors(%Widget{type: "Dropdown"} = widget, path, _ctx, acc) do
+    %Widget{props: props, children: children} = widget
+
+    items =
+      for {%Widget{type: "DropdownItem"} = item, i} <- Enum.with_index(children),
+          do: {item, path ++ [i]}
+
+    unknown =
+      if is_binary(props[:value]) and
+           not Enum.any?(items, fn {item, _} -> item.props.value == props.value end) do
+        [
+          %{
+            path: path,
+            field: :props,
+            reason: :unknown_value,
+            prop: :value,
+            message:
+              "a Dropdown's :value must be the :value of one of its DropdownItem children, " <>
+                "got: #{inspect(props.value)}; add the item or change :value"
+          }
+        ]
+      else
+        []
+      end
+
+    empty =
+      if items == [] do
+        [
+          %{
+            path: path,
+            field: :children,
+            reason: :empty_dropdown,
+            message:
+              "a Dropdown needs at least one DropdownItem child to choose from; " <>
+                "add DropdownItem children"
+          }
+        ]
+      else
+        []
+      end
+
+    {child_errors, _seen} =
+      children
+      |> Enum.with_index()
+      |> Enum.reduce({[], %{}}, fn
+        {%Widget{type: "DropdownItem", props: %{value: value}}, i}, {errors, seen} ->
+          case seen do
+            %{^value => first_path} ->
+              error = %{
+                path: path ++ [i],
+                field: :props,
+                reason: :duplicate_item_value,
+                prop: :value,
+                first_path: first_path,
+                message:
+                  "two DropdownItems of one Dropdown have the :value #{inspect(value)}, so " <>
+                    "the server could not tell them apart; give each item its own :value"
+              }
+
+              {[error | errors], seen}
+
+            _new ->
+              {errors, Map.put(seen, value, path ++ [i])}
+          end
+
+        {child, i}, {errors, seen} ->
+          what = if is_binary(child), do: "text", else: "a #{child.type}"
+
+          error = %{
+            path: path ++ [i],
+            field: :children,
+            reason: :invalid_dropdown_child,
+            message:
+              "a Dropdown holds only DropdownItem children, got #{what}; " <>
+                "wrap each option in a DropdownItem"
+          }
+
+          {[error | errors], seen}
+      end)
+
+    child_errors ++ Enum.reverse(unknown ++ empty, acc)
+  end
+
+  defp choice_errors(_widget, _path, _ctx, acc), do: acc
+
+  defp invalid_range_error(path, prop, message) do
+    %{path: path, field: :props, reason: :invalid_range, prop: prop, message: message}
+  end
+
+  # A `DatePicker` date prop as a `Date`, or `nil` when it is absent, `""`
+  # (for `:value`) or not an ISO 8601 date, with its `:invalid_date` error.
+  defp parse_date(nil, _prop, _path, _blank_ok?), do: {nil, []}
+  defp parse_date("", _prop, _path, true), do: {nil, []}
+
+  defp parse_date(string, prop, path, _blank_ok?) do
+    case Date.from_iso8601(string) do
+      {:ok, date} ->
+        {date, []}
+
+      {:error, _reason} ->
+        error = %{
+          path: path,
+          field: :props,
+          reason: :invalid_date,
+          prop: prop,
+          message:
+            "a DatePicker's #{inspect(prop)} must be an ISO 8601 date such as " <>
+              "\"2026-12-30\"#{if prop == :value, do: " or \"\"", else: ""}, got: " <>
+              inspect(string)
+        }
+
+        {nil, [error]}
+    end
+  end
 
   # The noun of a button widget type in error messages, with its article.
   defp button_noun("Button"), do: "a Button"
@@ -2436,6 +2834,113 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     )
   end
 
+  # A `Slider` (docs/adr/R-027.md, D3): a native `<input type="range">`
+  # inside a `<label>`, then the visible value, which is `aria-hidden` so it
+  # is read once, through `aria-valuetext` or the native value. `min`,
+  # `max` and `step` come before `value`, so a patch sets the bounds first.
+  defp render_node(%Widget{type: "Slider", props: props} = widget, _keymap) do
+    shown = props[:value_text] || to_string(props.value)
+
+    input_attrs =
+      [
+        id: widget.id,
+        class: "lvn-slider__input",
+        type: "range",
+        name: choice_name(widget),
+        min: to_string(props.min),
+        max: to_string(props.max),
+        step: to_string(props.step),
+        value: to_string(props.value),
+        disabled: props.disabled,
+        "aria-valuetext": props[:value_text]
+      ] ++ input_event_attr(widget, :on_change, %{"lvn_widget" => widget.id})
+
+    choice_form(widget, "lvn-slider", [
+      ~s(<label class="lvn-slider"><span class="lvn-slider__label">),
+      escape(props.label),
+      "</span><input",
+      attrs(input_attrs),
+      ~s(><span class="lvn-slider__value" aria-hidden="true">),
+      escape(shown),
+      "</span></label>"
+    ])
+  end
+
+  # A `Dropdown` (docs/adr/R-027.md, D3): a native `<select>` inside a
+  # `<label>`, with one `<option>` per `DropdownItem` child. Without a
+  # `value`, a first disabled, selected `<option value="">` holds the
+  # placeholder, so the browser never shows an item the server has not
+  # chosen. A `DropdownItem` is rendered only here.
+  defp render_node(%Widget{type: "Dropdown", props: props} = widget, _keymap) do
+    select_attrs =
+      [
+        id: widget.id,
+        class: "lvn-dropdown__select",
+        name: choice_name(widget),
+        disabled: props.disabled
+      ] ++ input_event_attr(widget, :on_change, %{"lvn_widget" => widget.id})
+
+    placeholder =
+      if is_nil(props[:value]) do
+        [
+          "<option",
+          attrs(value: "", disabled: true, selected: true),
+          ">",
+          escape(props[:placeholder] || ""),
+          "</option>"
+        ]
+      else
+        []
+      end
+
+    options =
+      for %Widget{type: "DropdownItem", props: item} = option <- widget.children do
+        option_attrs = [
+          id: option.id,
+          value: item.value,
+          selected: item.value == props[:value],
+          disabled: item.disabled
+        ]
+
+        ["<option", attrs(option_attrs), ">", escape(item.label), "</option>"]
+      end
+
+    choice_form(widget, "lvn-dropdown", [
+      ~s(<label class="lvn-dropdown"><span class="lvn-dropdown__label">),
+      escape(props.label),
+      "</span><select",
+      attrs(select_attrs),
+      ">",
+      placeholder,
+      options,
+      "</select></label>"
+    ])
+  end
+
+  # A `DatePicker` (docs/adr/R-027.md, D3): a native `<input type="date">`
+  # inside a `<label>`. `value` is always written, `""` for no date.
+  defp render_node(%Widget{type: "DatePicker", props: props} = widget, _keymap) do
+    input_attrs =
+      [
+        id: widget.id,
+        class: "lvn-date-picker__input",
+        type: "date",
+        name: choice_name(widget),
+        min: props[:min],
+        max: props[:max],
+        value: props.value,
+        disabled: props.disabled
+      ] ++ input_event_attr(widget, :on_change, %{"lvn_widget" => widget.id})
+
+    choice_form(widget, "lvn-date-picker", [
+      ~s(<label class="lvn-date-picker"><span class="lvn-date-picker__label">),
+      escape(props.label),
+      "</span><input",
+      attrs(input_attrs),
+      "></label>"
+    ])
+  end
+
   defp render_node(%Widget{type: "Container", props: props} = widget, keymap) do
     class =
       case props[:color] do
@@ -2796,6 +3301,23 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
       _unbound_or_disabled ->
         []
+    end
+  end
+
+  # The form field name of a choice input: `"value"` inside its form, so
+  # the chosen value arrives as the form field `value`, else none.
+  defp choice_name(%Widget{events: events}), do: if(map_size(events) > 0, do: "value")
+
+  # A choice input (docs/adr/R-027.md, D3) that binds an event sits in a
+  # `<form class="<class>__form">`, because `phx-change` needs a form. The
+  # form gets `phx-submit="[]"`, an empty JS command, so Enter never
+  # reloads the page; a disabled input's form gets no `phx-*` at all.
+  defp choice_form(%Widget{events: events, props: props}, class, field) do
+    if map_size(events) > 0 do
+      submit = if props.disabled, do: [], else: ["phx-submit": "[]"]
+      ["<form", attrs([{:class, "#{class}__form"} | submit]), ">", field, "</form>"]
+    else
+      field
     end
   end
 

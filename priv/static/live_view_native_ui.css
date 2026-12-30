@@ -364,6 +364,138 @@
 }
 
 /*
+ * choice inputs (R-027, docs/adr/R-027.md). A native range, select and
+ * date input, each in a <label> like the R-026 inputs, with the same
+ * tokens: labels and the slider value in --lvn-color-text, the select and
+ * date text in --lvn-base-text on --lvn-color-background, 2px borders in
+ * --lvn-color-border (1.4.3, 1.4.11). Sizes are rem and em only: the 2px
+ * borders and outlines are the only px, and there is no fixed height
+ * (1.4.4, 1.4.10). Disabled controls get dashes, never opacity (1.4.1).
+ */
+.lvn-slider__form {
+  margin: 0;
+  max-width: 100%;
+}
+
+.lvn-dropdown__form {
+  margin: 0;
+  max-width: 100%;
+}
+
+.lvn-date-picker__form {
+  margin: 0;
+  max-width: 100%;
+}
+
+.lvn-slider {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.25em;
+  max-width: 100%;
+  color: var(--lvn-color-text);
+  overflow-wrap: anywhere;
+}
+
+.lvn-dropdown {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.25em;
+  max-width: 100%;
+  color: var(--lvn-color-text);
+  overflow-wrap: anywhere;
+}
+
+.lvn-date-picker {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.25em;
+  max-width: 100%;
+  color: var(--lvn-color-text);
+  overflow-wrap: anywhere;
+}
+
+.lvn-slider__label {
+  font-weight: 500;
+}
+
+.lvn-dropdown__label {
+  font-weight: 500;
+}
+
+.lvn-date-picker__label {
+  font-weight: 500;
+}
+
+.lvn-slider__input {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--lvn-button-quiet, var(--lvn-color-primary));
+}
+
+.lvn-slider__value {
+  font-variant-numeric: tabular-nums;
+}
+
+.lvn-dropdown__select {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 2.75em;
+  padding: 0.5em 0.75em;
+  font: inherit;
+  color: var(--lvn-base-text);
+  background-color: var(--lvn-color-background);
+  border: 2px solid var(--lvn-color-border);
+  border-radius: 0.25rem;
+}
+
+.lvn-date-picker__input {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 2.75em;
+  padding: 0.5em 0.75em;
+  font: inherit;
+  color: var(--lvn-base-text);
+  background-color: var(--lvn-color-background);
+  border: 2px solid var(--lvn-color-border);
+  border-radius: 0.25rem;
+}
+
+.lvn-slider__input:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}
+
+.lvn-dropdown__select:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}
+
+.lvn-date-picker__input:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}
+
+.lvn-slider__input:disabled {
+  outline: 2px dashed var(--lvn-button-quiet, var(--lvn-color-border));
+  outline-offset: 2px;
+  cursor: not-allowed;
+}
+
+.lvn-dropdown__select:disabled {
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+.lvn-date-picker__input:disabled {
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+/*
  * Box layout (docs/adr/R-020.md). Sizes come from custom properties in rem,
  * so they follow the text size (1.4.4). `--lvn-height` is a minimum height,
  * never a fixed one, so content is never clipped. Boxes never grow wider

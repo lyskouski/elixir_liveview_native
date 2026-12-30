@@ -495,6 +495,52 @@ describe("handleKeydown with input widgets (R-026)", () => {
   })
 })
 
+describe("handleKeydown with choice inputs (R-027)", () => {
+  // The controls as HTMLRenderer renders them (docs/adr/R-027.md, D3).
+  const select = () => element("select", {id: "size", class: "lvn-dropdown__select", name: "value"})
+  const date = () =>
+    element("input", {id: "start", class: "lvn-date-picker__input", name: "value"}, {type: "date"})
+  const range = () =>
+    element("input", {id: "volume", class: "lvn-slider__input", name: "value"}, {type: "range"})
+
+  test("a <select> and a date input are typing targets; a range input is not", () => {
+    assert.equal(isTypingTarget(select()), true)
+    assert.equal(isTypingTarget(date()), true)
+    assert.equal(isTypingTarget(range()), false)
+    assert.equal(ownsEditingKeys(range()), true)
+  })
+
+  for (const [name, target] of [["select", select], ["date input", date]]) {
+    test(`a single-character hotkey is ignored while a ${name} has focus`, () => {
+      const control = target()
+      const h = hook(root(button("go", "K"), control))
+      const event = keydown({key: "k", code: "KeyK", target: control})
+      handleKeydown(h, event)
+      assert.deepEqual(h.pushed, [])
+      assert.equal(event.prevented, 0)
+    })
+  }
+
+  for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]) {
+    test(`${key} stays with a focused range input even when it is a hotkey`, () => {
+      const control = range()
+      const h = hook(root(button("go", key), control))
+      const event = keydown({key, code: key, target: control})
+      handleKeydown(h, event)
+      assert.deepEqual(h.pushed, [])
+      assert.equal(event.prevented, 0)
+    })
+  }
+
+  test("the same single-character hotkey still fires when a button has focus", () => {
+    const h = hook(root(button("go", "K"), select(), date(), range()))
+    const event = keydown({key: "k", code: "KeyK", target: element("button")})
+    handleKeydown(h, event)
+    assert.equal(h.pushed.length, 1)
+    assert.equal(event.prevented, 1)
+  })
+})
+
 describe("LvnHotkeys", () => {
   test("Hooks exposes LvnHotkeys", () => {
     assert.equal(typeof Hooks.LvnHotkeys.mounted, "function")
