@@ -60,8 +60,8 @@ defmodule LiveViewNative.UI.Test do
       accessibility checks need the state's `:defs`. A renderer state has
       no app, so the hotkey checks run only with the `keymap:` option (a
       `%LiveViewNative.UI.Action.Keymap{}` or `nil`, the default). A
-      renderer state has no app to receive events, so `tap/2` and
-      `enter_text/3` raise `ArgumentError`.
+      renderer state has no app to receive events, so `tap/2`,
+      `enter_text/3`, `toggle/2` and `submit_text/2` raise `ArgumentError`.
 
   Any other value raises `ArgumentError`.
 
@@ -73,7 +73,13 @@ defmodule LiveViewNative.UI.Test do
       (WCAG 2.1.1).
     * `select_item/3` clicks the native `<button>` of one `ListView` item
       the same way, and sends the item's `id` as the value.
-    * `tap/2` and `enter_text/3` refuse a widget whose declared `disabled`
+    * `toggle/2` clicks a native checkbox, switch or radio, for which a
+      browser fires the same `click` on Space and on arrow-key selection.
+      `enter_text/3` types into a core `TextField` through its rendered
+      `phx-change`, and `submit_text/2` submits its rendered form, as Enter
+      does (`docs/adr/R-026.md`).
+    * `tap/2`, `enter_text/3`, `toggle/2` and `submit_text/2` refuse a
+      widget whose declared `disabled`
       state is `true` and fail with a message that says "disabled". A
       screen reader announces such a control as unavailable, and the server
       ignores events from it (WCAG 4.1.2).
@@ -420,11 +426,16 @@ defmodule LiveViewNative.UI.Test do
   when no widget has `id`, when the widget does not declare and bind
   `:on_change` with `value: :string`, or when it is disabled.
 
-  Otherwise it sends the widget event wire format (`"lvn_widget"`,
+  Otherwise, for a widget the app defines with a core module (one of
+  `LiveViewNative.UI.Widgets.core/0`, such as
+  `LiveViewNative.UI.Widgets.TextField`), it types `text` into the
+  rendered input with `Phoenix.LiveViewTest.render_change/2`, so the
+  rendered `phx-change` wiring is exercised (`docs/adr/R-026.md`). For any
+  other widget it sends the widget event wire format (`"lvn_widget"`,
   `"lvn_event" => "on_change"`, `"value" => text`) to the bound handler
-  with `Phoenix.LiveViewTest.render_hook/3`, so `handle_event/3` receives
-  `%LiveViewNative.UI.Event{event: :on_change, value: text}`. Returns
-  `view`, or the redirect tuple as `tap/2` does.
+  with `Phoenix.LiveViewTest.render_hook/3`. Either way `handle_event/3`
+  receives `%LiveViewNative.UI.Event{event: :on_change, value: text}`.
+  Returns `view`, or the redirect tuple as `tap/2` does.
   """
   @spec enter_text(%Phoenix.LiveViewTest.View{}, String.t(), String.t()) ::
           %Phoenix.LiveViewTest.View{} | redirect()
@@ -450,8 +461,108 @@ defmodule LiveViewNative.UI.Test do
       fail!("enter_text/3: widget #{inspect(id)} is disabled")
     end
 
+    if core_definition?(module, widget.type) do
+      view
+      |> Phoenix.LiveViewTest.element(~s([id="#{escape(id)}"]))
+      |> Phoenix.LiveViewTest.render_change(%{"value" => text})
+      |> result(view)
+    else
+      view
+      |> Phoenix.LiveViewTest.render_hook(widget.events.on_change, __change_params__(id, text))
+      |> result(view)
+    end
+  end
+
+  @doc """
+  Toggles the checkbox or switch with `id`, or chooses the radio with
+  `id`, the way a click, Space or an arrow key in a radio group would.
+
+  Raises `ExUnit.AssertionError`, without sending anything, when no widget
+  has `id`, when the widget's declared role is not `:checkbox`, `:switch`
+  or `:radio`, when the definition does not declare `:on_change` or the
+  tree does not bind it, or when the widget is disabled.
+
+  Otherwise it clicks the rendered element with the widget's `id` with
+  `Phoenix.LiveViewTest.render_click/1`, which runs the rendered wiring, so
+  `handle_event/3` receives the same `%LiveViewNative.UI.Event{}` as a real
+  click: `value: true` or `false` (the new state) for a checkbox or switch,
+  the radio's own `value` for a radio. See `docs/adr/R-026.md`. Returns
+  `view`, or the redirect tuple as `tap/2` does.
+
+  Raises `ArgumentError` for a target that is not a UI App view.
+
+      view
+      |> toggle("terms")
+      |> assert_widget(id: "terms", state: [checked: true])
+  """
+  @spec toggle(%Phoenix.LiveViewTest.View{}, String.t()) ::
+          %Phoenix.LiveViewTest.View{} | redirect()
+  def toggle(view, id) do
+    {view, module, tree} = view_target!(view, "toggle/2")
+    widget = fetch_widget!(tree, id, "toggle/2")
+    definition = definition(module, widget.type)
+
+    unless role(definition) in [:checkbox, :switch, :radio] do
+      fail!("toggle/2: widget #{inspect(id)} (#{widget.type}) is not a checkbox, switch or radio")
+    end
+
+    unless bound?(widget, definition, :on_change) do
+      fail!("toggle/2: widget #{inspect(id)} (#{widget.type}) has no bound on_change")
+    end
+
+    if disabled?(widget, definition) do
+      fail!("toggle/2: widget #{inspect(id)} is disabled")
+    end
+
     view
-    |> Phoenix.LiveViewTest.render_hook(widget.events.on_change, __change_params__(id, text))
+    |> Phoenix.LiveViewTest.element(~s([id="#{escape(id)}"]))
+    |> Phoenix.LiveViewTest.render_click()
+    |> result(view)
+  end
+
+  @doc """
+  Presses Enter in the text field with `id`, the way a user submits it.
+
+  Raises `ExUnit.AssertionError`, without sending anything, when no widget
+  has `id`, when the widget's declared role is not `:textbox`, when the
+  definition does not declare `:on_submit` or the tree does not bind it, or
+  when the widget is disabled.
+
+  Otherwise it submits the rendered form that holds the field with
+  `Phoenix.LiveViewTest.render_submit/1`, so the rendered `phx-submit`
+  wiring is exercised and `handle_event/3` receives
+  `%LiveViewNative.UI.Event{event: :on_submit, value: text}`, where `text`
+  is the field's current `value`. See `docs/adr/R-026.md`. Returns `view`,
+  or the redirect tuple as `tap/2` does.
+
+  Raises `ArgumentError` for a target that is not a UI App view.
+
+      view
+      |> enter_text("name", "Ann")
+      |> submit_text("name")
+  """
+  @spec submit_text(%Phoenix.LiveViewTest.View{}, String.t()) ::
+          %Phoenix.LiveViewTest.View{} | redirect()
+  def submit_text(view, id) do
+    {view, module, tree} = view_target!(view, "submit_text/2")
+    widget = fetch_widget!(tree, id, "submit_text/2")
+    definition = definition(module, widget.type)
+
+    unless role(definition) == :textbox do
+      fail!("submit_text/2: widget #{inspect(id)} (#{widget.type}) is not a text field")
+    end
+
+    unless bound?(widget, definition, :on_submit) do
+      fail!("submit_text/2: widget #{inspect(id)} (#{widget.type}) has no bound on_submit")
+    end
+
+    if disabled?(widget, definition) do
+      fail!("submit_text/2: widget #{inspect(id)} is disabled")
+    end
+
+    view
+    |> Phoenix.LiveViewTest.element(~s{form:has([id="#{escape(id)}"])})
+    |> Phoenix.LiveViewTest.render_submit()
     |> result(view)
   end
 
@@ -710,6 +821,21 @@ defmodule LiveViewNative.UI.Test do
   end
 
   defp bound?(_widget, _definition, _event), do: false
+
+  defp role(%{accessibility: %{role: role}}), do: role
+  defp role(_definition), do: nil
+
+  # Whether the app defines `type` with a core module, whose HTML output
+  # (and so its rendered wiring) is known (docs/adr/R-026.md, D8). An app
+  # may define its own module for a core type name.
+  defp core_definition?(module, type) do
+    %{widgets: widgets} = module.__lvn_ui_app__()
+
+    case Enum.find(widgets, &(&1.__widget_def__().type == type)) do
+      nil -> false
+      widget_module -> widget_module in LiveViewNative.UI.Widgets.core()
+    end
+  end
 
   # The same rule as `LiveViewNative.UI.Event.decode/3`: the prop named by
   # the declared `disabled` accessibility state, or its default, is `true`.

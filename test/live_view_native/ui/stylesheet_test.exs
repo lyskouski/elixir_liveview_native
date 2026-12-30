@@ -931,7 +931,9 @@ defmodule LiveViewNative.UI.StylesheetTest do
       ~r/(?:^|\n)([^{}\n@][^{}]*?)\s*\{([^{}]*)\}/
       |> Regex.scan(strip_comments(css), capture: :all_but_first)
       |> Enum.filter(fn [selector, _body] ->
-        selector =~ ~r/\.lvn-(text|rich-text|span|image|icon)\b/
+        # `lvn-text-field*` is an input (R-026), tested in "inputs (R-026)".
+        selector =~ ~r/\.lvn-(text|rich-text|span|image|icon)\b/ and
+          not (selector =~ ~r/\.lvn-text-field/)
       end)
       |> Enum.map(fn [selector, body] -> {String.trim(selector), body} end)
     end
@@ -1255,6 +1257,175 @@ defmodule LiveViewNative.UI.StylesheetTest do
       assert {"max-width", "100%"} in shared
       assert {"border-width", "2px"} in shared
       assert {"overflow-wrap", "anywhere"} in shared
+    end
+  end
+
+  describe "inputs (R-026)" do
+    alias LiveViewNative.UI.Contrast
+
+    @input_rules ~w(.lvn-text-field__form .lvn-text-field .lvn-text-field__label
+                    .lvn-text-field__input .lvn-text-field__input::placeholder
+                    .lvn-text-field__input:focus-visible .lvn-text-field__input:disabled
+                    .lvn-checkbox .lvn-checkbox__input .lvn-checkbox__input:focus-visible
+                    .lvn-checkbox__input:disabled .lvn-radio .lvn-radio__input
+                    .lvn-radio__input:focus-visible .lvn-radio__input:disabled .lvn-switch
+                    .lvn-switch__input .lvn-switch__input:checked
+                    .lvn-switch__input:focus-visible .lvn-switch__input:disabled)
+    @input_controls ~w(.lvn-text-field__input .lvn-checkbox__input .lvn-radio__input
+                       .lvn-switch__input)
+
+    test "every rule exists as a top-level rule, in a commented block", %{css: css} do
+      for selector <- @input_rules do
+        assert rule(css, selector) != nil, selector
+      end
+
+      assert css =~ ~r/Inputs \(R-026, docs\/adr\/R-026\.md\)/
+    end
+
+    test "each control has a 2px solid --lvn-color-focus outline on :focus-visible (2.4.7)",
+         %{css: css} do
+      for control <- @input_controls do
+        decls = declarations(rule(css, control <> ":focus-visible"))
+        assert {"outline", "2px solid var(--lvn-color-focus)"} in decls, control
+        assert {"outline-offset", "2px"} in decls, control
+      end
+
+      c = Contrast.colors(css)
+      assert Contrast.ratio(c["--lvn-color-focus"], c["--lvn-color-background"]) >= 3.0
+      assert Contrast.ratio(c["--lvn-color-focus"], c["--lvn-color-surface"]) >= 3.0
+      # Inside a :primary box the ring is on-primary.
+      assert Contrast.ratio(c["--lvn-color-on-primary"], c["--lvn-color-primary"]) >= 3.0
+    end
+
+    test "disabled inputs are dashed, never faded (1.4.1)", %{css: css} do
+      for selector <- [".lvn-text-field__input:disabled", ".lvn-switch__input:disabled"] do
+        assert {"border-style", "dashed"} in declarations(rule(css, selector)), selector
+      end
+
+      for selector <- [".lvn-checkbox__input:disabled", ".lvn-radio__input:disabled"] do
+        assert {"outline", "2px dashed var(--lvn-button-quiet, var(--lvn-color-border))"} in declarations(
+                 rule(css, selector)
+               ),
+               selector
+      end
+
+      for selector <- @input_rules, selector != ".lvn-text-field__input::placeholder" do
+        refute rule(css, selector) =~ "opacity", selector
+      end
+    end
+
+    test "checkboxes and radios keep the native mark; the switch moves its thumb (1.4.1)",
+         %{css: css} do
+      for selector <- [".lvn-checkbox__input", ".lvn-radio__input"] do
+        decls = declarations(rule(css, selector))
+        refute Enum.any?(decls, &match?({"appearance", _}, &1)), selector
+        assert {"accent-color", "var(--lvn-button-quiet, var(--lvn-color-primary))"} in decls
+      end
+
+      off = declarations(rule(css, ".lvn-switch__input"))
+      on = declarations(rule(css, ".lvn-switch__input:checked"))
+      assert {"appearance", "none"} in off
+      assert {"background-position", "left center"} in off
+      assert {"background-position", "right center"} in on
+      assert {"background-color", "var(--lvn-color-primary)"} in on
+
+      # With author colors dropped, the native control comes back.
+      assert media(css, "(forced-colors: active)") =~
+               ~r/\.lvn-switch__input\s*\{\s*appearance:\s*auto;/
+    end
+
+    test "text field colors: base text on the background fill, placeholder in the border color",
+         %{css: css} do
+      field = declarations(rule(css, ".lvn-text-field__input"))
+      assert {"color", "var(--lvn-base-text)"} in field
+      assert {"background-color", "var(--lvn-color-background)"} in field
+      assert {"border", "2px solid var(--lvn-color-border)"} in field
+
+      placeholder = declarations(rule(css, ".lvn-text-field__input::placeholder"))
+      assert {"color", "var(--lvn-color-border)"} in placeholder
+      assert {"opacity", "1"} in placeholder
+
+      for selector <- [".lvn-text-field", ".lvn-checkbox", ".lvn-switch", ".lvn-radio"] do
+        assert {"color", "var(--lvn-color-text)"} in declarations(rule(css, selector)), selector
+      end
+    end
+
+    test "label and entered text reach 4.5:1 on background and surface (1.4.3)", %{css: css} do
+      c = Contrast.colors(css)
+
+      for bg <- ["--lvn-color-background", "--lvn-color-surface"] do
+        assert Contrast.ratio(c["--lvn-color-text"], c[bg]) >= 4.5, bg
+      end
+
+      # Entered text and placeholder sit on the field's own background fill.
+      assert Contrast.ratio(c["--lvn-color-text"], c["--lvn-color-background"]) >= 4.5
+      assert Contrast.ratio(c["--lvn-color-border"], c["--lvn-color-background"]) >= 4.5
+
+      # On a surface (or any color container) the field keeps its own
+      # --lvn-color-background fill, because no container redefines that
+      # token, so the placeholder and the entered text never sit on the
+      # surface color itself.
+      for container <- ~w(.lvn-container--background .lvn-container--surface
+                          .lvn-container--primary) do
+        refute Enum.any?(
+                 declarations(rule(css, container)),
+                 &match?({"--lvn-color-background", _}, &1)
+               ),
+               container
+      end
+
+      # Labels inside a :primary box.
+      assert Contrast.ratio(c["--lvn-color-on-primary"], c["--lvn-color-primary"]) >= 4.5
+    end
+
+    test "boundaries, marks and the switch reach 3:1 (1.4.11)", %{css: css} do
+      c = Contrast.colors(css)
+
+      for {fg, bg, what} <- [
+            {"--lvn-color-border", "--lvn-color-background",
+             "field border, switch track and thumb off"},
+            {"--lvn-color-border", "--lvn-color-surface", "field border on surface"},
+            {"--lvn-color-background", "--lvn-color-primary", "white field fill in :primary"},
+            {"--lvn-color-primary", "--lvn-color-background", "checked fill, switch track on"},
+            {"--lvn-color-primary", "--lvn-color-surface", "checked fill on surface"},
+            {"--lvn-color-on-primary", "--lvn-color-primary", "mark and switch thumb on its fill"}
+          ] do
+        assert Contrast.ratio(c[fg], c[bg]) >= 3.0, what
+      end
+
+      # No new color token.
+      assert c |> Map.keys() |> Enum.sort() ==
+               Enum.sort(~w(--lvn-color-text --lvn-color-background --lvn-color-primary
+                            --lvn-color-on-primary --lvn-color-border --lvn-color-focus
+                            --lvn-color-surface))
+    end
+
+    test "sizes are rem, em or %, no px but 2px borders and outlines, no fixed height (1.4.4, 1.4.10)",
+         %{css: css} do
+      for selector <- @input_rules do
+        body = rule(css, selector)
+        without_2px = Regex.replace(~r/\b2px\b/, body, "")
+        refute without_2px =~ ~r/\d\s*px\b/, selector
+        refute body =~ ~r/(^|[\s;])height\s*:/, selector
+        refute body =~ ~r/overflow\s*:/, selector
+        refute body =~ ~r/z-index/, selector
+        refute body =~ ~r/(^|[\s;])order\s*:/, selector
+
+        for {name, value} <- declarations(body), value =~ "2px" do
+          assert name in ["border", "outline", "outline-offset"], "#{selector} #{name}"
+        end
+      end
+
+      field = declarations(rule(css, ".lvn-text-field__input"))
+      assert {"max-width", "100%"} in field
+      assert {"min-width", "0"} in field
+      assert {"min-height", "2.75em"} in field
+
+      for selector <- [".lvn-text-field", ".lvn-checkbox", ".lvn-switch", ".lvn-radio"] do
+        decls = declarations(rule(css, selector))
+        assert {"max-width", "100%"} in decls, selector
+        assert {"overflow-wrap", "anywhere"} in decls, selector
+      end
     end
   end
 end

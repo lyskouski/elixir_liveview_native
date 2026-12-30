@@ -19,7 +19,8 @@
 // It moves focus at once and never waits for an animation, so it works the
 // same with `prefers-reduced-motion`.
 //
-// LvnHotkeys: the server renders `aria-keyshortcuts` on every button widget bound to an action.
+// LvnHotkeys: the server renders `aria-keyshortcuts` on every widget bound to an action
+// (buttons, checkboxes, switches, radios).
 // On each key press the hook builds the WAI-ARIA string of the key, finds the
 // first enabled element in its root whose `aria-keyshortcuts` holds it, and
 // pushes the same message a click on that element sends, plus `lvn_hotkey`.
@@ -198,12 +199,44 @@ export function handleKeydown(hook, event) {
   if (isEditingKey(aria) && ownsEditingKeys(event.target)) return
   const el = findTarget(hook.el, aria)
   if (el === null) return
+  const message = pushFromAttribute(el, aria)
+  if (message === null) return
   event.preventDefault()
-  hook.pushEvent(el.getAttribute("phx-click"), {
-    lvn_widget: el.getAttribute("phx-value-lvn_widget"),
-    lvn_event: "on_press",
-    lvn_hotkey: aria
-  })
+  hook.pushEvent(message.event, message.payload)
+}
+
+/**
+ * Returns `{event, payload}`, the message a click on `el` sends plus
+ * `lvn_hotkey: aria`, or `null` when it can't be read. A `phx-click` that
+ * starts with `[` is a LiveView JS command (checkboxes, switches and radios,
+ * docs/adr/R-026.md): its first `push` gives the event and the payload. Any
+ * other `phx-click` is a button's handler, sent with `on_press`.
+ */
+export function pushFromAttribute(el, aria) {
+  if (!el || typeof el.getAttribute !== "function") return null
+  const click = el.getAttribute("phx-click")
+  if (typeof click !== "string" || click === "") return null
+  if (!click.trimStart().startsWith("[")) {
+    return {
+      event: click,
+      payload: {
+        lvn_widget: el.getAttribute("phx-value-lvn_widget"),
+        lvn_event: "on_press",
+        lvn_hotkey: aria
+      }
+    }
+  }
+  let commands
+  try {
+    commands = JSON.parse(click)
+  } catch (_error) {
+    return null
+  }
+  if (!Array.isArray(commands)) return null
+  const push = commands.find((c) => Array.isArray(c) && c[0] === "push" && c[1])
+  if (!push || typeof push[1].event !== "string") return null
+  const value = push[1].value && typeof push[1].value === "object" ? push[1].value : {}
+  return {event: push[1].event, payload: {...value, lvn_hotkey: aria}}
 }
 
 export const LvnHotkeys = {

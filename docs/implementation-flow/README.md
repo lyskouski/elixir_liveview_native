@@ -24,6 +24,7 @@
 - [R-093: `Adaptive` and `SafeArea`, one screen for phone, tablet and desktop sizes](R-093.md)
 - [R-024: text styles, `RichText` and `Span`, `Image` and `Icon` with bundled icons](R-024.md)
 - [R-025: `ElevatedButton`, `TextButton`, `OutlinedButton`, `IconButton` and `FloatingActionButton`](R-025.md)
+- [R-026: `TextField`, `Checkbox`, `Switch` and `Radio` input widgets with event tests](R-026.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
 - [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)

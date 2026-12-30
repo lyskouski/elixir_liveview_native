@@ -53,6 +53,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `OutlinedButton` | `<button class="lvn-button lvn-button--outlined" type="button">label</button>` | as `Button` |
   | `IconButton` | `<button class="lvn-button lvn-button--icon" type="button" aria-label="<label>"><svg class="lvn-icon" viewBox="0 0 24 24" focusable="false" aria-hidden="true">…glyph…</svg></button>` | `disabled` and `action` as `Button`, the hint after the `<svg>`; no `width` |
   | `FloatingActionButton` | `<button class="lvn-button lvn-button--fab" type="button" aria-label="<label>"><svg …aria-hidden="true">…glyph…</svg></button>` | `extended: true` → class `lvn-button--fab lvn-button--fab-extended`, no `aria-label`, content `<svg …aria-hidden="true">…</svg>label`; `disabled` and `action` as `Button` |
+  | `TextField` | `<label class="lvn-text-field"><span class="lvn-text-field__label">label</span><input id="<id>" class="lvn-text-field__input" type="text" value="<value>"></label>` | `obscure: true` → `type="password"`; `placeholder: p` → `placeholder="<p>"`; `disabled: true` → `disabled`; any bound event → the `<label>` inside `<form class="lvn-text-field__form" phx-submit="…">` and `name="value"` on the input; bound `on_change` → `phx-change` on the input |
+  | `Checkbox` | `<label class="lvn-checkbox"><input id="<id>" class="lvn-checkbox__input" type="checkbox">label</label>` | `checked: true` → `checked`; `disabled: true` → `disabled`; bound `on_change` → `phx-click`; `action` as `Button`, the hint after the label |
+  | `Switch` | `<label class="lvn-switch"><input id="<id>" class="lvn-switch__input" type="checkbox" role="switch">label</label>` | as `Checkbox` |
+  | `Radio` | `<label class="lvn-radio"><input id="<id>" class="lvn-radio__input" type="radio" name="<group>" value="<value>">label</label>` | as `Checkbox` |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-button--elevated`,
@@ -86,7 +90,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-text--align-end`, `lvn-text--align-justify`, `lvn-rich-text`,
   `lvn-span`, `lvn-span--monospace`, `lvn-image`, `lvn-image--contain`,
   `lvn-image--cover`, `lvn-image--fill`, `lvn-image--none`,
-  `lvn-image--scale-down` and `lvn-icon`. Body text has no style class of
+  `lvn-image--scale-down`, `lvn-icon`, `lvn-text-field`,
+  `lvn-text-field__form`, `lvn-text-field__label`, `lvn-text-field__input`,
+  `lvn-checkbox`, `lvn-checkbox__input`, `lvn-switch`, `lvn-switch__input`,
+  `lvn-radio` and `lvn-radio__input`. Body text has no style class of
   its own: `.lvn-text` and `.lvn-rich-text` carry the `:body` size.
 
   Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
@@ -104,8 +111,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `--lvn-base-focus`, `--lvn-button-quiet` and
   `--lvn-safe-inset-top|right|bottom|left` are internal. See
   `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
-  `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md` and
-  `docs/adr/R-025.md`.
+  `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md`,
+  `docs/adr/R-025.md` and `docs/adr/R-026.md`.
 
   ### Screen transitions
 
@@ -133,13 +140,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `prefers-reduced-motion: reduce`.
 
     * **Attributes** come in a fixed order, `id`, `class`, `src`, `alt`,
-      `viewBox`, `focusable`, `type`, `role`,
-      `aria-label`, `tabindex`, `value`, `disabled`, `aria-hidden`,
+      `viewBox`, `focusable`, `type`, `role`, `name`,
+      `aria-label`, `tabindex`, `value`, `placeholder`, `checked`,
+      `disabled`, `aria-hidden`,
       `style`, `data-lvn-width`, `data-lvn-input`, `aria-keyshortcuts`,
-      `phx-update`, `phx-click`,
+      `phx-update`, `phx-click`, `phx-change`, `phx-submit`,
       `phx-value-lvn_widget`, `phx-value-lvn_event`, each only when
       present. Values are
-      double-quoted. `disabled` is written as the bare word.
+      double-quoted. `checked` and `disabled` are written as the bare word.
     * **`id`:** a widget's non-nil `id` becomes the `id` attribute, without a
       prefix. Unkeyed widgets get no `id`.
     * **Text nodes** are emitted exactly as given, untrimmed. No whitespace
@@ -170,6 +178,35 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `<button class="lvn-list-view__select">` with the same three
       attributes, naming the list, plus `value="<item id>"`, which the
       browser sends as the event's value (`docs/adr/R-022.md`).
+    * **Input events** (`docs/adr/R-026.md`). The input widgets carry the
+      same wire format inside a LiveView JS `push` command,
+      `[["push",{"event":"<handler>","value":{"lvn_event":…,"lvn_widget":…,"value":…}}]]`,
+      because LiveView form events take `phx-value-*` from the form only
+      and drop the value of an unchecked checkbox. A `Checkbox` or
+      `Switch` gets it in `phx-click` with the new state (`"true"` when
+      unchecked, `"false"` when checked) as `value`; a `Radio` gets it in
+      `phx-click` with its own `value` (choosing a checked radio sends it
+      again). A `TextField` with a bound event is wrapped in a `<form>`:
+      `on_change` is `phx-change` on the input and `on_submit` is
+      `phx-submit` on the form, and the text arrives as the form field
+      `value`. A form without a bound `on_submit` gets `phx-submit="[]"`, so
+      Enter does nothing instead of reloading the page. A disabled input
+      gets no `phx-*` attribute, also not on its form. No key, mouse-down,
+      pointer or touch binding and no `tabindex` is added: the native
+      inputs fire `click` for Space and arrow keys, and `input` and
+      `submit` for typing and Enter.
+    * **Input widgets** are `TextField`, `Checkbox`, `Switch` and `Radio`.
+      Each must have a non-blank `label` (`:blank_label`), which is its
+      visible label and its accessible name, and no children
+      (`:children_not_allowed`), checked right after the `Button` checks.
+      Inside an item of a `ListView` that binds `on_select` each is
+      `:nested_interactive`, bound or not. `Checkbox`, `Switch` and `Radio`
+      accept `action` like a `Button`, with `:action_without_on_change`
+      instead of `:action_without_on_press`; `:duplicate_action` is shared
+      with the buttons. Two `Radio` widgets of one `group` that are both
+      `checked: true` give `:duplicate_checked_radio` (with `first_path`)
+      for the later one, right after the `action` checks; one checked
+      radio per group is allowed in each layout of an `Adaptive`.
     * **A widget with events must have an `id`,** because events find their
       widget by id. A widget with a non-empty `events` map and `id: nil` is
       rejected with `:missing_id`.
@@ -297,9 +334,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `Padding`, `Center`, `Align`, `SizedBox`, `Expanded` and `Flexible`,
       and the stack layout widgets `Stack`, `Positioned` and `Wrap`, are
       `<div>` with no role of their own, so their children are read as
-      without them. No `role` and no `aria-label` attribute is emitted,
-      with exactly five exceptions (`docs/adr/R-022.md`,
-      `docs/adr/R-023.md`, `docs/adr/R-024.md`, `docs/adr/R-025.md`): an
+      without them. The input widgets are native `<input>` elements in a
+      `<label>` (see "Inputs" below). No `role` and no `aria-label`
+      attribute is emitted, with exactly six exceptions (`docs/adr/R-022.md`,
+      `docs/adr/R-023.md`, `docs/adr/R-024.md`, `docs/adr/R-025.md`,
+      `docs/adr/R-026.md`): a `Switch` is
+      `<input type="checkbox" role="switch">`, because HTML has no native
+      switch and screen readers then say on/off instead of checked/not
+      checked; an
       `IconButton` and a `FloatingActionButton` that is not extended are a
       `<button aria-label="<label>">` whose glyph `<svg>` is
       `aria-hidden="true"`, because they show no text, so the icon is never
@@ -324,6 +366,16 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       selectable item is a native `<button>` named by its text; no
       `aria-selected` is emitted, because selecting is a one-off action,
       not a state the list keeps.
+    * **Inputs (1.3.1, 2.1.1, 2.4.3, 2.5.3, 3.3.2, 4.1.2;
+      `docs/adr/R-026.md`).** `TextField`, `Checkbox`, `Switch` and `Radio`
+      are native `<input>` elements inside a `<label>` whose text is
+      exactly `label`, so the visible label is the accessible name and
+      clicking it operates the control. No `aria-label`, `aria-checked`,
+      `aria-disabled` or `tabindex` is emitted: state is the native
+      `checked`, `disabled` and `value`. A placeholder never replaces the
+      label. Radios of one `group` share `name`, so the arrow keys move
+      between them. Changing `checked`, `value` or `disabled` keeps the
+      same elements, so focus stays on the input.
     * **Decorative widgets (1.1.1, 1.3.1).** `Spacer` always, and `Image`
       and `Icon` when `decorative: true`. A `Spacer` and a decorative
       `Icon` get `aria-hidden="true"`; a decorative `Image` gets the native
@@ -502,11 +554,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @typedoc """
   Returned for a button widget (`Button`, `ElevatedButton`, `TextButton`,
-  `OutlinedButton`, `IconButton`, `FloatingActionButton`) whose `action`
-  cannot be used: `:unknown_action`
-  (no keymap, or no such action), `:action_without_on_press` (`on_press` is
-  not bound) or `:duplicate_action` (an earlier widget names the same
-  action; `first_path` is that widget's path).
+  `OutlinedButton`, `IconButton`, `FloatingActionButton`), `Checkbox`,
+  `Switch` or `Radio` whose `action` cannot be used: `:unknown_action`
+  (no keymap, or no such action), `:action_without_on_press` (a button's
+  `on_press` is not bound) or `:duplicate_action` (an earlier widget names
+  the same action; `first_path` is that widget's path).
   """
   @type action_error :: %{
           required(:path) => Widget.path(),
@@ -518,7 +570,35 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         }
 
   @typedoc """
-  Returned for a button widget, `Spacer`, `Image` or `Icon` that has children,
+  Returned for a `Checkbox`, `Switch` or `Radio` that sets `action` but
+  does not bind `on_change`, which its hotkey triggers
+  (`docs/adr/R-026.md`).
+  """
+  @type action_without_on_change_error :: %{
+          path: Widget.path(),
+          field: :props,
+          reason: :action_without_on_change,
+          prop: :action,
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for a `Radio` that is `checked: true` when an earlier `Radio`
+  of the same `group` in the tree is checked too; `first_path` is that
+  radio's path (`docs/adr/R-026.md`).
+  """
+  @type duplicate_checked_radio_error :: %{
+          path: Widget.path(),
+          field: :props,
+          reason: :duplicate_checked_radio,
+          prop: :checked,
+          first_path: Widget.path(),
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for a button widget, an input widget (`TextField`, `Checkbox`,
+  `Switch`, `Radio`), `Spacer`, `Image` or `Icon` that has children,
   for a `Span` with a widget child, and for a `ListView` with `stream` set
   that has children.
   """
@@ -530,8 +610,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         }
 
   @typedoc """
-  Returned for a button widget, `ScrollView`, `ListView` or `GridView` whose
-  `label` is empty or only whitespace.
+  Returned for a button widget, an input widget, `ScrollView`, `ListView`
+  or `GridView` whose `label` is empty or only whitespace.
   """
   @type blank_label_error :: %{
           path: Widget.path(),
@@ -604,8 +684,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         }
 
   @typedoc """
-  Returned for a widget with events (`field: :events`), or a button widget or a
-  `ScrollView` without events (`field: :type`), inside an item of a
+  Returned for a widget with events (`field: :events`), or a button widget,
+  an input widget or a `ScrollView` without events (`field: :type`), inside
+  an item of a
   `ListView` that binds `on_select`. Each such item is already one button,
   and a control or tab stop inside a button has no usable name.
   """
@@ -727,6 +808,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           | blank_label_error()
           | children_error()
           | action_error()
+          | action_without_on_change_error()
+          | duplicate_checked_radio_error()
           | missing_id_error()
           | range_error()
           | too_many_children_error()
@@ -757,10 +840,28 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # `:nested_interactive`. A new button kind is added here.
   @button_types ~w(Button ElevatedButton TextButton OutlinedButton IconButton FloatingActionButton)
 
-  # The Web binding for each declared event of a core widget.
+  # The input widgets (docs/adr/R-026.md, D3). Each is a native `<input>`
+  # inside a `<label>`, and shares the input checks: `:blank_label`,
+  # `:children_not_allowed` and `:nested_interactive` even when unbound.
+  @input_types ~w(TextField Checkbox Switch Radio)
+
+  # The inputs that are toggled by a click and may bind an action
+  # (docs/adr/R-026.md, D5).
+  @toggle_types ~w(Checkbox Switch Radio)
+
+  # Every widget type that may set `action`: its hotkey triggers the
+  # widget's one event (`on_press` for buttons, `on_change` for toggles).
+  @action_types @button_types ++ @toggle_types
+
+  # The Web binding for each declared event of a core widget. The inputs
+  # carry the wire format in a LiveView JS `push` command
+  # (docs/adr/R-026.md, D2).
   @dom_bindings @button_types
                 |> Map.new(&{{&1, :on_press}, :"phx-click"})
                 |> Map.put({"ListView", :on_select}, :"phx-click")
+                |> Map.put({"TextField", :on_change}, :"phx-change")
+                |> Map.put({"TextField", :on_submit}, :"phx-submit")
+                |> Map.merge(Map.new(@toggle_types, &{{&1, :on_change}, :"phx-click"}))
 
   # The buttons that show only a glyph, named by `aria-label`.
   @icon_button_types ~w(IconButton FloatingActionButton)
@@ -769,6 +870,12 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # The button widget types, shared with `LiveViewNative.UI.App`.
   @spec __button_types__() :: [String.t()]
   def __button_types__, do: @button_types
+
+  @doc false
+  # The widget types that may set `action`, shared with
+  # `LiveViewNative.UI.App` (docs/adr/R-026.md, D5).
+  @spec __action_types__() :: [String.t()]
+  def __action_types__, do: @action_types
 
   # Box layout rules (docs/adr/R-020.md). The size props of a `Container`,
   # in declaration order, which is also the order of `style` and of
@@ -931,6 +1038,18 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `:out_of_range` for a negative `Image` `width` or `height` and an `Icon`
   `size` below `1`, and `:children_not_allowed` for an `Image` or `Icon`
   with any child.
+
+  Inputs (`docs/adr/R-026.md`) add, right after the `Button` checks:
+  `:blank_label` for a `TextField`, `Checkbox`, `Switch` or `Radio` with a
+  blank `label`, then `:children_not_allowed` for one with any child. The
+  `action` checks also apply to `Checkbox`, `Switch` and `Radio`, with
+  `%{path: path, field: :props, reason: :action_without_on_change, prop:
+  :action, message: message}` when `on_change` is not bound; then
+  `%{path: path, field: :props, reason: :duplicate_checked_radio, prop:
+  :checked, first_path: first_path, message: message}` for a checked
+  `Radio` whose `group` already has a checked radio earlier in pre-order.
+  `:nested_interactive` (`field: :type`) also covers an input without
+  events inside an item of a `ListView` that binds `on_select`.
 
   Raises `ArgumentError` for any other `opts`: another key, a repeated key,
   a value that is not a keyword list, a `keymap` that is neither `nil`
@@ -1204,11 +1323,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # `action` checks, `:missing_id`, the layout checks,
   # `:invalid_grid_layout`, the rich text checks, the image and icon checks,
   # `:nested_interactive`, `:events_in_stream_item`, the adaptive checks,
-  # then the children.
+  # then the children. The input checks come right after the `Button`
+  # checks, and `:duplicate_checked_radio` right after the `action` checks
+  # (docs/adr/R-026.md, D3).
   defp node_errors(%Widget{} = widget, path, {acc, seen}, keymap, ctx) do
     acc = button_errors(widget, path, acc)
+    acc = input_errors(widget, path, acc)
     acc = label_errors(widget, path, acc)
     {acc, seen} = action_errors(widget, path, {acc, seen}, keymap)
+    {acc, seen} = radio_errors(widget, path, {acc, seen})
     acc = id_errors(widget, path, ctx, acc)
     acc = box_errors(widget, path, ctx.parent, acc)
     acc = grid_errors(widget, path, acc)
@@ -1430,8 +1553,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         map_size(events) > 0 ->
           [nested_interactive_error(path, :events, "a widget with events") | acc]
 
-        type in @button_types ->
-          [nested_interactive_error(path, :type, button_noun(type)) | acc]
+        type in @button_types or type in @input_types ->
+          [nested_interactive_error(path, :type, noun(type)) | acc]
 
         # A ScrollView is a tab stop (`tabindex="0"`), and a focusable
         # element inside a button is invalid HTML and unreachable.
@@ -1866,6 +1989,63 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       "remove the children and set :label instead"
   end
 
+  # The errors of one input widget, prepended to `acc`: a blank label (no
+  # accessible name, WCAG 3.3.2, 4.1.2) and then children
+  # (docs/adr/R-026.md, D3).
+  defp input_errors(%Widget{type: type, props: props, children: children}, path, acc)
+       when type in @input_types do
+    acc =
+      if String.trim(props.label) == "" do
+        what = input_what(type)
+
+        error = %{
+          path: path,
+          field: :props,
+          reason: :blank_label,
+          prop: :label,
+          message:
+            "a #{type}'s :label is its visible label and its accessible name, so it cannot " <>
+              "be empty or only whitespace; set :label to text that names the #{what}"
+        }
+
+        [error | acc]
+      else
+        acc
+      end
+
+    case children do
+      [] ->
+        acc
+
+      [_ | _] ->
+        error = %{
+          path: path,
+          field: :children,
+          reason: :children_not_allowed,
+          message:
+            "a #{type} must have no children, its label comes from its :label prop; " <>
+              "remove the children"
+        }
+
+        [error | acc]
+    end
+  end
+
+  defp input_errors(_widget, _path, acc), do: acc
+
+  defp input_what("TextField"), do: "field"
+  defp input_what("Checkbox"), do: "checkbox"
+  defp input_what("Switch"), do: "switch"
+  defp input_what("Radio"), do: "option"
+
+  # The noun of a button or input widget type in error messages, with its
+  # article.
+  defp noun("Checkbox"), do: "a Checkbox"
+  defp noun("Switch"), do: "a Switch"
+  defp noun("Radio"), do: "a Radio"
+  defp noun("TextField"), do: "a TextField"
+  defp noun(type), do: button_noun(type)
+
   # The noun of a button widget type in error messages, with its article.
   defp button_noun("Button"), do: "a Button"
   defp button_noun("ElevatedButton"), do: "an ElevatedButton"
@@ -1874,18 +2054,20 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp button_noun("IconButton"), do: "an IconButton"
   defp button_noun("FloatingActionButton"), do: "a FloatingActionButton"
 
-  # The errors of a button widget that sets `action`, prepended to `acc`,
-  # in this order: `:unknown_action`, `:action_without_on_press`,
-  # `:duplicate_action`. Each check is independent. `seen` is shared by all
-  # button types, so two different kinds naming one action are a duplicate.
+  # The errors of a widget that sets `action` (a button, `Checkbox`,
+  # `Switch` or `Radio`), prepended to `acc`, in this order:
+  # `:unknown_action`, `:action_without_on_press` (buttons) or
+  # `:action_without_on_change` (toggles), `:duplicate_action`. Each check is
+  # independent. `seen` is shared by all action types, so two different
+  # kinds naming one action are a duplicate.
   defp action_errors(
          %Widget{type: type, props: %{action: action}} = widget,
          path,
          {acc, seen},
          keymap
        )
-       when type in @button_types and is_binary(action) do
-    noun = button_noun(type)
+       when type in @action_types and is_binary(action) do
+    noun = noun(type)
 
     acc =
       case __resolve_action__(keymap, action) do
@@ -1894,20 +2076,36 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       end
 
     acc =
-      if Map.has_key?(widget.events, :on_press) do
-        acc
-      else
-        error = %{
-          path: path,
-          field: :props,
-          reason: :action_without_on_press,
-          prop: :action,
-          message:
-            "#{noun} with :action #{inspect(action)} must bind :on_press, because its " <>
-              "hotkey triggers on_press; add events: [on_press: \"handler\"] or remove :action"
-        }
+      cond do
+        type in @button_types and not Map.has_key?(widget.events, :on_press) ->
+          error = %{
+            path: path,
+            field: :props,
+            reason: :action_without_on_press,
+            prop: :action,
+            message:
+              "#{noun} with :action #{inspect(action)} must bind :on_press, because its " <>
+                "hotkey triggers on_press; add events: [on_press: \"handler\"] or remove :action"
+          }
 
-        [error | acc]
+          [error | acc]
+
+        type in @toggle_types and not Map.has_key?(widget.events, :on_change) ->
+          error = %{
+            path: path,
+            field: :props,
+            reason: :action_without_on_change,
+            prop: :action,
+            message:
+              "#{noun} with :action #{inspect(action)} must bind :on_change, because its " <>
+                "hotkey triggers on_change; add events: [on_change: \"handler\"] or remove " <>
+                ":action"
+          }
+
+          [error | acc]
+
+        true ->
+          acc
       end
 
     case Map.fetch(seen, action) do
@@ -1932,6 +2130,41 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   end
 
   defp action_errors(_widget, _path, state, _keymap), do: state
+
+  # `:duplicate_checked_radio` of one node, prepended to `acc`
+  # (docs/adr/R-026.md, D3). `seen` records the first checked radio of each
+  # group under `{:checked_radio, group}`; action keys are strings, so the
+  # two never clash. Each `Adaptive` layout starts from the same `seen`, so
+  # one checked radio per group per layout is allowed.
+  defp radio_errors(
+         %Widget{type: "Radio", props: %{checked: true, group: group}},
+         path,
+         {acc, seen}
+       ) do
+    key = {:checked_radio, group}
+
+    case Map.fetch(seen, key) do
+      {:ok, first_path} ->
+        error = %{
+          path: path,
+          field: :props,
+          reason: :duplicate_checked_radio,
+          prop: :checked,
+          first_path: first_path,
+          message:
+            "the Radio at #{inspect(path)} is checked, but the Radio at " <>
+              "#{inspect(first_path)} in group #{inspect(group)} is already checked; a radio " <>
+              "group has at most one checked radio, so set checked: false on one of them"
+        }
+
+        {[error | acc], seen}
+
+      :error ->
+        {acc, Map.put(seen, key, path)}
+    end
+  end
+
+  defp radio_errors(_widget, _path, state), do: state
 
   defp unknown_action_error(path, action, keymap, noun) do
     detail =
@@ -2134,6 +2367,73 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     else
       button(widget, keymap, "lvn-button lvn-button--fab", props.label, glyph(props.icon))
     end
+  end
+
+  # A `TextField` (docs/adr/R-026.md, D2): a native `<input>` inside a
+  # `<label>` whose first child is the label text. A field that binds an
+  # event sits in a `<form>`, so Enter submits it; `phx-change` is on the
+  # input and `phx-submit` on the form. A form without a bound `on_submit`
+  # gets `phx-submit="[]"`, an empty JS command, so Enter never reloads
+  # the page. A disabled field gets no `phx-*` at all.
+  defp render_node(%Widget{type: "TextField", props: props, events: events} = widget, _keymap) do
+    form? = map_size(events) > 0
+    wire = %{"lvn_widget" => widget.id}
+
+    input_attrs =
+      [
+        id: widget.id,
+        class: "lvn-text-field__input",
+        type: if(props.obscure, do: "password", else: "text"),
+        name: if(form?, do: "value"),
+        value: props.value,
+        placeholder: props[:placeholder],
+        disabled: props.disabled
+      ] ++ input_event_attr(widget, :on_change, wire)
+
+    field = [
+      ~s(<label class="lvn-text-field"><span class="lvn-text-field__label">),
+      escape(props.label),
+      "</span><input",
+      attrs(input_attrs),
+      "></label>"
+    ]
+
+    if form? do
+      submit =
+        case input_event_attr(widget, :on_submit, wire) do
+          [] when props.disabled -> []
+          [] -> ["phx-submit": "[]"]
+          submit -> submit
+        end
+
+      ["<form", attrs([{:class, "lvn-text-field__form"} | submit]), ">", field, "</form>"]
+    else
+      field
+    end
+  end
+
+  defp render_node(%Widget{type: "Checkbox", props: props} = widget, keymap) do
+    toggle(widget, keymap, "lvn-checkbox", [type: "checkbox"], to_string(not props.checked))
+  end
+
+  defp render_node(%Widget{type: "Switch", props: props} = widget, keymap) do
+    toggle(
+      widget,
+      keymap,
+      "lvn-switch",
+      [type: "checkbox", role: "switch"],
+      to_string(not props.checked)
+    )
+  end
+
+  defp render_node(%Widget{type: "Radio", props: props} = widget, keymap) do
+    toggle(
+      widget,
+      keymap,
+      "lvn-radio",
+      [type: "radio", name: props.group, value: props.value],
+      props.value
+    )
   end
 
   defp render_node(%Widget{type: "Container", props: props} = widget, keymap) do
@@ -2463,6 +2763,46 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       _unbound_or_disabled ->
         []
     end
+  end
+
+  # A `Checkbox`, `Switch` or `Radio` (docs/adr/R-026.md, D2): a native
+  # `<input>` inside a `<label class="<class>">`, then the label text and
+  # the hotkey hint. `type_attrs` are the `type`, `role`, `name` and `value`
+  # attributes, in order. `new_value` is what a click sends: the new state
+  # of a checkbox or switch, the radio's own value.
+  defp toggle(%Widget{props: props} = widget, keymap, class, type_attrs, new_value) do
+    {aria, hint} = hotkey_attrs(keymap, props[:action])
+    wire = %{"lvn_widget" => widget.id, "value" => new_value}
+
+    attrs =
+      [id: widget.id, class: "#{class}__input"] ++
+        type_attrs ++
+        [checked: props.checked, disabled: props.disabled, "aria-keyshortcuts": aria] ++
+        input_event_attr(widget, :on_change, wire)
+
+    [~s(<label class="), class, ~s(">), "<input", attrs(attrs), ">", escape(props.label)] ++
+      [hint, "</label>"]
+  end
+
+  # The binding of one input event as a LiveView JS `push` command whose
+  # value is the wire format (docs/adr/R-026.md, D2), or `[]` when the
+  # event is unbound or the widget is disabled. `wire` holds the
+  # `lvn_widget` and, for toggles, the `value` keys; `lvn_event` is added.
+  defp input_event_attr(%Widget{type: type, events: events, props: props}, event, wire) do
+    case {events, props.disabled} do
+      {%{^event => handler}, false} ->
+        value = Map.put(wire, "lvn_event", Atom.to_string(event))
+        [{Map.fetch!(@dom_bindings, {type, event}), push_js(handler, value)}]
+
+      _unbound_or_disabled ->
+        []
+    end
+  end
+
+  # `[["push",{"event":handler,"value":value}]]` as JSON. Small maps encode
+  # in sorted key order, so the output is stable. `attrs/1` escapes it.
+  defp push_js(handler, value) do
+    Phoenix.json_library().encode!([["push", %{"event" => handler, "value" => value}]])
   end
 
   defp style(_property, nil), do: nil

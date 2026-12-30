@@ -232,4 +232,96 @@ defmodule LiveViewNative.UI.EventTest do
     {n, state} = :rand.uniform_s(length(list), state)
     {Enum.at(list, n - 1), state}
   end
+
+  describe "decode/3 for the input widgets (R-026)" do
+    defp input_tree(disabled) do
+      Widget.new("Column", [], [
+        Widget.new("TextField",
+          id: "name",
+          label: "Name",
+          disabled: disabled,
+          events: [on_change: "set", on_submit: "save"]
+        ),
+        Widget.new("Checkbox", id: "c", label: "C", disabled: disabled, events: [on_change: "c"]),
+        Widget.new("Switch", id: "s", label: "S", disabled: disabled, events: [on_change: "s"]),
+        Widget.new("Radio",
+          id: "r",
+          label: "R",
+          group: "g",
+          value: "m",
+          disabled: disabled,
+          events: [on_change: "r"]
+        )
+      ])
+    end
+
+    test "a TextField's on_change and on_submit carry the text" do
+      for {event, handler} <- [{"on_change", "set"}, {"on_submit", "save"}] do
+        assert Event.decode(
+                 input_tree(false),
+                 Widgets.core(),
+                 params("name", event, %{"value" => "abc"})
+               ) ==
+                 {:ok, handler,
+                  %Event{
+                    event: String.to_existing_atom(event),
+                    widget_id: "name",
+                    widget_type: "TextField",
+                    value: "abc"
+                  }}
+      end
+    end
+
+    test "Checkbox and Switch decode \"true\" and \"false\"; Radio gives its value" do
+      for {id, type} <- [{"c", "Checkbox"}, {"s", "Switch"}],
+          {raw, value} <- [{"true", true}, {"false", false}] do
+        assert {:ok, ^id, %Event{event: :on_change, widget_type: ^type, value: ^value}} =
+                 Event.decode(
+                   input_tree(false),
+                   Widgets.core(),
+                   params(id, "on_change", %{"value" => raw})
+                 )
+      end
+
+      assert {:ok, "r",
+              %Event{event: :on_change, widget_id: "r", widget_type: "Radio", value: "m"}} =
+               Event.decode(
+                 input_tree(false),
+                 Widgets.core(),
+                 params("r", "on_change", %{"value" => "m"})
+               )
+    end
+
+    test "LiveView's form keys (_target, _unused_*) are ignored" do
+      extra = %{"value" => "abc", "_target" => ["value"], "_unused_value" => ""}
+
+      assert {:ok, "set", %Event{value: "abc"}} =
+               Event.decode(input_tree(false), Widgets.core(), params("name", "on_change", extra))
+    end
+
+    test "a non-boolean Checkbox value is :invalid_value; any disabled input is :disabled" do
+      assert Event.decode(
+               input_tree(false),
+               Widgets.core(),
+               params("c", "on_change", %{"value" => "maybe"})
+             ) ==
+               {:error, :invalid_value}
+
+      for {id, event, value} <- [
+            {"name", "on_change", "abc"},
+            {"name", "on_submit", "abc"},
+            {"c", "on_change", "true"},
+            {"s", "on_change", "true"},
+            {"r", "on_change", "m"}
+          ] do
+        assert Event.decode(
+                 input_tree(true),
+                 Widgets.core(),
+                 params(id, event, %{"value" => value})
+               ) ==
+                 {:error, :disabled},
+               "#{id} #{event}"
+      end
+    end
+  end
 end

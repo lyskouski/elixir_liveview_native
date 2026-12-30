@@ -338,6 +338,95 @@ defmodule LiveViewNative.UI.TestTest do
     end
   end
 
+  describe "toggle/2 and submit_text/2 (R-026)" do
+    defp inputs_view(conn) do
+      {:ok, view, _html} = live_isolated(conn, LiveViewNativeTest.UI.InputsAppLive)
+      send(view.pid, {:observe, self()})
+      _ = render(view)
+      view
+    end
+
+    # Runs `fun`, expects one ExUnit.AssertionError, and checks that nothing
+    # reached the app: no handler call and no rejected-event warning.
+    defp refused(fun) do
+      log =
+        capture_log(fn ->
+          error = assert_raise ExUnit.AssertionError, fun
+          send(self(), {:refused, error.message})
+        end)
+
+      assert_received {:refused, message}
+      refute log =~ "ignored a widget event"
+      refute_received {:lvn_event, _, _}
+      message
+    end
+
+    test "fail clearly for an unknown id, without sending", %{conn: conn} do
+      view = inputs_view(conn)
+
+      assert refused(fn -> toggle(view, "missing") end) ==
+               ~s(toggle/2: no widget has id "missing")
+
+      assert refused(fn -> submit_text(view, "missing") end) ==
+               ~s(submit_text/2: no widget has id "missing")
+    end
+
+    test "fail for a widget of the wrong role, without sending", %{conn: conn} do
+      view = inputs_view(conn)
+
+      assert refused(fn -> toggle(view, "name") end) ==
+               ~s(toggle/2: widget "name" \(TextField\) is not a checkbox, switch or radio)
+
+      assert refused(fn -> toggle(view, "size-label") end) =~ "is not a checkbox, switch or radio"
+
+      assert refused(fn -> submit_text(view, "terms") end) ==
+               ~s(submit_text/2: widget "terms" \(Checkbox\) is not a text field)
+    end
+
+    test "fail for an unbound event, without sending", %{conn: conn} do
+      view = inputs_view(conn)
+
+      assert refused(fn -> toggle(view, "plain") end) ==
+               ~s(toggle/2: widget "plain" \(Checkbox\) has no bound on_change)
+
+      assert refused(fn -> submit_text(view, "secret") end) ==
+               ~s(submit_text/2: widget "secret" \(TextField\) has no bound on_submit)
+    end
+
+    test "fail with \"disabled\" for a disabled widget, without sending", %{conn: conn} do
+      view = inputs_view(conn)
+
+      for id <- ~w(terms notify size-s name) do
+        send(view.pid, {:disable, id})
+      end
+
+      _ = render(view)
+
+      for id <- ~w(terms notify size-s) do
+        assert refused(fn -> toggle(view, id) end) == ~s(toggle/2: widget "#{id}" is disabled)
+      end
+
+      assert refused(fn -> submit_text(view, "name") end) ==
+               ~s(submit_text/2: widget "name" is disabled)
+
+      assert refused(fn -> enter_text(view, "name", "x") end) =~ "disabled"
+    end
+
+    test "raise ArgumentError for a TestRenderer state" do
+      {:ok, state} = TestRenderer.render(renderer_tree(), defs: Widgets.core())
+      assert_raise ArgumentError, ~r/toggle\/2/, fn -> toggle(state, "ok") end
+      assert_raise ArgumentError, ~r/submit_text\/2/, fn -> submit_text(state, "ok") end
+    end
+
+    test "enter_text/3 on a core TextField sends through the rendered input", %{conn: conn} do
+      view = inputs_view(conn)
+      assert %Phoenix.LiveViewTest.View{} = enter_text(view, "name", "Ann")
+
+      assert_receive {:lvn_event, "set_name",
+                      %Event{event: :on_change, widget_id: "name", value: "Ann"}}
+    end
+  end
+
   describe "assert_widget/2" do
     test "checks screen reader semantics and returns the widget", %{conn: conn} do
       {:ok, view, _html} = live(conn, "/ui/counter")

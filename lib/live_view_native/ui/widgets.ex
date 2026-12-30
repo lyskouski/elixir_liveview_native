@@ -66,13 +66,21 @@ defmodule LiveViewNative.UI.Widgets do
     * `LiveViewNative.UI.Widgets.FloatingActionButton`
       (`"FloatingActionButton"`): a prominent button for a screen's main
       action, showing a glyph, and its label when extended.
+    * `LiveViewNative.UI.Widgets.TextField` (`"TextField"`): a single-line
+      text input with a visible label, optionally masked for passwords.
+    * `LiveViewNative.UI.Widgets.Checkbox` (`"Checkbox"`): a labelled
+      yes/no box.
+    * `LiveViewNative.UI.Widgets.Switch` (`"Switch"`): a labelled on/off
+      switch.
+    * `LiveViewNative.UI.Widgets.Radio` (`"Radio"`): one labelled option of
+      a group, of which one can be chosen.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
-  renderer that accepts definitions. Later widget items (R-026 to R-034)
+  renderer that accepts definitions. Later widget items (R-027 to R-034)
   extend `core/0` and the renderers' mappings. See `docs/adr/R-007.md`,
   `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
-  `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md` and
-  `docs/adr/R-025.md`.
+  `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md`,
+  `docs/adr/R-025.md` and `docs/adr/R-026.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
@@ -81,6 +89,7 @@ defmodule LiveViewNative.UI.Widgets do
     Align,
     Button,
     Center,
+    Checkbox,
     Column,
     Container,
     ElevatedButton,
@@ -95,6 +104,7 @@ defmodule LiveViewNative.UI.Widgets do
     OutlinedButton,
     Padding,
     Positioned,
+    Radio,
     RichText,
     Row,
     SafeArea,
@@ -103,8 +113,10 @@ defmodule LiveViewNative.UI.Widgets do
     Spacer,
     Span,
     Stack,
+    Switch,
     Text,
     TextButton,
+    TextField,
     Wrap
   }
 
@@ -144,7 +156,11 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.TextButton,
         LiveViewNative.UI.Widgets.OutlinedButton,
         LiveViewNative.UI.Widgets.IconButton,
-        LiveViewNative.UI.Widgets.FloatingActionButton
+        LiveViewNative.UI.Widgets.FloatingActionButton,
+        LiveViewNative.UI.Widgets.TextField,
+        LiveViewNative.UI.Widgets.Checkbox,
+        LiveViewNative.UI.Widgets.Switch,
+        LiveViewNative.UI.Widgets.Radio
       ]
 
   """
@@ -180,6 +196,10 @@ defmodule LiveViewNative.UI.Widgets do
       TextButton,
       OutlinedButton,
       IconButton,
-      FloatingActionButton
+      FloatingActionButton,
+      TextField,
+      Checkbox,
+      Switch,
+      Radio
     ]
 end

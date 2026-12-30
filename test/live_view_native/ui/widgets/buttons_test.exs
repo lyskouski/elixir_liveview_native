@@ -155,10 +155,10 @@ defmodule LiveViewNative.UI.Widgets.ButtonsTest do
       assert Enum.map(@modules, & &1.__widget_def__().type) == @types
     end
 
-    test "core/0 ends with the five buttons in order, 30 modules in all" do
+    test "core/0 has the five buttons in order after Icon (R-026 adds four inputs after them)" do
       core = Widgets.core()
-      assert length(core) == 30
-      assert Enum.take(core, -6) == [Widgets.Icon | @modules]
+      assert length(core) == 34
+      assert Enum.slice(core, 24, 6) == [Widgets.Icon | @modules]
     end
 
     test "Widgets moduledoc lists each and points at the ADR" do
@@ -169,7 +169,7 @@ defmodule LiveViewNative.UI.Widgets.ButtonsTest do
       end
 
       assert doc =~ "docs/adr/R-025.md"
-      assert doc =~ "R-026 to R-034"
+      assert doc =~ "R-027 to R-034"
     end
 
     test "each moduledoc has an Accessibility section" do
