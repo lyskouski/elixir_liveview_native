@@ -731,9 +731,11 @@ defmodule LiveViewNative.UI.Navigation do
   defp article(<<first, _rest::binary>>) when first in ~c"AEIOU", do: "an"
   defp article(_type), do: "a"
 
-  defp role(definitions, %Widget{type: type}) do
+  # The role of the instance, so a static `ListTile` or `Chip` is not taken
+  # for a button (docs/adr/R-032.md, D2.2).
+  defp role(definitions, %Widget{type: type} = widget) do
     case Map.get(definitions, type) do
-      %{accessibility: %{role: role}} -> role
+      %{accessibility: _} = definition -> WidgetDef.role(definition, widget)
       _none -> nil
     end
   end

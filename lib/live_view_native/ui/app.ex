@@ -492,6 +492,7 @@ defmodule LiveViewNative.UI.App do
 
   alias LiveViewNative.UI.{
     Adaptive,
+    Display,
     Environment,
     Event,
     FormErrors,
@@ -705,7 +706,7 @@ defmodule LiveViewNative.UI.App do
             {:error, reason} = selection
             reject(module, reason, event, params, socket)
 
-          not hotkey_ok?(params, tree, keymap, payload.widget_id) ->
+          not hotkey_ok?(params, tree, keymap, {payload, widgets}) ->
             reject(module, :stale_hotkey, event, params, socket)
 
           payload.widget_type == "Form" ->
@@ -749,15 +750,23 @@ defmodule LiveViewNative.UI.App do
   # message passes only when the hotkey it claims is the current effective
   # `:web` hotkey of the widget's action, so a message sent before a remap,
   # or a forged one, never runs the handler.
-  defp hotkey_ok?(params, _tree, _keymap, _widget_id) when not is_map_key(params, "lvn_hotkey"),
+  defp hotkey_ok?(params, _tree, _keymap, _event) when not is_map_key(params, "lvn_hotkey"),
     do: true
 
   # A disabled action fails too. For buttons and toggles that changes
   # nothing, because a disabled action already disables them and decoding
   # rejects first; a `Form` has no disabled state (docs/adr/R-028.md, D6).
-  defp hotkey_ok?(%{"lvn_hotkey" => claimed} = params, tree, %Keymap{} = keymap, widget_id)
+  # The action is read from the prop the event's `part:` names, for example
+  # a `Chip`'s `delete_action` for `on_delete` (docs/adr/R-032.md, D6).
+  defp hotkey_ok?(
+         %{"lvn_hotkey" => claimed} = params,
+         tree,
+         %Keymap{} = keymap,
+         {%Event{widget_id: widget_id} = payload, widgets}
+       )
        when is_binary(claimed) do
-    with %Widget{props: %{action: action}} <- action_widget(tree, widget_id, params),
+    with %Widget{props: props} = widget <- action_widget(tree, widget_id, params),
+         action when is_binary(action) <- Map.get(props, action_prop(widget, payload, widgets)),
          {:ok, id} <- HTMLRenderer.__resolve_action__(keymap, action),
          {:ok, %{enabled: true}} <- Keymap.action(keymap, id),
          %Hotkey{} = hotkey <- Keymap.hotkey(keymap, id, :web) do
@@ -767,7 +776,17 @@ defmodule LiveViewNative.UI.App do
     end
   end
 
-  defp hotkey_ok?(_params, _tree, _keymap, _widget_id), do: false
+  defp hotkey_ok?(_params, _tree, _keymap, _event), do: false
+
+  # The prop of `widget` that holds the action of the decoded event. The
+  # event was matched against the declared events, so no atom is created
+  # from the client's string.
+  defp action_prop(%Widget{type: type}, %Event{event: event}, widgets) do
+    case Enum.find(widgets, &(&1.__widget_def__().type == type)) do
+      nil -> :action
+      module -> Display.action_prop(module.__widget_def__().events, event)
+    end
+  end
 
   # The widget whose `action` a hotkey message claims: the widget itself,
   # or for a `TabBar`, `BottomNavigationBar` or `Drawer` the item whose
@@ -1219,10 +1238,26 @@ defmodule LiveViewNative.UI.App do
     end
   end
 
+  # A `Chip` has two actions (docs/adr/R-032.md, D6): a disabled `action`
+  # disables the whole chip, and a disabled `delete_action` only its remove
+  # button, through `delete_disabled`. A chip has no children.
+  defp apply_disabled_actions(%Widget{type: "Chip", props: props} = widget, keymap) do
+    props =
+      Enum.reduce([action: :disabled, delete_action: :delete_disabled], props, fn
+        {action_key, flag}, props ->
+          if action_disabled?(keymap, Map.get(props, action_key)),
+            do: Map.put(props, flag, true),
+            else: props
+      end)
+
+    %{widget | props: props}
+  end
+
   # Any widget that may bind an action (`HTMLRenderer.__action_types__/0`:
-  # the button widgets, `Checkbox`, `Switch`, `Radio` and `Form`) whose
-  # action is disabled and which has a `disabled` prop. Those have no
-  # children, so there is nothing to recurse into. A `Form` has no
+  # the button widgets, `Checkbox`, `Switch`, `Radio`, `Form` and
+  # `ListTile`) whose action is disabled and which has a `disabled` prop.
+  # Those have no children with actions (a `ListTile` may hold a decorative
+  # `Avatar`), so there is nothing to recurse into. A `Form` has no
   # `disabled` prop: it is never disabled, and the inputs inside it are
   # still visited (docs/adr/R-028.md, D6). Other widgets with an `action`
   # prop fall through to the next clause.
@@ -1247,6 +1282,17 @@ defmodule LiveViewNative.UI.App do
     do: recurse_disabled_actions(widget, keymap)
 
   defp apply_disabled_actions(text, _keymap), do: text
+
+  defp action_disabled?(keymap, action) when is_binary(action) do
+    with {:ok, id} <- HTMLRenderer.__resolve_action__(keymap, action),
+         {:ok, %{enabled: false}} <- Keymap.action(keymap, id) do
+      true
+    else
+      _ -> false
+    end
+  end
+
+  defp action_disabled?(_keymap, _action), do: false
 
   defp recurse_disabled_actions(%Widget{children: children} = widget, keymap) do
     %{widget | children: Enum.map(children, &apply_disabled_actions(&1, keymap))}

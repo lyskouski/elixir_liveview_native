@@ -1752,6 +1752,377 @@
 }
 
 /*
+ * Display widgets (R-032, docs/adr/R-032.md): Card, ListTile, Divider,
+ * Chip, Badge, Avatar, LinearProgress and CircularProgress. Colors come
+ * only from --lvn-color-*: text on the background or the surface (4.5:1),
+ * on-primary on primary for the badge and the initials (4.5:1), and the
+ * border and the primary fill against the page and the surface (3:1). The
+ * progress track uses the surface, not the border, because primary on the
+ * border is below 3:1 in the light theme. Selected and disabled states
+ * have non-color cues: a side bar and a bolder title, a check mark, a
+ * dashed outline (1.4.1). Sizes are in rem, em and %; text wraps and never
+ * has a fixed height (1.4.4, 1.4.10). Motion runs only inside
+ * `prefers-reduced-motion: no-preference` (2.2.2).
+ */
+.lvn-card {
+  display: block;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  background-color: var(--lvn-color-background);
+  color: var(--lvn-color-text);
+  border: 1px solid var(--lvn-color-border);
+  border-radius: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.lvn-card--elevation-0 {
+  box-shadow: none;
+}
+
+.lvn-card--elevation-1 {
+  box-shadow: 0 0.0625rem 0.1875rem var(--lvn-color-border);
+}
+
+.lvn-card--elevation-2 {
+  box-shadow: 0 0.125rem 0.375rem var(--lvn-color-border);
+}
+
+.lvn-card--elevation-3 {
+  box-shadow: 0 0.25rem 0.75rem var(--lvn-color-border);
+}
+
+.lvn-card--padding-none {
+  padding: 0;
+}
+
+.lvn-card--padding-small {
+  padding: 0.5rem;
+}
+
+.lvn-card--padding-medium {
+  padding: 1rem;
+}
+
+.lvn-card--padding-large {
+  padding: 1.5rem;
+}
+
+.lvn-list-tile {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  inline-size: 100%;
+  min-block-size: 3rem;
+  box-sizing: border-box;
+  padding: 0.5rem 1rem;
+  font: inherit;
+  text-align: start;
+  color: var(--lvn-color-text);
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-inline-start-width: 0.25rem;
+  border-radius: 0.25rem;
+}
+
+.lvn-list-tile--pressable {
+  cursor: pointer;
+}
+
+.lvn-list-tile--pressable:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}
+
+.lvn-list-tile--selected {
+  background-color: var(--lvn-color-surface);
+  border-inline-start-color: var(--lvn-color-primary);
+}
+
+.lvn-list-tile--selected .lvn-list-tile__title {
+  font-weight: 600;
+}
+
+.lvn-list-tile--disabled {
+  border-color: var(--lvn-color-border);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+.lvn-list-tile__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.lvn-list-tile__title {
+  overflow-wrap: anywhere;
+}
+
+.lvn-list-tile__subtitle {
+  font-size: var(--lvn-text-label-size);
+  line-height: var(--lvn-text-label-line-height);
+  overflow-wrap: anywhere;
+}
+
+.lvn-list-tile__trailing {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.lvn-divider {
+  margin: 0.5rem 0;
+  border: 0;
+  border-block-start: 1px solid var(--lvn-color-border);
+}
+
+.lvn-divider--vertical {
+  align-self: stretch;
+  margin: 0 0.5rem;
+  border-block-start: 0;
+  border-inline-start: 1px solid var(--lvn-color-border);
+}
+
+.lvn-divider--inset-start {
+  margin-inline-start: 1rem;
+}
+
+.lvn-divider--inset-both {
+  margin-inline: 1rem;
+}
+
+.lvn-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-inline-size: 100%;
+  min-block-size: 2rem;
+  box-sizing: border-box;
+  padding: 0.25em 0.75em;
+  color: var(--lvn-color-text);
+  background-color: var(--lvn-color-background);
+  border: 1px solid var(--lvn-color-border);
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.lvn-chip--selected {
+  background-color: var(--lvn-color-surface);
+}
+
+.lvn-chip--disabled {
+  border-style: dashed;
+}
+
+.lvn-chip__main,
+.lvn-chip__delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 1.5rem;
+  padding: 0;
+  font: inherit;
+  text-align: start;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 0.25rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.lvn-chip__delete {
+  min-inline-size: 1.5rem;
+  justify-content: center;
+}
+
+.lvn-chip__main:focus-visible,
+.lvn-chip__delete:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}
+
+.lvn-chip__main:disabled,
+.lvn-chip__delete:disabled {
+  cursor: not-allowed;
+}
+
+.lvn-chip__check {
+  --lvn-icon-size: 1.125rem;
+}
+
+.lvn-badge {
+  position: relative;
+  display: inline-flex;
+}
+
+.lvn-badge__count {
+  position: absolute;
+  inset-block-start: -0.25rem;
+  inset-inline-end: -0.25rem;
+  min-inline-size: 1.25rem;
+  box-sizing: border-box;
+  padding: 0 0.375em;
+  font-size: var(--lvn-text-label-size);
+  line-height: var(--lvn-text-label-line-height);
+  font-weight: 600;
+  text-align: center;
+  color: var(--lvn-color-on-primary);
+  background-color: var(--lvn-color-primary);
+  border-radius: 1em;
+  pointer-events: none;
+}
+
+.lvn-badge__count--dot {
+  min-inline-size: 0.625rem;
+  min-block-size: 0.625rem;
+  padding: 0;
+}
+
+.lvn-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  inline-size: var(--lvn-avatar-size, 2.5rem);
+  block-size: var(--lvn-avatar-size, 2.5rem);
+  box-sizing: border-box;
+  overflow: hidden;
+  object-fit: cover;
+  font-weight: 600;
+  color: var(--lvn-color-on-primary);
+  background-color: var(--lvn-color-primary);
+  border-radius: 50%;
+}
+
+.lvn-avatar--small {
+  --lvn-avatar-size: 2rem;
+  font-size: var(--lvn-text-label-size);
+}
+
+.lvn-avatar--medium {
+  --lvn-avatar-size: 2.5rem;
+}
+
+.lvn-avatar--large {
+  --lvn-avatar-size: 3.5rem;
+  font-size: var(--lvn-text-title-size);
+}
+
+.lvn-avatar__initials {
+  line-height: 1;
+}
+
+.lvn-linear-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-inline-size: 100%;
+}
+
+.lvn-linear-progress__label,
+.lvn-circular-progress__label {
+  color: var(--lvn-color-text);
+  overflow-wrap: anywhere;
+}
+
+.lvn-linear-progress__bar {
+  inline-size: 100%;
+}
+
+.lvn-linear-progress__track {
+  display: block;
+  inline-size: 100%;
+  block-size: 0.5rem;
+  box-sizing: border-box;
+  overflow: hidden;
+  background-color: var(--lvn-color-surface);
+  border: 1px solid var(--lvn-color-border);
+  border-radius: 0.25rem;
+}
+
+.lvn-linear-progress__fill {
+  display: block;
+  inline-size: calc(var(--lvn-progress, 0) * 1%);
+  block-size: 100%;
+  background-color: var(--lvn-color-primary);
+}
+
+/* Without motion, an indeterminate bar is a static striped fill. */
+.lvn-linear-progress--indeterminate .lvn-linear-progress__fill {
+  inline-size: 100%;
+  background-image: repeating-linear-gradient(
+    45deg,
+    var(--lvn-color-primary) 0 0.5rem,
+    var(--lvn-color-surface) 0.5rem 1rem
+  );
+}
+
+.lvn-circular-progress {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.lvn-circular-progress__bar {
+  inline-size: var(--lvn-ring-size, 2.5rem);
+  block-size: var(--lvn-ring-size, 2.5rem);
+}
+
+.lvn-circular-progress--small {
+  --lvn-ring-size: 1.5rem;
+}
+
+.lvn-circular-progress--medium {
+  --lvn-ring-size: 2.5rem;
+}
+
+.lvn-circular-progress--large {
+  --lvn-ring-size: 4rem;
+}
+
+.lvn-circular-progress__ring {
+  inline-size: 100%;
+  block-size: 100%;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke-width: 3;
+}
+
+.lvn-circular-progress__track {
+  stroke: var(--lvn-color-surface);
+}
+
+.lvn-circular-progress__fill {
+  stroke: var(--lvn-color-primary);
+  stroke-dasharray: var(--lvn-progress, 0) 100;
+}
+
+/* Without motion, an indeterminate spinner is a static three-quarter ring. */
+.lvn-circular-progress--indeterminate .lvn-circular-progress__fill {
+  stroke-dasharray: 75 100;
+}
+
+/*
+ * The motion reuses the R-016 keyframes, which only change opacity and
+ * transform and end at the resting state: the stripes drift and fade back
+ * and forth, and the ring pulses. No new @keyframes are declared.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .lvn-linear-progress--indeterminate .lvn-linear-progress__fill {
+    animation: lvn-transition-slide-right 1s ease-in-out infinite alternate;
+  }
+
+  .lvn-circular-progress--indeterminate .lvn-circular-progress__bar {
+    animation: lvn-transition-swap 0.8s ease-in-out infinite alternate;
+  }
+}
+
+/*
  * Overlays (R-031, docs/adr/R-031.md): Dialog, BottomSheet, Snackbar and
  * Tooltip. Colors come only from --lvn-color-*, in the pairs R-029 and
  * R-030 already check: text on the background or the surface (4.5:1), and

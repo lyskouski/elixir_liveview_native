@@ -157,7 +157,7 @@ defmodule LiveViewNative.UI.Widgets.ButtonsTest do
 
     test "core/0 has the five buttons in order after Icon (R-026 adds four inputs after them)" do
       core = Widgets.core()
-      assert length(core) == 52
+      assert length(core) == 60
       assert Enum.slice(core, 24, 6) == [Widgets.Icon | @modules]
     end
 

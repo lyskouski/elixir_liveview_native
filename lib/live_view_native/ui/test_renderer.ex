@@ -101,6 +101,7 @@ defmodule LiveViewNative.UI.TestRenderer do
   alias LiveViewNative.UI.{
     Adaptive,
     Diff,
+    Display,
     Environment,
     FormErrors,
     Navigation,
@@ -152,17 +153,23 @@ defmodule LiveViewNative.UI.TestRenderer do
   @typedoc "An `apply_ops/2` error."
   @type error :: Diff.error() | invalid_tree_error()
 
-  @typedoc "What assistive technology is told about one widget node."
+  @typedoc """
+  What assistive technology is told about one widget node, or about one
+  part button of a widget (with the `:part` key). `:orientation` is there
+  only for a definition that declares it.
+  """
   @type node_info :: %{
-          path: Widget.path(),
-          id: String.t() | nil,
-          type: String.t(),
-          role: WidgetDef.accessibility_role() | nil,
-          name: String.t() | nil,
-          value: term(),
-          state: %{optional(WidgetDef.state_key()) => term()},
-          description: String.t() | nil,
-          hidden: boolean()
+          required(:path) => Widget.path(),
+          required(:id) => String.t() | nil,
+          required(:type) => String.t(),
+          required(:role) => WidgetDef.accessibility_role() | nil,
+          required(:name) => String.t() | nil,
+          required(:value) => term(),
+          required(:state) => %{optional(WidgetDef.state_key()) => term()},
+          required(:description) => String.t() | nil,
+          required(:hidden) => boolean(),
+          optional(:part) => atom(),
+          optional(:orientation) => :horizontal | :vertical
         }
 
   @doc """
@@ -463,7 +470,26 @@ defmodule LiveViewNative.UI.TestRenderer do
       widget an overlay names in `:opener` has an `expanded` state, as for
       a `Drawer`; and the child of a `Tooltip` has the tooltip's message
       as its description (after its own description, joined with a
-      space), while its name is unchanged.
+      space), while its name is unchanged;
+    * display widgets (`docs/adr/R-032.md`, D7): the role comes from
+      `LiveViewNative.UI.WidgetDef.role/2`, so a `ListTile` or `Chip`
+      without `on_press` is `:text` and a `Card` without `label` is
+      `:generic`, and such an instance has `state: %{}`; a node whose
+      definition declares `orientation:` (a `Divider`) has an
+      `:orientation` key; a `{:absent, key}` state is `true` when the prop
+      is `nil` and has no default, so an indeterminate progress bar has
+      `busy: true`; a `ListTile` is described by its `subtitle` and
+      `trailing_text`, joined with a space; the child of a shown `Badge`
+      (or, when that child is a `Tooltip`, the tooltip's child) has the
+      badge's `label` in its description, after its own description and
+      before a tooltip message;
+    * **part nodes**: right after a widget's subtree, each bound event
+      that declares a `part:` button (the remove button of a `Chip`) adds
+      a node with the widget's `path`, `id` and `type`, a `:part` key with
+      the event name, `role: :button`, the part's name, `value: nil`,
+      `state: %{disabled: boolean}` and `description: nil`. Only part nodes
+      have the `:part` key, so code that maps nodes back to widgets by path
+      must skip them.
 
   Apart from those inert nodes, a hidden node and all of its descendants
   are `hidden: true` with
@@ -495,12 +521,62 @@ defmodule LiveViewNative.UI.TestRenderer do
 
     refs = %{panels: refs.panels, openers: openers, tooltips: overlay_refs.tooltips}
     modal = modal_path(tree)
+    badges = badge_descriptions(tree, [], %{})
 
     tree
     |> snapshot([], index, false, [])
     |> Enum.reverse()
-    |> Enum.map(&(&1 |> reference_info(refs) |> mark_inert(modal)))
+    |> Enum.map(&(&1 |> badge_info(badges) |> reference_info(refs) |> mark_inert(modal)))
   end
+
+  # The path of the widget each shown `Badge` describes, to the badge's
+  # label (docs/adr/R-032.md, D7). When the badge's child is a `Tooltip`,
+  # the description goes to the tooltip's child, the control, as in the
+  # HTML.
+  defp badge_descriptions(%Widget{type: "Badge", children: children} = badge, path, acc) do
+    acc =
+      case {Display.badge_text(badge), children} do
+        {nil, _children} ->
+          acc
+
+        {_text, [%Widget{type: "Tooltip", children: [%Widget{} | _]}]} ->
+          Map.put(acc, path ++ [0, 0], badge.props[:label])
+
+        {_text, [%Widget{}]} ->
+          Map.put(acc, path ++ [0], badge.props[:label])
+
+        _other ->
+          acc
+      end
+
+    badge_children(children, path, acc)
+  end
+
+  defp badge_descriptions(%Widget{children: children}, path, acc),
+    do: badge_children(children, path, acc)
+
+  defp badge_descriptions(_text, _path, acc), do: acc
+
+  defp badge_children(children, path, acc) do
+    children
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn {child, i}, acc -> badge_descriptions(child, path ++ [i], acc) end)
+  end
+
+  # Part nodes keep their own description (docs/adr/R-032.md, D7).
+  defp badge_info(%{part: _} = info, _badges), do: info
+
+  defp badge_info(%{hidden: false, path: path} = info, badges) do
+    case badges do
+      %{^path => label} when is_binary(label) ->
+        %{info | description: join_description(info.description, label)}
+
+      _ ->
+        info
+    end
+  end
+
+  defp badge_info(info, _badges), do: info
 
   # While a `Dialog` or `BottomSheet` is open, the page behind it is inert:
   # hidden from assistive technology, but it keeps its role, name and
@@ -514,7 +590,10 @@ defmodule LiveViewNative.UI.TestRenderer do
   # widget a `Drawer`, `Dialog` or `BottomSheet` names as its opener has an
   # `expanded` state, as in the HTML (docs/adr/R-030.md, D5). The child of
   # a `Tooltip` is described by its message, after its own description
-  # (docs/adr/R-031.md, D5). Hidden nodes are left as they are.
+  # (docs/adr/R-031.md, D5). Hidden nodes and part nodes
+  # (docs/adr/R-032.md, D7) are left as they are.
+  defp reference_info(%{part: _} = info, _refs), do: info
+
   defp reference_info(%{hidden: false, id: id} = info, refs) when is_binary(id) do
     info =
       case refs.panels do
@@ -813,8 +892,34 @@ defmodule LiveViewNative.UI.TestRenderer do
     definition = Map.get(index, node.type)
     hidden? = hidden? or hidden?(index, node)
     acc = [node_info(node, path, definition, hidden?) | acc]
-    snapshot_children(node, path, index, hidden?, acc)
+    acc = snapshot_children(node, path, index, hidden?, acc)
+    Enum.reverse(part_nodes(node, path, definition, hidden?), acc)
   end
+
+  # One node per bound event that declares a `part:` button, right after
+  # the widget's subtree (docs/adr/R-032.md, D7). Only part nodes have the
+  # `:part` key.
+  defp part_nodes(%Widget{events: events} = node, path, %{events: declared}, hidden?)
+       when is_map(events) do
+    for {event, %{part: part} = spec} <- Enum.sort(declared), is_map_key(events, event) do
+      {:prop, name_prop} = part.name
+
+      %{
+        path: path,
+        id: node.id,
+        type: node.type,
+        part: event,
+        role: if(hidden?, do: nil, else: :button),
+        name: if(hidden?, do: nil, else: Map.get(node.props, name_prop)),
+        value: nil,
+        state: if(hidden?, do: %{}, else: %{disabled: Display.part_disabled?(node, spec)}),
+        description: nil,
+        hidden: hidden?
+      }
+    end
+  end
+
+  defp part_nodes(_node, _path, _definition, _hidden?), do: []
 
   defp snapshot_children(node, path, index, hidden?, acc) do
     node.children
@@ -848,19 +953,47 @@ defmodule LiveViewNative.UI.TestRenderer do
         do: nil,
         else: resolve(a11y.name, node, definition)
 
-    %{
+    # An instance whose conditional role does not hold has the else role
+    # and no state: states belong to the control (docs/adr/R-032.md, D2.2).
+    role = WidgetDef.role(definition, node)
+
+    state =
+      if role == a11y.role,
+        do: Map.new(a11y.state, fn {key, source} -> {key, resolve(source, node, definition)} end),
+        else: %{}
+
+    info = %{
       path: path,
       id: node.id,
       type: node.type,
-      role: a11y.role,
+      role: role,
       name: name,
       value: resolve(a11y.value, node, definition),
-      state:
-        Map.new(a11y.state, fn {key, source} -> {key, resolve(source, node, definition)} end),
-      description: description(Map.get(a11y, :description), node, definition),
+      state: state,
+      description: description(node, definition),
       hidden: false
     }
+
+    case a11y do
+      %{orientation: source} -> Map.put(info, :orientation, resolve(source, node, definition))
+      _none -> info
+    end
   end
+
+  # A `ListTile` is described by its subtitle and its trailing text, as its
+  # `aria-describedby` lists both (docs/adr/R-032.md, D7).
+  defp description(%Widget{type: "ListTile", props: props}, _definition) do
+    case Enum.filter([props[:subtitle], props[:trailing_text]], &present_text?/1) do
+      [] -> nil
+      parts -> Enum.join(parts, " ")
+    end
+  end
+
+  defp description(node, definition),
+    do: description(Map.get(definition.accessibility, :description), node, definition)
+
+  defp present_text?(text) when is_binary(text), do: String.trim(text) != ""
+  defp present_text?(_text), do: false
 
   defp description(nil, _node, _definition), do: nil
 
@@ -872,6 +1005,10 @@ defmodule LiveViewNative.UI.TestRenderer do
   end
 
   defp resolve(nil, _node, _definition), do: nil
+
+  # True when the prop is `nil` and has no default (docs/adr/R-032.md, D2.4).
+  defp resolve({:absent, key}, %Widget{props: props}, definition),
+    do: is_nil(Map.get(props, key)) and is_nil(prop_default(definition, key))
 
   defp resolve({:present, key}, %Widget{props: props}, _definition) do
     case Map.get(props, key) do

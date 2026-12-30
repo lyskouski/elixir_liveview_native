@@ -217,6 +217,7 @@ defmodule LiveViewNative.UI.Test do
   alias LiveViewNative.UI.{
     Action,
     App,
+    Display,
     HTMLRenderer,
     Navigation,
     Overlay,
@@ -587,7 +588,7 @@ defmodule LiveViewNative.UI.Test do
     widget = fetch_widget!(tree, id, "toggle/2")
     definition = definition(module, widget.type)
 
-    unless role(definition) in [:checkbox, :switch, :radio] do
+    unless role(definition, widget) in [:checkbox, :switch, :radio] do
       fail!("toggle/2: widget #{inspect(id)} (#{widget.type}) is not a checkbox, switch or radio")
     end
 
@@ -644,7 +645,7 @@ defmodule LiveViewNative.UI.Test do
     {view, module, tree} = view_target!(view, "set_value/3")
     widget = fetch_widget!(tree, id, "set_value/3")
     definition = definition(module, widget.type)
-    role = role(definition)
+    role = role(definition, widget)
 
     unless role in [:slider, :combobox] do
       fail!("set_value/3: widget #{inspect(id)} (#{widget.type}) is not a slider or dropdown")
@@ -767,7 +768,7 @@ defmodule LiveViewNative.UI.Test do
     widget = fetch_widget!(tree, id, "submit_text/2")
     definition = definition(module, widget.type)
 
-    unless role(definition) == :textbox do
+    unless role(definition, widget) == :textbox do
       fail!("submit_text/2: widget #{inspect(id)} (#{widget.type}) is not a text field")
     end
 
@@ -820,7 +821,7 @@ defmodule LiveViewNative.UI.Test do
     widget = fetch_widget!(tree, id, "submit_form/2")
     definition = definition(module, widget.type)
 
-    unless role(definition) == :form do
+    unless role(definition, widget) == :form do
       fail!("submit_form/2: widget #{inspect(id)} (#{widget.type}) is not a form")
     end
 
@@ -934,6 +935,55 @@ defmodule LiveViewNative.UI.Test do
     view
     |> Phoenix.LiveViewTest.element(
       ~s([id="#{escape(id)}"] button[phx-value-lvn_event="on_action"])
+    )
+    |> Phoenix.LiveViewTest.render_click()
+    |> result(view)
+  end
+
+  @doc """
+  Presses the remove button of the widget with `id`, for example a
+  `LiveViewNative.UI.Widgets.Chip`, the way a pointer, Enter or Space would
+  (`docs/adr/R-032.md`, D6).
+
+  Raises `ExUnit.AssertionError`, without sending anything, when no widget
+  has `id`, when its definition declares no `:on_delete` event with a
+  `part:` button, when the tree does not bind `:on_delete`, or when the
+  widget or its remove button is disabled.
+
+  Otherwise it clicks the rendered remove button with
+  `Phoenix.LiveViewTest.render_click/1`, so `handle_event/3` receives
+  `%LiveViewNative.UI.Event{event: :on_delete, widget_id: id}`. Returns
+  `view`, or the redirect tuple as `tap/2` does. Raises `ArgumentError` for
+  a target that is not a UI App view.
+
+      view
+      |> remove("tag-elixir")
+      |> assert_accessible()
+  """
+  @spec remove(%Phoenix.LiveViewTest.View{}, String.t()) ::
+          %Phoenix.LiveViewTest.View{} | redirect()
+  def remove(view, id) do
+    {view, module, tree} = view_target!(view, "remove/2")
+    widget = fetch_widget!(tree, id, "remove/2")
+    definition = definition(module, widget.type)
+
+    spec =
+      case definition do
+        %{events: %{on_delete: %{part: %{}} = spec}} -> spec
+        _other -> fail!("remove/2: #{widget.type} #{inspect(id)} has no remove button")
+      end
+
+    unless bound?(widget, definition, :on_delete) do
+      fail!("remove/2: #{widget.type} #{inspect(id)} has no bound on_delete")
+    end
+
+    if disabled?(widget, definition) or Display.part_disabled?(widget, spec) do
+      fail!("remove/2: the remove button of #{widget.type} #{inspect(id)} is disabled")
+    end
+
+    view
+    |> Phoenix.LiveViewTest.element(
+      ~s(button[phx-value-lvn_widget="#{escape(id)}"][phx-value-lvn_event="on_delete"])
     )
     |> Phoenix.LiveViewTest.render_click()
     |> result(view)
@@ -1280,8 +1330,9 @@ defmodule LiveViewNative.UI.Test do
 
   defp bound?(_widget, _definition, _event), do: false
 
-  defp role(%{accessibility: %{role: role}}), do: role
-  defp role(_definition), do: nil
+  # The role of the instance (docs/adr/R-032.md, D2.2).
+  defp role(%{accessibility: _} = definition, widget), do: WidgetDef.role(definition, widget)
+  defp role(_definition, _widget), do: nil
 
   # Whether the app defines `type` with a core module, whose HTML output
   # (and so its rendered wiring) is known (docs/adr/R-026.md, D8). An app
@@ -1371,7 +1422,7 @@ defmodule LiveViewNative.UI.Test do
   defp node_info!({:renderer, state}, id) do
     state
     |> TestRenderer.accessibility()
-    |> Enum.find(&(&1.id == id))
+    |> Enum.find(&(&1.id == id and not Map.has_key?(&1, :part)))
   end
 
   defp mismatches({:type, expected}, widget, _info), do: compare(:type, expected, widget.type)
@@ -1552,6 +1603,11 @@ defmodule LiveViewNative.UI.Test do
     role = info.role
     control? = events != [] or role in @interactive_roles
 
+    # An event that declares a `part:` is sent by its own native button
+    # (docs/adr/R-032.md, D6), so it is keyboard-operable for any role of
+    # the widget itself.
+    {part_events, events} = Enum.split_with(events, &part_event?(definition, &1))
+
     # An event a keyboard can trigger for the node's role (only `on_select`
     # on a `:list` today) needs no interactive role: the list's items are
     # the controls.
@@ -1565,6 +1621,9 @@ defmodule LiveViewNative.UI.Test do
       if not hidden? and name_checked?(definition, role) and blank?(info.name),
         do: [problem(:missing_name, node, path, name_text(definition, role))],
         else: []
+
+    missing_name =
+      missing_name ++ part_name_problems(node, path, definition, part_events, hidden?)
 
     adjacent_text =
       with false <- hidden?,
@@ -1602,7 +1661,9 @@ defmodule LiveViewNative.UI.Test do
   defp node_info(node, defs) do
     texts = Enum.filter(node.children, &is_binary/1)
 
-    [info] =
+    # The widget's own node comes first; part nodes follow it
+    # (docs/adr/R-032.md, D7).
+    [info | _parts] =
       TestRenderer.accessibility(%TestRenderer{tree: %{node | children: texts}, defs: defs})
 
     case {info, definition_name(node, defs)} do
@@ -1629,6 +1690,28 @@ defmodule LiveViewNative.UI.Test do
 
   defp collect_texts(%Widget{children: children}, acc),
     do: Enum.reduce(children, acc, &collect_texts/2)
+
+  defp part_event?(%{events: events}, event) do
+    match?(%{^event => %{part: %{}}}, events)
+  end
+
+  defp part_event?(_definition, _event), do: false
+
+  # `:missing_name` for each bound part button whose name prop is blank.
+  defp part_name_problems(_node, _path, _definition, _events, true = _hidden?), do: []
+
+  defp part_name_problems(node, path, definition, events, false = _hidden?) do
+    for event <- events,
+        %{part: %{name: {:prop, prop}}} = Map.fetch!(definition.events, event),
+        blank?(Map.get(node.props, prop)) do
+      problem(
+        :missing_name,
+        node,
+        path,
+        "the #{event} button needs a name; set #{inspect(prop)} to non-blank text"
+      )
+    end
+  end
 
   defp name_checked?(definition, role) do
     role in WidgetDef.name_required_roles() or
@@ -1754,12 +1837,16 @@ defmodule LiveViewNative.UI.Test do
     end)
   end
 
+  # The `action` of a widget and the `delete_action` of a `Chip`
+  # (docs/adr/R-032.md, D5).
   defp action_users(%Widget{id: id, props: props, children: children}, path, acc) do
     acc =
-      case is_map(props) && Map.get(props, :action) do
-        action when is_binary(action) -> [{action, location(id, path)} | acc]
-        _other -> acc
-      end
+      Enum.reduce([:action, :delete_action], acc, fn key, acc ->
+        case is_map(props) && Map.get(props, key) do
+          action when is_binary(action) -> [{action, location(id, path)} | acc]
+          _other -> acc
+        end
+      end)
 
     children
     |> Enum.with_index()
@@ -1820,10 +1907,11 @@ defmodule LiveViewNative.UI.Test do
      Atom.to_string(id)}
   end
 
-  defp has_role?(%Widget{type: type, children: children}, index, roles) do
+  defp has_role?(%Widget{type: type, children: children} = widget, index, roles) do
     case Map.get(index, type) do
-      %{accessibility: %{role: role}} when role != nil ->
-        role in roles or Enum.any?(children, &has_role?(&1, index, roles))
+      %{accessibility: _} = definition ->
+        WidgetDef.role(definition, widget) in roles or
+          Enum.any?(children, &has_role?(&1, index, roles))
 
       _other ->
         Enum.any?(children, &has_role?(&1, index, roles))

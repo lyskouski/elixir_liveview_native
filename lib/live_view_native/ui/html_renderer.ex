@@ -74,6 +74,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `BottomSheet` | as `Dialog`, with class `lvn-dialog lvn-sheet`, every child in the content `<div>`, no actions `<div>`, and the close button always | `dismissible: false` → no scrim, `data-lvn-dismissible="false"` |
   | `Snackbar` | `<div id="<id>" class="lvn-snackbar" role="status" data-lvn-duration="<ms>" phx-hook="LvnSnackbar"></div>`, also while closed | `open: true` → class `lvn-snackbar lvn-snackbar--open` and content `<span class="lvn-snackbar__message">message</span>[action]<button class="lvn-snackbar__close" type="button" …on_dismiss…>close_label</button>`; `action_label` → `<button class="lvn-snackbar__action" type="button" …on_action…>action_label</button>`, `action` as `Button`, `action_disabled: true` → `disabled` and no `phx-*`; `action_label` set or `duration: :infinity` → no `data-lvn-duration` |
   | `Tooltip` | `<span id="<id>" class="lvn-tooltip" data-lvn-mode="auto" phx-hook="LvnTooltip">…child…<span id="<id>-text" class="lvn-tooltip__bubble" role="tooltip" hidden>message</span></span>` | the child's control gets `aria-describedby="<id>-text"` (after its error message's id); `open: true\\|false` → `data-lvn-mode="server"`, `data-lvn-dismiss="<on_dismiss handler>"`, and `hidden` only when `false` |
+  | `Card` | `<div class="lvn-card lvn-card--elevation-<n> lvn-card--padding-<padding>">…children…</div>` | `label` → `role="group" aria-label="<label>"` (`docs/adr/R-032.md`) |
+  | `ListTile` | `<div class="lvn-list-tile">[leading]<span class="lvn-list-tile__text"><span class="lvn-list-tile__title">title</span>[<span class="lvn-list-tile__subtitle">subtitle</span>]</span>[<span class="lvn-list-tile__trailing">trailing_text[glyph]</span>]</div>` | bound `on_press` → `<button id="<id>" class="lvn-list-tile lvn-list-tile--pressable" type="button" aria-labelledby="<id>-title" aria-describedby="<id>-subtitle <id>-trailing" aria-pressed="<selected>" phx-click=…>` with ids on the title, subtitle and trailing spans, `selected: true` → class `lvn-list-tile--selected`, `disabled: true` → class `lvn-list-tile--disabled`, `disabled` and no `phx-*`, `action` as `Button`; `leading_icon` or the `Avatar` child → the leading content; icons are `aria-hidden` glyphs |
+  | `Divider` | `<hr class="lvn-divider">` | `axis: :vertical` → class `lvn-divider--vertical` and `aria-orientation="vertical"`; `inset` → class `lvn-divider--inset-<inset>`; `decorative: true` → `aria-hidden="true"` and no `aria-orientation` |
+  | `Chip` | `<span id="<id>" class="lvn-chip">[glyph]label</span>` | bound `on_press` → the content in `<button id="<id>" class="lvn-chip__main" type="button" phx-click=…>` and no `id` on the `<span>`, `selected` set → `aria-pressed="<selected>"`, `selected: true` → class `lvn-chip--selected` and an `aria-hidden` check glyph first; bound `on_delete` → `<button class="lvn-chip__delete" type="button" aria-label="<delete_label>" phx-click=… phx-value-lvn_event="on_delete"><svg … aria-hidden="true">close</svg></button>` last; `disabled: true` → class `lvn-chip--disabled` and `disabled` on both buttons, `delete_disabled: true` on the remove button only; `action` and `delete_action` as `Button` |
+  | `Badge` | `<span id="<id>" class="lvn-badge">…child…<span class="lvn-badge__count" aria-hidden="true">text</span><span id="<id>-label" hidden>label</span></span>` | the child's control gets `aria-describedby="<id>-label"` (before a `Tooltip` bubble's id); no `count` → class `lvn-badge__count lvn-badge__count--dot` and no text; a count above `max` → `<max>+`; `count: 0` and `show_zero: false` → only the child, no count, no label |
+  | `Avatar` | `<img id="<id>" class="lvn-avatar lvn-avatar--<size>" src="<src>" alt="<label>">` | no `asset` or `url` → `<span class="lvn-avatar lvn-avatar--<size>" role="img" aria-label="<label>"><span class="lvn-avatar__initials" aria-hidden="true">initials</span></span>`, or the `aria-hidden` person glyph without `initials`; `decorative: true` → `alt=""`, or `aria-hidden="true"` instead of `role` and `aria-label` |
+  | `LinearProgress` | `<div id="<id>" class="lvn-linear-progress"><span class="lvn-linear-progress__label" aria-hidden="true">label</span><div class="lvn-linear-progress__bar" role="progressbar" aria-label="<label>" aria-valuemin="<min>" aria-valuemax="<max>" aria-valuenow="<value>"><span class="lvn-linear-progress__track" aria-hidden="true"><span class="lvn-linear-progress__fill" style="--lvn-progress:<percent>"></span></span></div></div>` | `value_text` → `aria-valuetext`; no `value` → class `lvn-linear-progress--indeterminate`, `aria-busy="true"`, no `aria-valuenow`, `aria-valuetext` or `style`; `show_label: false` → no label `<span>` |
+  | `CircularProgress` | `<div id="<id>" class="lvn-circular-progress lvn-circular-progress--<size>"><div class="lvn-circular-progress__bar" role="progressbar" … style="--lvn-progress:<percent>"><svg class="lvn-circular-progress__ring" viewBox="0 0 24 24" focusable="false" aria-hidden="true">…two circles…</svg></div><span class="lvn-circular-progress__label" aria-hidden="true">label</span></div>` | as `LinearProgress`, with class `lvn-circular-progress--indeterminate` |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-button--elevated`,
@@ -122,7 +130,27 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-tab-bar`, `lvn-tab`, `lvn-tab--selected`, `lvn-tab__label`,
   `lvn-bottom-nav`, `lvn-nav-item`, `lvn-nav-item--current`,
   `lvn-nav-item__label`, `lvn-drawer` and `lvn-drawer__close`
-  (`docs/adr/R-030.md`). Body text has no style class of
+  (`docs/adr/R-030.md`), and the display widgets of `docs/adr/R-032.md`:
+  `lvn-card`, `lvn-card--elevation-<0..3>`,
+  `lvn-card--padding-<none|small|medium|large>`, `lvn-list-tile`,
+  `lvn-list-tile--pressable`, `lvn-list-tile--selected`,
+  `lvn-list-tile--disabled`, `lvn-list-tile__text`, `lvn-list-tile__title`,
+  `lvn-list-tile__subtitle`, `lvn-list-tile__trailing`, `lvn-divider`,
+  `lvn-divider--vertical`, `lvn-divider--inset-start`,
+  `lvn-divider--inset-both`, `lvn-chip`, `lvn-chip--selected`,
+  `lvn-chip--disabled`, `lvn-chip__main`, `lvn-chip__delete`,
+  `lvn-chip__check`, `lvn-badge`, `lvn-badge__count`,
+  `lvn-badge__count--dot`, `lvn-avatar`, `lvn-avatar--<size>`,
+  `lvn-avatar__initials`, `lvn-linear-progress`,
+  `lvn-linear-progress--indeterminate`, `lvn-linear-progress__label`,
+  `lvn-linear-progress__bar`, `lvn-linear-progress__track`,
+  `lvn-linear-progress__fill`, `lvn-circular-progress`,
+  `lvn-circular-progress--<size>`, `lvn-circular-progress--indeterminate`,
+  `lvn-circular-progress__bar`, `lvn-circular-progress__ring`,
+  `lvn-circular-progress__track`, `lvn-circular-progress__fill` and
+  `lvn-circular-progress__label`. `--lvn-progress` is the filled part of a
+  progress widget as a unitless percentage (`40` for 40 %), so the same
+  value sets the bar's width and the ring's `stroke-dasharray`. Body text has no style class of
   its own: `.lvn-text` and `.lvn-rich-text` carry the `:body` size.
 
   Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
@@ -692,6 +720,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   alias LiveViewNative.UI.{
     Adaptive,
     Diff,
+    Display,
     Environment,
     FormErrors,
     Icons,
@@ -728,13 +757,21 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `Switch` or `Radio` whose `action` cannot be used: `:unknown_action`
   (no keymap, or no such action), `:action_without_on_press` (a button's
   `on_press` is not bound) or `:duplicate_action` (an earlier widget names
-  the same action; `first_path` is that widget's path).
+  the same action; `first_path` is that widget's path). A `ListTile` and a
+  `Chip` get the same errors for `action`, and a `Chip` also for
+  `delete_action` (`prop: :delete_action`), with
+  `:action_without_on_delete` when `on_delete` is not bound
+  (`docs/adr/R-032.md`, D5).
   """
   @type action_error :: %{
           required(:path) => Widget.path(),
           required(:field) => :props,
-          required(:reason) => :unknown_action | :action_without_on_press | :duplicate_action,
-          required(:prop) => :action,
+          required(:reason) =>
+            :unknown_action
+            | :action_without_on_press
+            | :action_without_on_delete
+            | :duplicate_action,
+          required(:prop) => :action | :delete_action,
           required(:message) => String.t(),
           optional(:first_path) => Widget.path()
         }
@@ -1146,9 +1183,24 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # `on_submit` for a `Form`, docs/adr/R-028.md, D5).
   # A `DialogAction` sends its dialog's `on_result`, and a `Snackbar`'s
   # `action` presses its action button (docs/adr/R-031.md, D5).
+  # A pressable `ListTile` or `Chip` is a button too, and a `Chip`'s
+  # `delete_action` presses its remove button (docs/adr/R-032.md, D5).
   @action_types @button_types ++
                   @toggle_types ++
-                  ["Form", "Tab", "NavigationItem", "DialogAction", "Snackbar"]
+                  [
+                    "Form",
+                    "Tab",
+                    "NavigationItem",
+                    "DialogAction",
+                    "Snackbar",
+                    "ListTile",
+                    "Chip"
+                  ]
+
+  # The display widgets that are a native button when they bind `on_press`
+  # (docs/adr/R-032.md). They are not in `@button_types`, whose `label`
+  # and `:blank_label` rules do not fit them.
+  @pressable_types ~w(ListTile Chip)
 
   # The overlays (docs/adr/R-031.md). Each carries a LiveView hook, so each
   # needs an `id`.
@@ -1182,6 +1234,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
                 |> Map.put({"BottomSheet", :on_dismiss}, :"phx-click")
                 |> Map.put({"Snackbar", :on_action}, :"phx-click")
                 |> Map.put({"Snackbar", :on_dismiss}, :"phx-click")
+                |> Map.put({"ListTile", :on_press}, :"phx-click")
+                |> Map.put({"Chip", :on_press}, :"phx-click")
+                |> Map.put({"Chip", :on_delete}, :"phx-click")
 
   # The buttons that show only a glyph, named by `aria-label`.
   @icon_button_types ~w(IconButton FloatingActionButton)
@@ -1234,7 +1289,6 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # Text and media (docs/adr/R-024.md, D5). The name prop and the noun of
   # the two widgets whose instances are either named or decorative.
   @media_name_props %{"Image" => {:alt, "an Image"}, "Icon" => {:label, "an Icon"}}
-  @url_schemes ["http", "https"]
 
   # Scrolling lists (docs/adr/R-022.md). The context of a node while its
   # errors are collected: the parent's type, whether it is an item of a
@@ -1818,6 +1872,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     acc = overlay_errors(widget, path, acc)
     acc = label_errors(widget, path, acc)
     {acc, seen} = action_errors(widget, path, {acc, seen}, keymap)
+    {acc, seen} = delete_action_errors(widget, path, {acc, seen}, keymap)
     {acc, seen} = radio_errors(widget, path, {acc, seen})
     acc = id_errors(widget, path, ctx, acc)
     acc = box_errors(widget, path, ctx.parent, acc)
@@ -2197,6 +2252,21 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     [error | acc]
   end
 
+  # A `Badge` names its label element `<id>-label`, which its child's
+  # `aria-describedby` points to (docs/adr/R-032.md, D1).
+  defp id_errors(%Widget{id: nil, type: "Badge"}, path, _ctx, acc) do
+    error = %{
+      path: path,
+      field: :id,
+      reason: :missing_id,
+      message:
+        "a Badge must have an id: its label element is named after it, so the marked " <>
+          "widget can point to it; set :id"
+    }
+
+    [error | acc]
+  end
+
   defp id_errors(%Widget{id: nil, events: events}, path, _ctx, acc) when map_size(events) > 0 do
     error = %{
       path: path,
@@ -2473,56 +2543,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp blank?(nil), do: true
   defp blank?(text) when is_binary(text), do: String.trim(text) == ""
 
-  # Why the `Image` source is invalid, or `nil` when it is valid. A blank
-  # string counts as set, so it fails the asset or URL rule.
-  defp image_source_problem(props) do
-    case {props[:asset], props[:url]} do
-      {nil, nil} -> "neither is set; set one of them"
-      {asset, nil} -> asset_problem(asset)
-      {nil, url} -> url_problem(url)
-      {_asset, _url} -> "both are set; remove one of them"
-    end
-  end
-
-  defp asset_problem(asset) do
-    cond do
-      String.trim(asset) == "" ->
-        ":asset is blank; give a path such as \"images/logo.png\""
-
-      # Browsers drop tabs and newlines from URLs, so "\n/host/x.png" would
-      # become the external "//host/x.png" after the renderer adds "/".
-      Regex.match?(~r/[\x00-\x1F\x7F]/, asset) ->
-        ":asset contains a control character; give a plain relative path"
-
-      String.starts_with?(asset, ["/", "\\"]) ->
-        ":asset is absolute; give a path relative to the static root"
-
-      String.contains?(asset, "\\") ->
-        ":asset contains a backslash; use / between folders"
-
-      String.contains?(asset, "..") ->
-        ":asset contains \"..\"; give a path inside the static root"
-
-      Regex.match?(~r/^[A-Za-z][A-Za-z0-9+.\-]*:/, asset) ->
-        ":asset has a URL scheme; use :url for a network image"
-
-      true ->
-        nil
-    end
-  end
-
-  defp url_problem(url) do
-    case URI.new(url) do
-      {:ok, %URI{scheme: scheme, host: host}}
-      when is_binary(scheme) and is_binary(host) and host != "" ->
-        if String.downcase(scheme) in @url_schemes,
-          do: nil,
-          else: ":url must use http or https"
-
-      _invalid ->
-        ":url must be an absolute http or https URL with a host"
-    end
-  end
+  # Why the `Image` source is invalid, or `nil` when it is valid. The rule
+  # is shared with `Avatar` (docs/adr/R-032.md, Option 6A).
+  defp image_source_problem(props), do: Display.image_source_problem(props)
 
   defp where(nil), do: "the root"
   defp where(parent), do: "inside a #{parent}"
@@ -2728,6 +2751,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp noun("NavigationItem"), do: "a NavigationItem"
   defp noun("DialogAction"), do: "a DialogAction"
   defp noun("Snackbar"), do: "a Snackbar"
+  defp noun("ListTile"), do: "a ListTile"
+  defp noun("Chip"), do: "a Chip"
   defp noun(type), do: button_noun(type)
 
   # The errors of a `Form`, and of a `TextField` that binds `on_submit`
@@ -3106,7 +3131,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
     acc =
       cond do
-        type in @button_types and not Map.has_key?(widget.events, :on_press) ->
+        (type in @button_types or type in @pressable_types) and
+            not Map.has_key?(widget.events, :on_press) ->
           error = %{
             path: path,
             field: :props,
@@ -3159,6 +3185,68 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   end
 
   defp action_errors(_widget, _path, state, _keymap), do: state
+
+  # The errors of a `Chip`'s `delete_action` (docs/adr/R-032.md, D5),
+  # prepended to `acc`, in this order: `:unknown_action`,
+  # `:action_without_on_delete`, `:duplicate_action`. It shares `seen` with
+  # every other action, so a chip whose `action` equals its
+  # `delete_action` is a duplicate too.
+  defp delete_action_errors(
+         %Widget{type: "Chip", props: %{delete_action: action}} = widget,
+         path,
+         {acc, seen},
+         keymap
+       )
+       when is_binary(action) do
+    acc =
+      case __resolve_action__(keymap, action) do
+        {:ok, _id} ->
+          acc
+
+        :error ->
+          [%{unknown_action_error(path, action, keymap, "a Chip") | prop: :delete_action} | acc]
+      end
+
+    acc =
+      if Map.has_key?(widget.events, :on_delete) do
+        acc
+      else
+        error = %{
+          path: path,
+          field: :props,
+          reason: :action_without_on_delete,
+          prop: :delete_action,
+          message:
+            "a Chip with :delete_action #{inspect(action)} must bind :on_delete, because its " <>
+              "hotkey presses the remove button; add events: [on_delete: \"handler\"] or " <>
+              "remove :delete_action"
+        }
+
+        [error | acc]
+      end
+
+    case Map.fetch(seen, action) do
+      {:ok, first_path} ->
+        error = %{
+          path: path,
+          field: :props,
+          reason: :duplicate_action,
+          prop: :delete_action,
+          first_path: first_path,
+          message:
+            "the Chip at #{inspect(path)} names :delete_action #{inspect(action)}, which the " <>
+              "widget at #{inspect(first_path)} already names; a hotkey must trigger exactly " <>
+              "one control, so use another action"
+        }
+
+        {[error | acc], seen}
+
+      :error ->
+        {acc, Map.put(seen, action, path)}
+    end
+  end
+
+  defp delete_action_errors(_widget, _path, state, _keymap), do: state
 
   # `:duplicate_checked_radio` of one node, prepended to `acc`
   # (docs/adr/R-026.md, D3). `seen` records the first checked radio of each
@@ -3584,7 +3672,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       class: "lvn-image lvn-image--#{css_name(props.fit)}",
       src: src,
       alt: if(props.decorative, do: "", else: props.alt),
-      style: join_style(size_pairs(props, [:width, :height]))
+      style: join_style(size_pairs(props, [:width, :height])),
+      # Only as the child of a `Badge` (docs/adr/R-032.md, D5).
+      "aria-describedby": if(props.decorative, do: nil, else: props[:__lvn_described_by__])
     ]
 
     ["<img", attrs(attrs), ">"]
@@ -3602,7 +3692,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       role: role,
       "aria-label": label,
       "aria-hidden": hidden,
-      style: "--lvn-icon-size:#{__rem__(props.size)}rem"
+      style: "--lvn-icon-size:#{__rem__(props.size)}rem",
+      # Only as the child of a `Badge` (docs/adr/R-032.md, D5).
+      "aria-describedby": if(props.decorative, do: nil, else: props[:__lvn_described_by__])
     ]
 
     # Trusted markup read from priv/icons at compile time, not escaped.
@@ -4297,11 +4389,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       "phx-hook": "LvnTooltip"
     ]
 
+    # A `Badge` around the tooltip passes its label id through, before the
+    # bubble's id (docs/adr/R-032.md, D5).
+    described_by = join_ids([props[:__lvn_described_by__], bubble_id])
+
     child =
       Enum.map(children, fn
         %Widget{props: child_props} = child ->
           child
-          |> Map.put(:props, Map.put(child_props, :__lvn_described_by__, bubble_id))
+          |> Map.put(:props, Map.put(child_props, :__lvn_described_by__, described_by))
           |> render_node(keymap)
 
         text ->
@@ -4325,6 +4421,352 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       ">",
       escape(props.message),
       "</span></span>"
+    ]
+  end
+
+  # Display widgets (docs/adr/R-032.md, D5)
+
+  # A `Card` is a named group only with a `label`. As the panel of a
+  # `TabBar` it takes the panel's role and name instead.
+  defp render_node(%Widget{type: "Card", props: props, children: children} = widget, keymap) do
+    label = present_error(props[:label])
+
+    own =
+      case panel_attrs(widget) do
+        [] -> [role: if(label, do: "group"), "aria-label": label]
+        panel -> panel
+      end
+
+    attrs =
+      [
+        id: widget.id,
+        class:
+          "lvn-card lvn-card--elevation-#{props.elevation} lvn-card--padding-#{props.padding}"
+      ] ++ own
+
+    ["<div", attrs(attrs), ">", Enum.map(children, &render_node(&1, keymap)), "</div>"]
+  end
+
+  # A pressable `ListTile` is a native button named by its title through
+  # `aria-labelledby` and described by its subtitle and trailing text. A
+  # static one is a `<div>` whose text is read in order.
+  defp render_node(%Widget{type: "ListTile", props: props} = widget, keymap) do
+    pressable? = Display.pressable?(widget)
+    ids? = pressable? and is_binary(widget.id)
+    subtitle? = present_error(props[:subtitle]) != nil
+    trailing_text? = present_error(props[:trailing_text]) != nil
+    title_id = if ids?, do: widget.id <> "-title"
+    subtitle_id = if ids? and subtitle?, do: widget.id <> "-subtitle"
+    trailing_id = if ids? and trailing_text?, do: widget.id <> "-trailing"
+
+    leading =
+      case widget.children do
+        [%Widget{} = avatar] -> render_node(avatar, keymap)
+        _none -> if props[:leading_icon], do: glyph(props.leading_icon), else: []
+      end
+
+    subtitle =
+      if subtitle?,
+        do: [
+          "<span",
+          attrs(id: subtitle_id, class: "lvn-list-tile__subtitle"),
+          ">",
+          escape(props.subtitle),
+          "</span>"
+        ],
+        else: []
+
+    trailing =
+      if trailing_text? or props[:trailing_icon] do
+        text = if trailing_text?, do: escape(props.trailing_text), else: []
+        icon = if props[:trailing_icon], do: glyph(props.trailing_icon), else: []
+
+        [
+          "<span",
+          attrs(id: trailing_id, class: "lvn-list-tile__trailing"),
+          ">",
+          text,
+          icon,
+          "</span>"
+        ]
+      else
+        []
+      end
+
+    content = [
+      leading,
+      ~s(<span class="lvn-list-tile__text"><span),
+      attrs(id: title_id, class: "lvn-list-tile__title"),
+      ">",
+      escape(props.title),
+      "</span>",
+      subtitle,
+      "</span>",
+      trailing
+    ]
+
+    if pressable? do
+      {aria, hint} = hotkey_attrs(keymap, props[:action])
+
+      class =
+        Enum.join(
+          ["lvn-list-tile", "lvn-list-tile--pressable"] ++
+            if(props.selected, do: ["lvn-list-tile--selected"], else: []) ++
+            if(props.disabled, do: ["lvn-list-tile--disabled"], else: []),
+          " "
+        )
+
+      attrs =
+        [
+          id: widget.id,
+          class: class,
+          type: "button",
+          disabled: props.disabled,
+          "aria-labelledby": title_id,
+          "aria-describedby": join_ids([subtitle_id, trailing_id, props[:__lvn_described_by__]]),
+          "aria-pressed": to_string(props.selected),
+          "aria-keyshortcuts": aria
+        ] ++ event_attrs(widget, :on_press, props.disabled)
+
+      ["<button", attrs(attrs), ">", content, hint, "</button>"]
+    else
+      ["<div", attrs(id: widget.id, class: "lvn-list-tile"), ">", content, "</div>"]
+    end
+  end
+
+  # A `Divider` is a native `<hr>`, whose implicit role is `separator`.
+  defp render_node(%Widget{type: "Divider", props: props} = widget, _keymap) do
+    vertical? = props.axis == :vertical
+
+    class =
+      Enum.join(
+        ["lvn-divider"] ++
+          if(vertical?, do: ["lvn-divider--vertical"], else: []) ++
+          case props.inset do
+            :none -> []
+            inset -> ["lvn-divider--inset-#{inset}"]
+          end,
+        " "
+      )
+
+    attrs = [
+      id: widget.id,
+      class: class,
+      "aria-orientation": if(vertical? and not props.decorative, do: "vertical"),
+      "aria-hidden": if(props.decorative, do: "true")
+    ]
+
+    ["<hr", attrs(attrs), ">"]
+  end
+
+  # A `Chip`: plain text, or a native main button when it binds `on_press`,
+  # plus a separate remove button when it binds `on_delete`. The `id` is
+  # on the main button when there is one, else on the root `<span>`.
+  defp render_node(%Widget{type: "Chip", props: props, events: events} = widget, keymap) do
+    pressable? = Display.pressable?(widget)
+    selected = props[:selected]
+
+    class =
+      Enum.join(
+        ["lvn-chip"] ++
+          if(selected == true, do: ["lvn-chip--selected"], else: []) ++
+          if(props.disabled, do: ["lvn-chip--disabled"], else: []),
+        " "
+      )
+
+    check = if selected == true, do: glyph("check", "lvn-chip__check"), else: []
+    icon = if props[:icon], do: glyph(props.icon), else: []
+    content = [check, icon, escape(props.label)]
+
+    main =
+      if pressable? do
+        {aria, hint} = hotkey_attrs(keymap, props[:action])
+
+        attrs =
+          [
+            id: widget.id,
+            class: "lvn-chip__main",
+            type: "button",
+            disabled: props.disabled,
+            "aria-pressed": if(is_boolean(selected), do: to_string(selected)),
+            "aria-describedby": props[:__lvn_described_by__],
+            "aria-keyshortcuts": aria
+          ] ++ event_attrs(widget, :on_press, props.disabled)
+
+        ["<button", attrs(attrs), ">", content, hint, "</button>"]
+      else
+        content
+      end
+
+    delete =
+      if is_map_key(events, :on_delete) do
+        disabled = props.disabled or props.delete_disabled
+        {aria, hint} = hotkey_attrs(keymap, props[:delete_action])
+
+        attrs =
+          [
+            class: "lvn-chip__delete",
+            type: "button",
+            disabled: disabled,
+            "aria-label": props[:delete_label],
+            "aria-keyshortcuts": aria
+          ] ++ event_attrs(widget, :on_delete, disabled)
+
+        ["<button", attrs(attrs), ">", glyph("close"), hint, "</button>"]
+      else
+        []
+      end
+
+    root_id = if pressable?, do: nil, else: widget.id
+    ["<span", attrs(id: root_id, class: class), ">", main, delete, "</span>"]
+  end
+
+  # A `Badge` gives its child `aria-describedby` to the hidden label, and
+  # shows the count or dot `aria-hidden`. When nothing is shown, only the
+  # child is rendered, without the description.
+  defp render_node(%Widget{type: "Badge", props: props, children: children} = widget, keymap) do
+    case Display.badge_text(widget) do
+      nil ->
+        [
+          "<span",
+          attrs(id: widget.id, class: "lvn-badge"),
+          ">",
+          Enum.map(children, &render_node(&1, keymap)),
+          "</span>"
+        ]
+
+      text ->
+        label_id = widget.id <> "-label"
+
+        child =
+          Enum.map(children, fn
+            %Widget{props: child_props} = child ->
+              described_by = join_ids([label_id, child_props[:__lvn_described_by__]])
+
+              child
+              |> Map.put(:props, Map.put(child_props, :__lvn_described_by__, described_by))
+              |> render_node(keymap)
+
+            other ->
+              render_node(other, keymap)
+          end)
+
+        count_class =
+          if text == "", do: "lvn-badge__count lvn-badge__count--dot", else: "lvn-badge__count"
+
+        [
+          "<span",
+          attrs(id: widget.id, class: "lvn-badge"),
+          ">",
+          child,
+          "<span",
+          attrs(class: count_class, "aria-hidden": "true"),
+          ">",
+          escape(text),
+          "</span><span",
+          attrs(id: label_id, hidden: true),
+          ">",
+          escape(props.label),
+          "</span></span>"
+        ]
+    end
+  end
+
+  # An `Avatar`: an `<img>` for a picture, else a `role="img"` `<span>`
+  # with `aria-hidden` initials or a person glyph.
+  defp render_node(%Widget{type: "Avatar", props: props} = widget, _keymap) do
+    class = "lvn-avatar lvn-avatar--#{props.size}"
+    described_by = props[:__lvn_described_by__]
+
+    if props[:asset] || props[:url] do
+      src = if props[:asset], do: "/" <> props.asset, else: props.url
+
+      attrs = [
+        id: widget.id,
+        class: class,
+        src: src,
+        alt: if(props.decorative, do: "", else: props[:label]),
+        "aria-describedby": if(props.decorative, do: nil, else: described_by)
+      ]
+
+      ["<img", attrs(attrs), ">"]
+    else
+      inner =
+        case present_error(props[:initials]) do
+          nil ->
+            glyph("person")
+
+          initials ->
+            [
+              ~s(<span class="lvn-avatar__initials" aria-hidden="true">),
+              escape(String.trim(initials)),
+              "</span>"
+            ]
+        end
+
+      attrs =
+        if props.decorative,
+          do: [id: widget.id, class: class, "aria-hidden": "true"],
+          else: [
+            id: widget.id,
+            class: class,
+            role: "img",
+            "aria-label": props[:label],
+            "aria-describedby": described_by
+          ]
+
+      ["<span", attrs(attrs), ">", inner, "</span>"]
+    end
+  end
+
+  defp render_node(%Widget{type: "LinearProgress", props: props} = widget, _keymap) do
+    fraction = Display.progress_fraction(widget)
+
+    class =
+      if fraction,
+        do: "lvn-linear-progress",
+        else: "lvn-linear-progress lvn-linear-progress--indeterminate"
+
+    fill_style = if fraction, do: "--lvn-progress:" <> percent(fraction)
+
+    [
+      "<div",
+      attrs(id: widget.id, class: class),
+      ">",
+      progress_label(props, "lvn-linear-progress__label"),
+      "<div",
+      attrs(progress_attrs(props, "lvn-linear-progress__bar", nil)),
+      ~s(><span class="lvn-linear-progress__track" aria-hidden="true"><span),
+      attrs(class: "lvn-linear-progress__fill", style: fill_style),
+      "></span></span></div></div>"
+    ]
+  end
+
+  # The ring is two circles of `pathLength="100"`, so the stylesheet draws
+  # the fill with `stroke-dasharray` from the unitless `--lvn-progress`.
+  defp render_node(%Widget{type: "CircularProgress", props: props} = widget, _keymap) do
+    fraction = Display.progress_fraction(widget)
+
+    class =
+      Enum.join(
+        ["lvn-circular-progress", "lvn-circular-progress--#{props.size}"] ++
+          if(fraction, do: [], else: ["lvn-circular-progress--indeterminate"]),
+        " "
+      )
+
+    style = if fraction, do: "--lvn-progress:" <> percent(fraction)
+
+    [
+      "<div",
+      attrs(id: widget.id, class: class),
+      "><div",
+      attrs(progress_attrs(props, "lvn-circular-progress__bar", style)),
+      ~s(><svg class="lvn-circular-progress__ring" viewBox="0 0 24 24" focusable="false" ),
+      ~s(aria-hidden="true"><circle class="lvn-circular-progress__track" cx="12" cy="12" ),
+      ~s(r="10" pathLength="100"></circle><circle class="lvn-circular-progress__fill" ),
+      ~s(cx="12" cy="12" r="10" pathLength="100"></circle></svg></div>),
+      progress_label(props, "lvn-circular-progress__label"),
+      "</div>"
     ]
   end
 
@@ -4655,6 +5097,61 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       ~s(<svg class="lvn-icon" viewBox="0 0 24 24" focusable="false" aria-hidden="true">),
       Icons.svg(name),
       "</svg>"
+    ]
+  end
+
+  # The same decorative glyph with an extra class, for example the check
+  # mark of a selected `Chip` (docs/adr/R-032.md, D5).
+  defp glyph(name, class) do
+    [
+      ~s(<svg class="lvn-icon ),
+      class,
+      ~s(" viewBox="0 0 24 24" focusable="false" aria-hidden="true">),
+      Icons.svg(name),
+      "</svg>"
+    ]
+  end
+
+  # Space-joined ids for `aria-describedby`, `nil` and duplicates dropped,
+  # or `nil` when none is left. An id may already be a space-separated
+  # list, passed on by a `Badge` or `Tooltip`.
+  defp join_ids(ids) do
+    case ids |> Enum.reject(&is_nil/1) |> Enum.flat_map(&String.split/1) |> Enum.uniq() do
+      [] -> nil
+      ids -> Enum.join(ids, " ")
+    end
+  end
+
+  # The fill of a progress widget, `0.0..1.0`, as a unitless percentage
+  # with at most 2 decimals and no trailing zeros, for `--lvn-progress`.
+  defp percent(fraction) do
+    string = :erlang.float_to_binary(fraction * 100, decimals: 2)
+    string |> String.trim_trailing("0") |> String.trim_trailing(".")
+  end
+
+  # The visible label of a progress widget. It is `aria-hidden`, because
+  # the same text is the bar's `aria-label` and would be read twice.
+  defp progress_label(%{show_label: false}, _class), do: []
+
+  defp progress_label(props, class) do
+    ["<span", attrs(class: class, "aria-hidden": "true"), ">", escape(props.label), "</span>"]
+  end
+
+  # The `role="progressbar"` attributes, in the documented order. An
+  # indeterminate bar has no value, but `aria-busy` (docs/adr/R-032.md, D5).
+  defp progress_attrs(props, class, style) do
+    value = props[:value]
+
+    [
+      class: class,
+      role: "progressbar",
+      "aria-label": props.label,
+      "aria-valuemin": to_string(props.min),
+      "aria-valuemax": to_string(props.max),
+      "aria-valuenow": if(is_number(value), do: to_string(value)),
+      "aria-valuetext": if(is_number(value), do: props[:value_text]),
+      "aria-busy": if(is_nil(value), do: "true"),
+      style: style
     ]
   end
 

@@ -114,16 +114,33 @@ defmodule LiveViewNative.UI.Widgets do
       action.
     * `LiveViewNative.UI.Widgets.Tooltip` (`"Tooltip"`): a short
       description of one control, shown on hover, focus or long press.
+    * `LiveViewNative.UI.Widgets.Card` (`"Card"`): a bordered surface that
+      groups related content, a named group when it has a label.
+    * `LiveViewNative.UI.Widgets.ListTile` (`"ListTile"`): one row of a
+      list with a title, an optional second line and leading and trailing
+      content, a button when it binds `on_press`.
+    * `LiveViewNative.UI.Widgets.Divider` (`"Divider"`): a thin line
+      between sections.
+    * `LiveViewNative.UI.Widgets.Chip` (`"Chip"`): a compact label for a
+      tag, a filter or an input, which can be pressed, toggled or removed.
+    * `LiveViewNative.UI.Widgets.Badge` (`"Badge"`): a small count or dot
+      attached to one widget.
+    * `LiveViewNative.UI.Widgets.Avatar` (`"Avatar"`): a round picture or
+      initials that identify a person or thing.
+    * `LiveViewNative.UI.Widgets.LinearProgress` (`"LinearProgress"`): a
+      horizontal progress bar.
+    * `LiveViewNative.UI.Widgets.CircularProgress` (`"CircularProgress"`):
+      a round progress indicator.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
   renderer that accepts definitions. Later widget items (R-031 to R-034)
   extend `core/0` and the renderers' mappings; R-031 added the overlays
-  above, so R-032 to R-034 remain. See `docs/adr/R-007.md`,
-  `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
-  `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md`,
-  `docs/adr/R-025.md`, `docs/adr/R-026.md`, `docs/adr/R-027.md`,
-  `docs/adr/R-028.md`, `docs/adr/R-029.md`, `docs/adr/R-030.md` and
-  `docs/adr/R-031.md`.
+  and R-032 the display widgets above, so R-033 and R-034 remain. See
+  `docs/adr/R-007.md`, `docs/adr/R-020.md`, `docs/adr/R-021.md`,
+  `docs/adr/R-022.md`, `docs/adr/R-023.md`, `docs/adr/R-093.md`,
+  `docs/adr/R-024.md`, `docs/adr/R-025.md`, `docs/adr/R-026.md`,
+  `docs/adr/R-027.md`, `docs/adr/R-028.md`, `docs/adr/R-029.md`,
+  `docs/adr/R-030.md`, `docs/adr/R-031.md` and `docs/adr/R-032.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
@@ -131,16 +148,22 @@ defmodule LiveViewNative.UI.Widgets do
     AdaptiveLayout,
     Align,
     AppBar,
+    Avatar,
+    Badge,
     BottomNavigationBar,
     BottomSheet,
     Button,
+    Card,
     Center,
     Checkbox,
+    Chip,
+    CircularProgress,
     Column,
     Container,
     DatePicker,
     Dialog,
     DialogAction,
+    Divider,
     Drawer,
     Dropdown,
     DropdownItem,
@@ -153,6 +176,8 @@ defmodule LiveViewNative.UI.Widgets do
     Icon,
     IconButton,
     Image,
+    LinearProgress,
+    ListTile,
     ListView,
     NavigationItem,
     OutlinedButton,
@@ -239,7 +264,15 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.DialogAction,
         LiveViewNative.UI.Widgets.BottomSheet,
         LiveViewNative.UI.Widgets.Snackbar,
-        LiveViewNative.UI.Widgets.Tooltip
+        LiveViewNative.UI.Widgets.Tooltip,
+        LiveViewNative.UI.Widgets.Card,
+        LiveViewNative.UI.Widgets.ListTile,
+        LiveViewNative.UI.Widgets.Divider,
+        LiveViewNative.UI.Widgets.Chip,
+        LiveViewNative.UI.Widgets.Badge,
+        LiveViewNative.UI.Widgets.Avatar,
+        LiveViewNative.UI.Widgets.LinearProgress,
+        LiveViewNative.UI.Widgets.CircularProgress
       ]
 
   """
@@ -297,6 +330,14 @@ defmodule LiveViewNative.UI.Widgets do
       DialogAction,
       BottomSheet,
       Snackbar,
-      Tooltip
+      Tooltip,
+      Card,
+      ListTile,
+      Divider,
+      Chip,
+      Badge,
+      Avatar,
+      LinearProgress,
+      CircularProgress
     ]
 end

@@ -295,7 +295,8 @@ defmodule LiveViewNative.UI.WidgetDefTest do
     :heading,
     :dialog,
     :form,
-    :tabpanel
+    :tabpanel,
+    :progressbar
   ]
 
   # The options a role needs besides :name, so that a missing :name is the
@@ -1497,6 +1498,185 @@ defmodule LiveViewNative.UI.WidgetDefTest do
         compile_error("OrDefault", "prop :gap, {:or, [:integer, :string]}, default: :m")
 
       assert message =~ ":default must be of type :integer or be of type :string"
+    end
+  end
+
+  # docs/adr/R-032.md, D2
+  describe "R-032 declaration options" do
+    test "role: :separator compiles, with orientation from a horizontal/vertical prop" do
+      module =
+        compile_widget(
+          "Separator",
+          """
+          prop :axis, {:one_of, [:vertical, :horizontal]}, default: :horizontal
+          accessibility role: :separator, orientation: {:prop, :axis}
+          """,
+          ~s(, type: "Sep")
+        )
+
+      assert %{role: :separator, orientation: {:prop, :axis}} =
+               module.__widget_def__().accessibility
+
+      assert :separator in WidgetDef.name_required_roles() == false
+    end
+
+    test "role: :progressbar without :name raises ArgumentError at compile time" do
+      assert :progressbar in WidgetDef.name_required_roles()
+
+      {name, message} =
+        compile_error("ProgressNoName", "prop :v, :number\naccessibility role: :progressbar")
+
+      assert message =~ name
+      assert message =~ "role :progressbar requires :name"
+    end
+
+    test "orientation is rejected for another role, a wrong source or a wrong prop type" do
+      cases = [
+        {"OrientButton",
+         "prop :l, :string\nprop :axis, {:one_of, [:horizontal, :vertical]}\n" <>
+           "accessibility role: :button, name: {:prop, :l}, orientation: {:prop, :axis}",
+         "only for role :separator"},
+        {"OrientSource", "accessibility role: :separator, orientation: :axis",
+         ":orientation must be {:prop, prop_name}"},
+        {"OrientType",
+         "prop :axis, :atom\naccessibility role: :separator, orientation: {:prop, :axis}",
+         ":orientation needs a {:one_of, [:horizontal, :vertical]} prop"},
+        {"OrientMissing", "accessibility role: :separator, orientation: {:prop, :axis}",
+         "which is not declared"}
+      ]
+
+      for {name, body, expected} <- cases do
+        {_module, message} = compile_error(name, body)
+        assert message =~ expected, name
+      end
+    end
+
+    test "role_if and else_role must come together, with a known condition and a plain role" do
+      base = "prop :l, :string\nevent :on_press\n"
+
+      cases = [
+        {"RoleIfAlone",
+         "accessibility role: :button, name: {:prop, :l}, role_if: {:bound, :on_press}",
+         ":role_if needs :else_role"},
+        {"ElseAlone", "accessibility role: :button, name: {:prop, :l}, else_role: :text",
+         ":else_role needs :role_if"},
+        {"ElseRole",
+         "accessibility role: :button, name: {:prop, :l}, role_if: {:bound, :on_press}, else_role: :button",
+         ":else_role must be one of [:text, :generic]"},
+        {"RoleIfShape",
+         "accessibility role: :button, name: {:prop, :l}, role_if: :on_press, else_role: :text",
+         ":role_if must be {:bound, event} or {:present, prop_name}"},
+        {"RoleIfEvent",
+         "accessibility role: :button, name: {:prop, :l}, role_if: {:bound, :on_tap}, else_role: :text",
+         "names an event that is not declared"},
+        {"RoleIfProp",
+         "prop :n, :integer\naccessibility role: :group, name: {:prop, :l}, role_if: {:present, :n}, else_role: :generic",
+         ":role_if {:present, _} uses prop :n of type :integer"}
+      ]
+
+      for {name, body, expected} <- cases do
+        {_module, message} = compile_error(name, base <> body)
+        assert message =~ expected, name
+      end
+    end
+
+    test "{:absent, prop} is a state source for any key but :checked" do
+      module =
+        compile_widget(
+          "Absent",
+          """
+          prop :label, :string
+          prop :value, :number
+          accessibility role: :progressbar, name: {:prop, :label}, value: {:prop, :value},
+                        state: [busy: {:absent, :value}]
+          """,
+          ~s(, type: "Busy")
+        )
+
+      assert module.__widget_def__().accessibility.state == %{busy: {:absent, :value}}
+
+      {_module, message} =
+        compile_error(
+          "AbsentChecked",
+          "prop :l, :string\nprop :c, :boolean\naccessibility role: :checkbox, name: {:prop, :l}, " <>
+            "state: [checked: {:absent, :c}]"
+        )
+
+      assert message =~ "state :checked must be {:prop, prop_name}"
+
+      {_module, message} =
+        compile_error(
+          "AbsentMissing",
+          "prop :l, :string\naccessibility role: :group, name: {:prop, :l}, state: [busy: {:absent, :x}]"
+        )
+
+      assert message =~ "uses prop :x, which is not declared"
+    end
+
+    test "an event part is checked at compile time" do
+      ok =
+        compile_widget(
+          "Part",
+          """
+          prop :l, :string
+          prop :dl, :string
+          prop :da, :string
+          prop :dd, :boolean, default: false
+          event :on_delete, part: [role: :button, name: {:prop, :dl}, action: :da, disabled: {:prop, :dd}]
+          accessibility role: :text, name: {:prop, :l}
+          """,
+          ~s(, type: "Parted")
+        )
+
+      assert ok.__widget_def__().events.on_delete.part ==
+               %{role: :button, name: {:prop, :dl}, action: :da, disabled: {:prop, :dd}}
+
+      refute Map.has_key?(Button.__widget_def__().events[:on_press] || %{}, :part)
+
+      base = "prop :l, :string\nprop :dl, :string\nprop :n, :integer\n"
+      a11y = "\naccessibility role: :text, name: {:prop, :l}"
+
+      cases = [
+        {"PartList", "event :on_delete, part: :x", ":part must be a keyword list"},
+        {"PartKey", "event :on_delete, part: [role: :button, name: {:prop, :dl}, label: 1]",
+         ":part has unknown option :label"},
+        {"PartRole", "event :on_delete, part: [role: :link, name: {:prop, :dl}]",
+         ":part needs `role: :button`"},
+        {"PartName", "event :on_delete, part: [role: :button]",
+         ":part needs `name: {:prop, prop_name}`"},
+        {"PartNameType", "event :on_delete, part: [role: :button, name: {:prop, :n}]",
+         ":part :name uses prop :n of type :integer"},
+        {"PartAction", "event :on_delete, part: [role: :button, name: {:prop, :dl}, action: :zz]",
+         ":part :action uses prop :zz, which is not declared"},
+        {"PartDisabled",
+         "event :on_delete, part: [role: :button, name: {:prop, :dl}, disabled: {:prop, :dl}]",
+         ":part :disabled uses prop :dl of type :string"}
+      ]
+
+      for {name, body, expected} <- cases do
+        {_module, message} = compile_error(name, base <> body <> a11y)
+        assert message =~ expected, name
+      end
+    end
+
+    test "role/2 follows role_if for bound, unbound, labelled and unlabelled instances" do
+      alias LiveViewNative.UI.Widgets
+
+      tile = Widgets.ListTile.__widget_def__()
+      card = Widgets.Card.__widget_def__()
+
+      assert WidgetDef.role(
+               tile,
+               Widget.new("ListTile", id: "t", title: "A", events: [on_press: "x"])
+             ) ==
+               :button
+
+      assert WidgetDef.role(tile, Widget.new("ListTile", title: "A")) == :text
+      assert WidgetDef.role(card, Widget.new("Card", label: "Billing")) == :group
+      assert WidgetDef.role(card, Widget.new("Card", label: "  ")) == :generic
+      assert WidgetDef.role(card, Widget.new("Card")) == :generic
+      assert WidgetDef.role(AllTypes.__widget_def__(), Widget.new("AllTypes")) == nil
+      assert WidgetDef.role(Button.__widget_def__(), Widget.new("Button", label: "Go")) == :button
     end
   end
 end

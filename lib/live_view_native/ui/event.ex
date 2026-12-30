@@ -52,7 +52,7 @@ defmodule LiveViewNative.UI.Event do
   |---|---|
   | `:unknown_widget` | no widget in the tree has the id in `"lvn_widget"` |
   | `:unbound_event` | the widget does not both declare and bind the event in `"lvn_event"` |
-  | `:disabled` | the widget's declared `disabled` accessibility state is `true` |
+  | `:disabled` | the widget's declared `disabled` accessibility state is `true`, or the event is sent by a `part:` button whose `disabled` prop is `true` (`docs/adr/R-032.md`) |
   | `:invalid_value` | the value is missing or does not convert to the declared type |
   | `:closed` | the widget is an overlay that is not open, or lies inside one (`docs/adr/R-031.md`) |
   | `:inert` | a modal `Dialog` or `BottomSheet` is open and the widget is outside it (`docs/adr/R-031.md`) |
@@ -118,6 +118,7 @@ defmodule LiveViewNative.UI.Event do
          {:ok, definition} <- fetch_definition(definitions, widget.type),
          {:ok, name, spec} <- fetch_event(widget, definition, params),
          :ok <- check_enabled(widget, definition),
+         :ok <- check_part_enabled(widget, spec),
          {:ok, value} <- convert_value(spec, params) do
       {:ok, Map.fetch!(widget.events, name),
        %__MODULE__{event: name, widget_id: id, widget_type: widget.type, value: value}}
@@ -179,6 +180,16 @@ defmodule LiveViewNative.UI.Event do
         :ok
     end
   end
+
+  # An event sent by a part button (docs/adr/R-032.md, D2.5) is rejected
+  # when the prop its `part` names in `:disabled` is `true`, for example a
+  # `Chip`'s `delete_disabled`. Every part prop defaults to `false`.
+  defp check_part_enabled(%Widget{props: props}, %{part: %{disabled: {:prop, prop}}})
+       when is_map(props) do
+    if Map.get(props, prop) === true, do: {:error, :disabled}, else: :ok
+  end
+
+  defp check_part_enabled(_widget, _spec), do: :ok
 
   # Falls back to the prop default, so a tree that was not validated (and
   # has no defaults filled in) still decodes correctly.

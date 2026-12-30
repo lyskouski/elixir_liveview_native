@@ -238,13 +238,14 @@ defmodule LiveViewNative.UI.AppTest do
         compile("""
         defmodule MODULE do
           use Phoenix.LiveView
-          use LiveViewNative.UI.App, widgets: [LiveViewNative.UI.TestWidgets.Divider]
+          use LiveViewNative.UI.App, widgets: [LiveViewNative.UI.TestWidgets.Bag]
           def widget_tree(_), do: nil
         end
         """)
 
+      # "Divider" was used here until R-032 made it a core widget.
       error = assert_raise ArgumentError, run
-      assert error.message =~ ~s(declares type "Divider")
+      assert error.message =~ ~s(declares type "Bag")
       assert error.message =~ "HTMLRenderer renders only"
     end
 
