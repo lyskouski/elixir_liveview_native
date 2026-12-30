@@ -1671,4 +1671,181 @@ defmodule LiveViewNative.UI.StylesheetTest do
       assert {"overflow-wrap", "anywhere"} in declarations(rule(css, ".lvn-form__error"))
     end
   end
+
+  describe "themes (R-029)" do
+    alias LiveViewNative.UI.{Contrast, Theme}
+
+    @theme_tokens ~w(text background primary on-primary border focus surface error)
+    @theme_selectors [".lvn-app", ".lvn-theme"]
+
+    defp token_key(css_name), do: css_name |> String.replace("-", "_") |> String.to_atom()
+
+    # The declarations of the first rule for `selector` in `css`, which may
+    # be indented (inside `@media`), with comments removed.
+    defp decls(css, selector) do
+      pattern = ~r/(?:^|\n)\s*#{Regex.escape(selector)}\s*\{([^}]*)\}/
+
+      case Regex.run(pattern, strip_comments(css), capture: :all_but_first) do
+        [body] -> declarations(body)
+        nil -> flunk("no rule for #{selector}")
+      end
+    end
+
+    # `%{token => hex}` of the `--lvn-dark-color-<token>: #rrggbb` lines.
+    defp dark_colors(css) do
+      ~r/--lvn-dark-color-([a-z-]+):\s*(#[0-9a-fA-F]{6});/
+      |> Regex.scan(css, capture: :all_but_first)
+      |> Map.new(fn [token, hex] -> {token_key(token), String.downcase(hex)} end)
+    end
+
+    defp rem_to_px(value) do
+      {rem, "rem"} = Float.parse(value)
+      round(rem * 16)
+    end
+
+    defp number(value) do
+      {n, ""} = Float.parse(value)
+      n
+    end
+
+    test "Theme.default() light colors equal the :root --lvn-color-* values", %{css: css} do
+      root =
+        css
+        |> Contrast.colors()
+        |> Map.new(fn {"--lvn-color-" <> token, hex} -> {token_key(token), hex} end)
+
+      assert root == Theme.default().colors.light
+    end
+
+    test "Theme.default() dark colors equal the dark block, which meets every pair", %{css: css} do
+      dark = dark_colors(css)
+      assert dark == Theme.default().colors.dark
+
+      assert css =~ ~r/default dark colors|Default dark colors/
+    end
+
+    test "Theme.default() type scale and spacing equal the :root values", %{css: css} do
+      root = css |> decls(":root") |> Map.new()
+      typography = Theme.default().typography
+
+      for style <- ~w(display headline title body label caption)a do
+        assert rem_to_px(root["--lvn-text-#{style}-size"]) == typography[style].size, "#{style}"
+
+        assert number(root["--lvn-text-#{style}-line-height"]) == typography[style].line_height,
+               "#{style}"
+      end
+
+      for {name, px} <- Theme.default().spacing do
+        assert rem_to_px(root["--lvn-space-#{name}"]) == px, "#{name}"
+      end
+    end
+
+    test ".lvn-app and .lvn-theme define every --lvn-color-* from --lvn-light-color-*", %{
+      css: css
+    } do
+      for selector <- @theme_selectors do
+        mapping = decls(css, selector)
+
+        for token <- @theme_tokens do
+          assert {"--lvn-color-#{token}",
+                  "var(--lvn-light-color-#{token}, var(--lvn-root-color-#{token}))"} in mapping,
+                 "#{selector} #{token}"
+        end
+      end
+
+      root = decls(css, ":root")
+
+      for token <- @theme_tokens do
+        assert {"--lvn-root-color-#{token}", "var(--lvn-color-#{token})"} in root, token
+      end
+    end
+
+    test "prefers-color-scheme: dark and [data-lvn-brightness=\"dark\"] select the dark set",
+         %{css: css} do
+      body = media(css, "(prefers-color-scheme: dark)")
+
+      for selector <- @theme_selectors do
+        media_rule = decls(body, ~s|#{selector}:not([data-lvn-brightness="light"])|)
+        forced = decls(css, ~s(#{selector}[data-lvn-brightness="dark"]))
+
+        for dark <- [media_rule, forced] do
+          for token <- @theme_tokens do
+            assert {"--lvn-color-#{token}", "var(--lvn-dark-color-#{token})"} in dark,
+                   "#{selector} #{token}"
+          end
+
+          assert {"color-scheme", "dark"} in dark, selector
+        end
+      end
+
+      # Equal specificity, so the forced rule must come after the media block.
+      [media_at] = Regex.run(~r/@media \(prefers-color-scheme: dark\)/, css, return: :index)
+      [forced_at] = Regex.run(~r/\n\.lvn-app\[data-lvn-brightness="dark"\]/, css, return: :index)
+      assert elem(forced_at, 0) > elem(media_at, 0)
+    end
+
+    test "both rules reset the base copies, set color-scheme and paint background and text",
+         %{css: css} do
+      for selector <- @theme_selectors do
+        found = decls(css, selector)
+
+        for expected <- [
+              {"--lvn-base-text", "var(--lvn-color-text)"},
+              {"--lvn-base-focus", "var(--lvn-color-focus)"},
+              {"--lvn-base-error", "var(--lvn-color-error)"},
+              {"--lvn-button-quiet", "initial"},
+              {"color-scheme", "light"},
+              {"background-color", "var(--lvn-color-background)"},
+              {"color", "var(--lvn-color-text)"}
+            ] do
+          assert expected in found, "#{selector}: #{inspect(expected)}"
+        end
+      end
+    end
+
+    test ".lvn-theme sets no display, overflow, outline, order, width or height (1.4.10, 2.4.7)",
+         %{css: css} do
+      for {selectors, body} <- all_rules(css),
+          Enum.any?(selectors, &String.starts_with?(&1, ".lvn-theme")) do
+        refute body =~ ~r/(^|[\s;])display\s*:/, inspect(selectors)
+        refute body =~ ~r/overflow/, inspect(selectors)
+        refute body =~ ~r/outline/, inspect(selectors)
+        refute body =~ ~r/(^|[\s;])order\s*:/, inspect(selectors)
+        refute body =~ ~r/(^|[\s;])(min-|max-)?(width|height)\s*:/, inspect(selectors)
+        refute body =~ ~r/\d\s*px\b/, inspect(selectors)
+      end
+    end
+
+    test "state signals do not depend on the light or dark set (1.4.1)", %{css: css} do
+      for {selectors, body} <- all_rules(css),
+          Enum.any?(selectors, &(&1 =~ ~r/:disabled|\[disabled\]|\[aria-invalid|:checked/)) do
+        refute body =~ ~r/--lvn-(light|dark)-/, inspect(selectors)
+      end
+
+      # Only :root, .lvn-app and .lvn-theme name the per-variant properties.
+      for {selectors, body} <- all_rules(css), body =~ ~r/--lvn-(light|dark)-/ do
+        for selector <- selectors do
+          assert selector == ":root" or selector =~ ~r/^\.lvn-(app|theme)(\[|:not|$)/, selector
+        end
+      end
+    end
+
+    test "Text, RichText and monospace Span read the theme fonts with the current fallbacks",
+         %{css: css} do
+      for selector <- [".lvn-text", ".lvn-rich-text", ".lvn-app", ".lvn-theme"] do
+        assert {"font-family", "var(--lvn-font-family)"} in decls(css, selector), selector
+      end
+
+      assert decls(css, ".lvn-span.lvn-span--monospace") == [
+               {"font-family", "var(--lvn-font-family-mono, ui-monospace, monospace)"}
+             ]
+    end
+
+    test "the header says to theme with LiveViewNative.UI.Theme and where overrides still work",
+         %{css: css} do
+      [header] = Regex.run(~r{\A/\*.*?\*/}s, css)
+      assert header =~ "LiveViewNative.UI.Theme"
+      assert header =~ "only on :root"
+    end
+  end
 end

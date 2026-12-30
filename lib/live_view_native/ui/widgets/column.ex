@@ -4,18 +4,23 @@ defmodule LiveViewNative.UI.Widgets.Column do
 
   Props:
 
-    * `:spacing` (`:integer`, optional) - the gap between children, in CSS
-      pixels at the default text size. Renderers convert it to a unit that
-      follows the user's text size.
+    * `:spacing` (`:integer` or a spacing token, optional) - the gap between
+      children. An integer is in CSS pixels at the default text size;
+      renderers convert it to a unit that follows the user's text size. A
+      token `:xs`, `:s`, `:m`, `:l` or `:xl` uses that step of the
+      `LiveViewNative.UI.Theme` spacing scale in effect, so the gap follows
+      the app theme and any enclosing `"Theme"` widget.
 
   Accessibility: `role: :generic`. It exposes no role of its own and keeps
   its children exposed.
 
   `LiveViewNative.UI.HTMLRenderer` renders it as `<div class="lvn-column">`
-  with `style="--lvn-spacing:<spacing/16>rem"` when `:spacing` is set.
+  with `style="--lvn-spacing:<spacing/16>rem"` when `:spacing` is an
+  integer, and `style="--lvn-spacing:var(--lvn-space-<token>)"` when it is a
+  token.
   """
 
   use LiveViewNative.UI.WidgetDef, type: "Column"
-  prop(:spacing, :integer)
+  prop(:spacing, {:or, [:integer, {:one_of, [:xs, :s, :m, :l, :xl]}]})
   accessibility(role: :generic)
 end

@@ -61,6 +61,7 @@ defmodule LiveViewNative.UI.WidgetDef do
   | `:list` | a proper list |
   | `{:list, type}` | a proper list whose every element matches `type` |
   | `{:one_of, values}` | a value `===` to one item of the non-empty list `values` |
+  | `{:or, types}` | a value that matches any item of `types`, a list of at least two other types (neither `:any` nor `{:or, _}`) |
 
   Values are never converted: the string `"3"` is not an `:integer`.
 
@@ -357,6 +358,7 @@ defmodule LiveViewNative.UI.WidgetDef do
           | :list
           | {:list, prop_type()}
           | {:one_of, [term(), ...]}
+          | {:or, [prop_type(), ...]}
 
   @typedoc """
   One declared prop. `default` is `nil` when `has_default` is `false`.
@@ -702,8 +704,9 @@ defmodule LiveViewNative.UI.WidgetDef do
         module,
         name,
         "unknown type #{inspect(type)}, supported types are " <>
-          "#{inspect(@simple_types)}, {:list, type} and {:one_of, values} " <>
-          "with a non-empty list of values"
+          "#{inspect(@simple_types)}, {:list, type}, {:one_of, values} " <>
+          "with a non-empty list of values and {:or, types} with at least two " <>
+          "types other than :any and {:or, _}"
       )
     end
 
@@ -1580,6 +1583,15 @@ defmodule LiveViewNative.UI.WidgetDef do
   defp valid_type?({:one_of, values}) when is_list(values) and values != [],
     do: proper_list?(values)
 
+  defp valid_type?({:or, [_, _ | _] = types}) do
+    proper_list?(types) and
+      Enum.all?(types, fn
+        :any -> false
+        {:or, _} -> false
+        type -> valid_type?(type)
+      end)
+  end
+
   defp valid_type?(_type), do: false
 
   defp matches?(_value, :any), do: true
@@ -1596,8 +1608,10 @@ defmodule LiveViewNative.UI.WidgetDef do
     do: proper_list?(value) and Enum.all?(value, &matches?(&1, type))
 
   defp matches?(value, {:one_of, values}), do: Enum.any?(values, &(&1 === value))
+  defp matches?(value, {:or, types}), do: Enum.any?(types, &matches?(value, &1))
 
   defp describe_type({:one_of, values}), do: "be one of #{inspect(values)}"
+  defp describe_type({:or, types}), do: Enum.map_join(types, " or ", &describe_type/1)
   defp describe_type(type), do: "be of type #{inspect(type)}"
 
   defp proper_list?([]), do: true

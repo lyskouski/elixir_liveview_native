@@ -70,11 +70,14 @@ defmodule LiveViewNative.UI.App do
        `LiveViewNative.UI.Template.to_widget/2`, or checks a `%Widget{}` with
        `LiveViewNative.UI.WidgetDef.validate_tree/2`, using `:widgets`;
     3. renders the tree with `LiveViewNative.UI.HTMLRenderer.render/2`,
-       passing the `c:keymap/1` result as `keymap:` and the
-       `:lvn_environment` assign as `environment:` (see "Screen sizes");
+       passing the `c:keymap/1` result as `keymap:`, the
+       `:lvn_environment` assign as `environment:` (see "Screen sizes")
+       and the `:lvn_theme` assign as `theme:` (see "Themes");
     4. raises `LiveViewNative.UI.App.RenderError` if step 2 or 3 failed;
     5. returns `<div class="lvn-app">…</div>` (with `id="lvn-app"
-       phx-hook="LvnHotkeys"` when there is a keymap), whose content is
+       phx-hook="LvnHotkeys"` when there is a keymap, then the
+       `LiveViewNative.UI.HTMLRenderer.theme_attrs/1` of the theme, none for
+       the default theme), whose content is
        exactly `LiveViewNative.UI.HTMLRenderer.html/1` of the tree, except
        that each `ListView` with `stream` set holds its stream items (see
        "Streams"), followed by the hidden, empty
@@ -109,6 +112,30 @@ defmodule LiveViewNative.UI.App do
     * On the Web, `SafeArea` reads the insets from CSS
       `env(safe-area-inset-*)`, which browsers report only with
       `viewport-fit=cover` in the viewport meta of your root layout.
+
+  ## Themes
+
+  The app theme is the socket assign `:lvn_theme`, a
+  `LiveViewNative.UI.Theme` built with `LiveViewNative.UI.Theme.new/1`
+  (see `docs/adr/R-029.md`). When it is absent or `nil`,
+  `LiveViewNative.UI.Theme.default/0` is used, whose brightness `:system`
+  follows the device's light or dark setting. Any other value, or a struct
+  that `LiveViewNative.UI.Theme.validate/1` rejects, raises
+  `ArgumentError`.
+
+  Assigning a new theme, for example from the `on_change` handler of a
+  settings `Switch`, re-renders the page in the new colors. Only the
+  attributes of the `.lvn-app` wrapper change, so focus stays where it
+  was:
+
+      def handle_event("dark_mode", %LiveViewNative.UI.Event{value: on?}, socket) do
+        {:ok, theme} = LiveViewNative.UI.Theme.new(brightness: if(on?, do: :dark, else: :light))
+        {:noreply, assign(socket, :lvn_theme, theme)}
+      end
+
+  The `"Theme"` widget overrides tokens for a subtree; the `Theme` widgets
+  inside a stream item are checked against the theme in effect at the
+  `ListView`.
 
   The whole tree is rendered on every update. The widget HTML is one dynamic
   value, so LiveView sends all of it on each change, and the browser patches
@@ -451,6 +478,7 @@ defmodule LiveViewNative.UI.App do
     FormErrors,
     HTMLRenderer,
     Template,
+    Theme,
     Widget,
     WidgetDef,
     Widgets
@@ -777,13 +805,21 @@ defmodule LiveViewNative.UI.App do
   @spec __render__(module(), map()) :: Phoenix.LiveView.Rendered.t()
   def __render__(module, assigns) do
     {filled, keymap} = current_tree!(module, assigns)
+    theme = theme!(module, assigns)
+    opts = [keymap: keymap, environment: environment(assigns), theme: theme]
+    theme_attrs = HTMLRenderer.theme_attrs(theme)
 
-    case HTMLRenderer.render(filled, keymap: keymap, environment: environment(assigns)) do
+    case HTMLRenderer.render(filled, opts) do
       {:ok, state} ->
         case HTMLRenderer.__segments__(state) do
           # No stream-mode ListView: exactly the output before R-022.
-          [html] -> html |> inner_wrap(module, assigns) |> wrap(keymap)
-          segments -> segments |> stream_segments(module, assigns, keymap) |> stream_wrap(keymap)
+          [html] ->
+            html |> inner_wrap(module, assigns) |> wrap(keymap, theme_attrs)
+
+          segments ->
+            segments
+            |> stream_segments(module, assigns, keymap, {filled, theme})
+            |> stream_wrap(keymap, theme_attrs)
         end
 
       {:error, errors} ->
@@ -793,7 +829,7 @@ defmodule LiveViewNative.UI.App do
 
   # Streams (docs/adr/R-022.md, D4). Each `{:stream, info}` segment becomes
   # `%{attrs: attrs, stream: live_stream, render: fun}` for `lvn_segments/1`.
-  defp stream_segments(segments, module, assigns, keymap) do
+  defp stream_segments(segments, module, assigns, keymap, {tree, theme}) do
     if module.__lvn_ui_inner_wrap__() do
       [{:stream, info} | _] = Enum.filter(segments, &match?({:stream, _}, &1))
 
@@ -815,10 +851,12 @@ defmodule LiveViewNative.UI.App do
           ])
         end
 
+        list_theme = list_theme(tree, theme, info.id) || theme
+
         %{
           attrs: info.attrs,
           stream: stream,
-          render: &render_list_item(module, assigns, keymap, info, &1, &2)
+          render: &render_list_item(module, assigns, {keymap, list_theme}, info, &1, &2)
         }
 
       html ->
@@ -855,14 +893,14 @@ defmodule LiveViewNative.UI.App do
 
   # One stream item: built by `list_item/3`, keyed by the stream's DOM id,
   # checked against the app's `:widgets`, rendered by `HTMLRenderer`.
-  defp render_list_item(module, assigns, keymap, info, dom_id, item) do
+  defp render_list_item(module, assigns, {keymap, theme}, info, dom_id, item) do
     %{widgets: widgets} = module.__lvn_ui_app__()
 
     result =
       case module.list_item(info.stream, item, assigns) do
         %Widget{} = widget ->
           with {:ok, filled} <- WidgetDef.validate_tree(%{widget | id: dom_id}, widgets) do
-            HTMLRenderer.render_list_item(info.list, filled, keymap: keymap)
+            HTMLRenderer.render_list_item(info.list, filled, keymap: keymap, theme: theme)
           end
 
         other ->
@@ -937,6 +975,53 @@ defmodule LiveViewNative.UI.App do
   # The environment of the last `"lvn:environment"` report, or the default
   # for assigns built by hand (docs/adr/R-093.md, D8).
   defp environment(assigns), do: assigns[:lvn_environment] || Environment.default()
+
+  # The app theme (docs/adr/R-029.md, D6): the `:lvn_theme` assign, or the
+  # default when it is absent or `nil`. Anything else is a programming
+  # error. The message names the failing fields, never the values.
+  defp theme!(module, assigns) do
+    case assigns[:lvn_theme] do
+      nil ->
+        Theme.default()
+
+      %Theme{} = theme ->
+        case Theme.validate(theme) do
+          :ok ->
+            theme
+
+          {:error, errors} ->
+            raise ArgumentError,
+                  "#{inspect(module)}: the :lvn_theme assign is not a valid " <>
+                    "LiveViewNative.UI.Theme, invalid fields: " <>
+                    "#{inspect(Enum.map(errors, & &1.field))}; build it with " <>
+                    "LiveViewNative.UI.Theme.new/1"
+        end
+
+      _other ->
+        raise ArgumentError,
+              "#{inspect(module)}: the :lvn_theme assign must be nil or a " <>
+                "%LiveViewNative.UI.Theme{}; build it with LiveViewNative.UI.Theme.new/1"
+    end
+  end
+
+  # The theme in effect at the `ListView` with `id`, after the `Theme`
+  # widgets above it, so the `Theme` widgets inside its stream items are
+  # checked against the right parent. `nil` when no such list is found.
+  defp list_theme(%Widget{type: "ListView", id: id}, theme, id), do: theme
+
+  defp list_theme(%Widget{type: "Theme", props: props, children: children}, theme, id) do
+    overrides = Map.get(props, :overrides, %{})
+
+    case Theme.apply_widget(theme, overrides, Map.get(props, :brightness, :inherit)) do
+      {:ok, applied} -> Enum.find_value(children, &list_theme(&1, applied, id))
+      {:error, _errors} -> nil
+    end
+  end
+
+  defp list_theme(%Widget{children: children}, theme, id),
+    do: Enum.find_value(children, &list_theme(&1, theme, id))
+
+  defp list_theme(_text, _theme, _id), do: nil
 
   # `current_tree!/2` with only the chosen layout of each `Adaptive`, so a
   # click or a hotkey always targets the widget on screen.
@@ -1100,32 +1185,63 @@ defmodule LiveViewNative.UI.App do
   # empty `#lvn-environment` element of the `LvnEnvironment` hook, a
   # sibling of `.lvn-app` and not part of the widget output
   # (docs/adr/R-093.md, D8). It has a fixed id, so one UI App per page.
-  defp wrap(html, nil) do
+  #
+  # `theme_attrs` are `HTMLRenderer.theme_attrs/1` of the app theme
+  # (docs/adr/R-029.md, D6), after the static attributes. For the default
+  # theme the list is empty and the templates of earlier items are used, so
+  # the output and its static parts are unchanged. A themed page uses a
+  # template with the attributes, so the first switch away from the default
+  # theme sends new statics once; LiveView still patches the DOM in place.
+  defp wrap(html, nil, []) do
     assigns = %{__changed__: nil, html: Phoenix.HTML.raw(html)}
 
     ~H|<div class="lvn-app">{@html}</div><div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>|
   end
 
-  defp wrap(html, %Keymap{}) do
+  defp wrap(html, %Keymap{}, []) do
     assigns = %{__changed__: nil, html: Phoenix.HTML.raw(html)}
 
     ~H|<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys">{@html}</div><div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>|
+  end
+
+  defp wrap(html, nil, theme_attrs) do
+    assigns = %{__changed__: nil, html: Phoenix.HTML.raw(html), theme_attrs: theme_attrs}
+
+    ~H|<div class="lvn-app" {@theme_attrs}>{@html}</div><div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>|
+  end
+
+  defp wrap(html, %Keymap{}, theme_attrs) do
+    assigns = %{__changed__: nil, html: Phoenix.HTML.raw(html), theme_attrs: theme_attrs}
+
+    ~H|<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys" {@theme_attrs}>{@html}</div><div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>|
   end
 
   # The same two wrappers for a tree with stream lists (docs/adr/R-022.md,
   # D4). The widget HTML is split into segments, and each stream-mode
   # `ListView` is a real `phx-update="stream"` container, so LiveView sends
   # only stream inserts, deletes and resets.
-  defp stream_wrap(segments, nil) do
+  defp stream_wrap(segments, nil, []) do
     assigns = %{__changed__: nil, segments: segments}
 
     ~H|<div class="lvn-app"><.lvn_segments segments={@segments} /></div><div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>|
   end
 
-  defp stream_wrap(segments, %Keymap{}) do
+  defp stream_wrap(segments, %Keymap{}, []) do
     assigns = %{__changed__: nil, segments: segments}
 
     ~H|<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys"><.lvn_segments segments={@segments} /></div><div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>|
+  end
+
+  defp stream_wrap(segments, nil, theme_attrs) do
+    assigns = %{__changed__: nil, segments: segments, theme_attrs: theme_attrs}
+
+    ~H|<div class="lvn-app" {@theme_attrs}><.lvn_segments segments={@segments} /></div><div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>|
+  end
+
+  defp stream_wrap(segments, %Keymap{}, theme_attrs) do
+    assigns = %{__changed__: nil, segments: segments, theme_attrs: theme_attrs}
+
+    ~H|<div class="lvn-app" id="lvn-app" phx-hook="LvnHotkeys" {@theme_attrs}><.lvn_segments segments={@segments} /></div><div id="lvn-environment" phx-hook="LvnEnvironment" hidden></div>|
   end
 
   # One text segment, the stream list after it (if any), then the rest,

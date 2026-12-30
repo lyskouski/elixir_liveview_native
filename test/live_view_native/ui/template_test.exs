@@ -748,6 +748,37 @@ defmodule LiveViewNative.UI.TemplateTest do
       assert Template.__convert_value__({:one_of, [:a, :b]}, "on_change", "b") == {:ok, :b}
       assert Template.__convert_value__(:map, "on_change", "{}") == :error
     end
+
+    test "{:or, types} tries each type in order (R-029)" do
+      space = {:or, [:integer, {:one_of, [:xs, :s, :m, :l, :xl]}]}
+
+      assert Template.__convert_value__(space, "spacing", "16") == {:ok, 16}
+      assert Template.__convert_value__(space, "spacing", "m") == {:ok, :m}
+      assert Template.__convert_value__(space, "spacing", "huge") == :error
+      assert Template.__convert_value__({:or, [:atom, :map]}, "x", "a") == :error
+      assert Template.__convert_value__({:or, [:atom, :string]}, "x", "a") == {:ok, "a"}
+    end
+
+    test "spacing on Column and Row takes an integer or a token from a template (R-029)" do
+      core = LiveViewNative.UI.Widgets.core()
+
+      assert {:ok, %Widget{props: %{spacing: 16}}} =
+               Template.to_widget(~s(<Column spacing="16"></Column>), widgets: core)
+
+      assert {:ok, %Widget{props: %{spacing: :m}}} =
+               Template.to_widget(~s(<Row spacing="m"></Row>), widgets: core)
+
+      assert {:ok, %Widget{props: %{padding: :xl, padding_x: 4.5}}} =
+               Template.to_widget(~s(<Padding padding="xl" padding_x="4.5"></Padding>),
+                 widgets: core
+               )
+
+      assert {:error,
+              [%{reason: :invalid_attribute_value, attribute: "spacing", message: message}]} =
+               Template.to_widget(~s(<Column spacing="huge"></Column>), widgets: core)
+
+      assert message =~ ~s(must be a whole integer such as "8", or must be one of)
+    end
   end
 end
 

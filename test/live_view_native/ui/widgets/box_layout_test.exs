@@ -81,7 +81,12 @@ defmodule LiveViewNative.UI.Widgets.BoxLayoutTest do
     test "has padding, padding_x and padding_y, and no events" do
       def = Padding.__widget_def__()
       assert def.type == "Padding"
-      assert props(Padding) == optional_numbers(~w(padding padding_x padding_y)a)
+      # Each also takes a spacing token since R-029 (docs/adr/R-029.md, D4).
+      space = {:or, [:number, {:one_of, [:xs, :s, :m, :l, :xl]}]}
+
+      assert props(Padding) ==
+               Enum.map(~w(padding padding_x padding_y)a, &{&1, space, false, nil})
+
       assert def.events == %{}
       assert def.accessibility == @generic
     end

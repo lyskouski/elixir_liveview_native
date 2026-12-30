@@ -1457,4 +1457,46 @@ defmodule LiveViewNative.UI.WidgetDefTest do
       refute WidgetDef.hidden?(definition, Widget.new("Button", decorative: false))
     end
   end
+
+  describe "{:or, types} (R-029)" do
+    test "a value matching any item is valid; anything else names every item" do
+      gap =
+        compile_widget("OrGap", """
+        prop :gap, {:or, [:integer, {:one_of, [:s, :m]}]}, default: :m
+        accessibility role: :generic
+        """)
+
+      assert {:ok, %{gap: :m}} = gap.validate_props(%{})
+      assert {:ok, %{gap: 8}} = gap.validate_props(%{gap: 8})
+      assert {:ok, %{gap: :s}} = gap.validate_props(%{gap: :s})
+
+      for bad <- [:l, "m", 1.5, [8]] do
+        assert {:error, [%{reason: :invalid_prop_value, message: message}]} =
+                 gap.validate_props(%{gap: bad}),
+               inspect(bad)
+
+        assert message =~ "must be of type :integer or be one of [:s, :m]", inspect(bad)
+      end
+    end
+
+    test "an invalid union raises ArgumentError while the module compiles" do
+      for {name, type} <- [
+            {"OrOne", "{:or, [:integer]}"},
+            {"OrEmpty", "{:or, []}"},
+            {"OrAny", "{:or, [:integer, :any]}"},
+            {"OrNested", "{:or, [:integer, {:or, [:string, :float]}]}"},
+            {"OrUnknown", "{:or, [:integer, :color]}"},
+            {"OrNotList", "{:or, :integer}"}
+          ] do
+        {_module, message} = compile_error(name, "prop :gap, #{type}")
+        assert message =~ "unknown type", name
+        assert message =~ "{:or, types}", name
+      end
+
+      {_module, message} =
+        compile_error("OrDefault", "prop :gap, {:or, [:integer, :string]}, default: :m")
+
+      assert message =~ ":default must be of type :integer or be of type :string"
+    end
+  end
 end

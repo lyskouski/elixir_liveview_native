@@ -36,7 +36,7 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
   defp html!(tree), do: tree |> render!() |> HTMLRenderer.html()
 
   describe "core widgets" do
-    test "core/0 returns the thirty-nine definitions in order" do
+    test "core/0 returns the forty definitions in order" do
       assert Widgets.core() == [
                Widgets.Column,
                Widgets.Row,
@@ -76,7 +76,8 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.Dropdown,
                Widgets.DropdownItem,
                Widgets.DatePicker,
-               Widgets.Form
+               Widgets.Form,
+               Widgets.Theme
              ]
     end
 
@@ -661,10 +662,12 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
 
     test "snapshots have no redundant ARIA, tabindex, key handlers or hotkeys" do
       # The R-061 hotkey snapshots carry aria-keyshortcuts on purpose; the
-      # "hotkeys" describe block checks them.
+      # "hotkeys" describe block checks them. The R-029 theme snapshots
+      # carry theme tokens in style on purpose; widgets/theme_test.exs runs
+      # the same ARIA checks on them.
       snapshots =
         Enum.reject(Snapshot.all(), fn {name, _html} ->
-          String.starts_with?(name, "button_hotkey")
+          String.starts_with?(name, "button_hotkey") or String.starts_with?(name, "theme_")
         end)
 
       assert length(snapshots) >= 12
@@ -3620,5 +3623,235 @@ defmodule LiveViewNative.UI.HTMLRendererChoiceWiringTest do
 
     assert moduledoc =~ "`aria-valuetext`"
     assert moduledoc =~ "eight exceptions"
+  end
+end
+
+defmodule LiveViewNative.UI.HTMLRendererThemeTest do
+  # Themes (docs/adr/R-029.md, D3): the theme: option, theme_attrs/1 and
+  # spacing tokens.
+  use ExUnit.Case, async: true
+
+  alias LiveViewNative.UI.{Diff, HTMLRenderer, Snapshot, Theme, Widget, WidgetTreeGen}
+
+  defp counter_tree do
+    Widget.new("Column", [spacing: 16], [
+      Widget.new("Text", [id: "count", font_size: 24], ["Count: 0"]),
+      Widget.new("Row", [spacing: 8], [
+        Widget.new("Button", id: "dec", label: "-1", variant: :outlined),
+        Widget.new("Button", id: "inc", label: "+1")
+      ])
+    ])
+  end
+
+  defp html!(tree) do
+    {:ok, state} = HTMLRenderer.render(tree, [])
+    HTMLRenderer.html(state)
+  end
+
+  describe "themes (R-029)" do
+    defp theme!(overrides) do
+      {:ok, theme} = Theme.new(overrides)
+      theme
+    end
+
+    test "rendering without theme: and with Theme.default() gives byte-identical HTML" do
+      for tree <- [counter_tree() | WidgetTreeGen.core_trees(29, 60)] do
+        {:ok, plain} = HTMLRenderer.render(tree, [])
+        {:ok, themed} = HTMLRenderer.render(tree, theme: Theme.default())
+        assert HTMLRenderer.html(themed) == HTMLRenderer.html(plain)
+        assert themed.theme == Theme.default()
+      end
+
+      for {name, _html} <- Snapshot.all(), not String.starts_with?(name, "theme_") do
+        refute File.read!(Snapshot.path(name)) =~ "lvn-theme", name
+      end
+    end
+
+    test "theme_attrs/1: nothing for the default, style and brightness otherwise" do
+      assert HTMLRenderer.theme_attrs(Theme.default()) == []
+
+      assert HTMLRenderer.theme_attrs(theme!(brightness: :dark, spacing: %{m: 20})) == [
+               style: "--lvn-space-m:1.25rem",
+               "data-lvn-brightness": "dark"
+             ]
+
+      assert HTMLRenderer.theme_attrs(theme!(brightness: :light)) == [
+               "data-lvn-brightness": "light"
+             ]
+
+      assert HTMLRenderer.theme_attrs(theme!(colors: %{light: %{primary: "#00507a"}})) == [
+               style: "--lvn-light-color-primary:#00507a"
+             ]
+    end
+
+    test "theme_attrs/1 writes every token in the documented order (1.4.4, 1.4.10)" do
+      theme =
+        theme!(
+          spacing: %{xs: 2, s: 6, m: 12, l: 20, xl: 40},
+          typography: %{
+            font_family: "Inter, sans-serif",
+            monospace_family: "Fira Code",
+            display: %{size: 40, line_height: 1.1},
+            caption: %{size: 13, line_height: 2}
+          },
+          colors: %{
+            dark: %{on_primary: "#000000"},
+            light: %{on_primary: "#fefefe", text: "#000000"}
+          }
+        )
+
+      [style: style] = HTMLRenderer.theme_attrs(theme)
+
+      assert String.split(style, ";") == [
+               "--lvn-light-color-text:#000000",
+               "--lvn-light-color-on-primary:#fefefe",
+               "--lvn-dark-color-on-primary:#000000",
+               "--lvn-font-family:Inter, sans-serif",
+               "--lvn-font-family-mono:Fira Code",
+               "--lvn-text-display-size:2.5rem",
+               "--lvn-text-display-line-height:1.1",
+               "--lvn-text-caption-size:0.8125rem",
+               "--lvn-text-caption-line-height:2",
+               "--lvn-space-xs:0.125rem",
+               "--lvn-space-s:0.375rem",
+               "--lvn-space-m:0.75rem",
+               "--lvn-space-l:1.25rem",
+               "--lvn-space-xl:2.5rem"
+             ]
+
+      for declaration <- String.split(style, ";"),
+          declaration =~ ~r/-(size|space-[a-z]+):/ do
+        assert declaration =~ ~r/:[\d.]+rem$/, declaration
+      end
+
+      for declaration <- String.split(style, ";"), declaration =~ ~r/line-height:/ do
+        assert declaration =~ ~r/:[\d.]+$/, declaration
+      end
+    end
+
+    test "theme_attrs/1 raises for a value that is not a valid theme" do
+      assert_raise ArgumentError, ~r/theme_attrs\/1 expects a valid/, fn ->
+        HTMLRenderer.theme_attrs(:dark)
+      end
+    end
+
+    test "render/2 and render_list_item/3 raise ArgumentError for a theme that is not a valid struct" do
+      tree = Widget.new("Column")
+      broken = put_in(Theme.default().colors.light.text, "#ffffff")
+
+      for bad <- [:dark, %{brightness: :dark}, %Theme{spacing: %{}}, broken] do
+        assert_raise ArgumentError, ~r/:keymap and :environment and :theme/, fn ->
+          HTMLRenderer.render(tree, theme: bad)
+        end
+      end
+
+      list = Widget.new("ListView", id: "l", label: "L", stream: "s")
+
+      assert_raise ArgumentError, ~r/render_list_item\/3 takes no options/, fn ->
+        HTMLRenderer.render_list_item(list, Widget.new("Text", [id: "i"], ["x"]), theme: :dark)
+      end
+
+      assert_raise ArgumentError, fn ->
+        HTMLRenderer.render(tree, theme: Theme.default(), theme: Theme.default())
+      end
+    end
+
+    test "apply_ops/2 output equals a fresh render/2 of the new tree with the same theme (contract (a))" do
+      {:ok, app} = Theme.new(colors: %{light: %{background: "#dddddd"}}, brightness: :dark)
+      inner = fn text -> Widget.new("Theme", [], [Widget.new("Text", [id: "t"], [text])]) end
+      old = Widget.new("Column", [], [inner.("a")])
+      new = Widget.new("Column", [], [inner.("b"), Widget.new("Theme", [brightness: :light], [])])
+
+      {:ok, state} = HTMLRenderer.render(old, theme: app)
+      {:ok, fresh} = HTMLRenderer.render(new, theme: app)
+      {:ok, patched} = HTMLRenderer.apply_ops(state, Diff.diff(old, new))
+
+      assert HTMLRenderer.html(patched) == HTMLRenderer.html(fresh)
+      assert patched.theme == app
+      assert HTMLRenderer.html(patched) =~ ~s(<div class="lvn-theme" data-lvn-brightness="dark">)
+
+      # A change the state's theme rejects is an invalid tree.
+      bad =
+        Widget.new("Column", [], [
+          Widget.new("Theme", [overrides: %{colors: %{light: %{text: "#6b6b6b"}}}], [])
+        ])
+
+      assert {:ok, _state} = HTMLRenderer.render(bad, [])
+
+      assert {:error, %{reason: :invalid_tree, errors: [%{reason: :insufficient_contrast} | _]}} =
+               HTMLRenderer.apply_ops(state, Diff.diff(old, bad))
+    end
+
+    test "render_list_item/3 checks a Theme in the item against the theme: option" do
+      list = Widget.new("ListView", id: "l", label: "L", stream: "s")
+
+      item =
+        Widget.new("Theme", [id: "i", overrides: %{colors: %{light: %{text: "#6b6b6b"}}}], [
+          Widget.new("Text", [], ["x"])
+        ])
+
+      assert {:ok, html} = HTMLRenderer.render_list_item(list, item, [])
+
+      assert IO.iodata_to_binary(html) ==
+               ~s(<div class="lvn-theme" style="--lvn-light-color-text:#6b6b6b">) <>
+                 ~s(<span class="lvn-text">x</span></div>)
+
+      {:ok, grey} = Theme.new(colors: %{light: %{background: "#dddddd"}}, brightness: :dark)
+
+      assert {:error, [%{path: [], reason: :insufficient_contrast}]} =
+               HTMLRenderer.render_list_item(list, item, theme: grey)
+
+      {:ok, dark} = Theme.new(brightness: :dark)
+      {:ok, html} = HTMLRenderer.render_list_item(list, %{item | props: %{}}, theme: dark)
+      assert IO.iodata_to_binary(html) =~ ~s(<div class="lvn-theme" data-lvn-brightness="dark">)
+    end
+
+    test "Column and Row spacing and Padding padding take a spacing token" do
+      for type <- ~w(Column Row) do
+        html = html!(Widget.new(type, spacing: :m))
+        assert html =~ ~s|style="--lvn-spacing:var(--lvn-space-m)"|, type
+      end
+
+      assert html!(Widget.new("Column", spacing: 16)) =~ ~s(style="--lvn-spacing:1rem")
+
+      assert html!(Widget.new("Padding", padding: :s, padding_x: 4, padding_y: :xl)) ==
+               ~s|<div class="lvn-padding" style="--lvn-padding:var(--lvn-space-s);| <>
+                 ~s|--lvn-padding-x:0.25rem;--lvn-padding-y:var(--lvn-space-xl)"></div>|
+    end
+
+    test "an unknown spacing token is :invalid_prop_value; a negative padding is still :out_of_range" do
+      for widget <- [
+            Widget.new("Column", spacing: :huge),
+            Widget.new("Row", spacing: "m"),
+            Widget.new("Padding", padding: :big)
+          ] do
+        assert {:error, [%{reason: :invalid_prop_value, message: message}]} =
+                 HTMLRenderer.render(widget, [])
+
+        assert message =~ "be of type :"
+        assert message =~ "or be one of [:xs, :s, :m, :l, :xl]"
+      end
+
+      assert {:error, [%{reason: :out_of_range, prop: :padding}]} =
+               HTMLRenderer.render(Widget.new("Padding", padding: -1), [])
+    end
+
+    test "the moduledoc maps Theme, lists lvn-theme, the new properties and the error order" do
+      {:docs_v1, _, _, _, %{"en" => moduledoc}, _, _} = Code.fetch_docs(HTMLRenderer)
+
+      assert moduledoc =~ "| `Theme` |"
+      assert moduledoc =~ "`lvn-theme`"
+
+      for property <- ~w(--lvn-light-color- --lvn-dark-color- --lvn-font-family
+                         --lvn-font-family-mono --lvn-space-) do
+        assert moduledoc =~ property, property
+      end
+
+      assert moduledoc =~ "`data-lvn-input`, `data-lvn-brightness`"
+      assert moduledoc =~ ":invalid_theme_override"
+      assert moduledoc =~ ":insufficient_contrast"
+      refute moduledoc =~ "Dark\n      mode and themes: R-029."
+      refute moduledoc =~ "themes: R-029."
+    end
   end
 end

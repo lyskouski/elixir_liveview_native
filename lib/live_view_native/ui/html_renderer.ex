@@ -22,13 +22,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   | Widget | Output | Prop → attribute |
   |---|---|---|
-  | `Column` | `<div class="lvn-column">…children…</div>` | `spacing: n` → `style="--lvn-spacing:<n/16>rem"` |
-  | `Row` | `<div class="lvn-row">…children…</div>` | `spacing: n` → `style="--lvn-spacing:<n/16>rem"` |
+  | `Column` | `<div class="lvn-column">…children…</div>` | `spacing: n` → `style="--lvn-spacing:<n/16>rem"`; `spacing: token` → `style="--lvn-spacing:var(--lvn-space-<token>)"` |
+  | `Row` | `<div class="lvn-row">…children…</div>` | `spacing: n` → `style="--lvn-spacing:<n/16>rem"`; `spacing: token` → `style="--lvn-spacing:var(--lvn-space-<token>)"` |
   | `Text` | `<span class="lvn-text">…children…</span>` | `font_size: n` → `style="font-size:<n/16>rem"`; `style` other than `:body` → class `lvn-text--<style>`; `weight` `:medium` or `:bold` → class `lvn-text--<weight>`; `italic: true` → class `lvn-text--italic`; `align: a` → class `lvn-text--align-<a>`; classes in this order |
   | `Button` | `<button class="lvn-button lvn-button--<variant>" type="button">label</button>` | `disabled: true` → `disabled`; `width: n` → `style="width:<n/16>rem"`; `action: "id"` with an effective `:web` hotkey → `aria-keyshortcuts="<aria>"` and `label<kbd class="lvn-hotkey" aria-hidden="true"><hint></kbd>` |
 
   | `Container` | `<div class="lvn-container">…child…</div>` | `color: c` → class `lvn-container--<c>`; `padding`, `padding_x`, `padding_y`, `margin`, `margin_x`, `margin_y`, `width`, `height`, `border`, `radius` → `style="--lvn-<prop with _ as ->:<n/16>rem;…"`, in this order, only when set |
-  | `Padding` | `<div class="lvn-padding">…child…</div>` | `padding`, `padding_x`, `padding_y` → `--lvn-padding`, `--lvn-padding-x`, `--lvn-padding-y` in `style` |
+  | `Padding` | `<div class="lvn-padding">…child…</div>` | `padding`, `padding_x`, `padding_y` → `--lvn-padding`, `--lvn-padding-x`, `--lvn-padding-y` in `style`; a spacing token `t` → `var(--lvn-space-<t>)` |
   | `Center` | `<div class="lvn-align lvn-align--center">…child…</div>` | none |
   | `Align` | `<div class="lvn-align lvn-align--<alignment>">…child…</div>` | `alignment` with `_` replaced by `-` (`bottom_end` → `lvn-align--bottom-end`) |
   | `SizedBox` | `<div class="lvn-sized-box">…child…</div>` | `width`, `height` → `--lvn-width`, `--lvn-height` in `style` |
@@ -62,6 +62,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `DropdownItem` | `<option value="<value>">label</option>`, only inside its `Dropdown` | `id` → `id`; chosen → `selected`; `disabled: true` → `disabled` |
   | `DatePicker` | `<label class="lvn-date-picker"><span class="lvn-date-picker__label">label</span><input id="<id>" class="lvn-date-picker__input" type="date" value="<value>"></label>` | `min`, `max` → `min="<min>"`, `max="<max>"` before `value`; `disabled: true` → `disabled`; bound `on_change` → as `Slider`, with `lvn-date-picker__form` |
   | `Form` | `<form id="<id>" class="lvn-form" aria-label="<label>" phx-submit="…">children<button class="lvn-button lvn-button--filled lvn-form__submit" type="submit">submit_label</button></form>` | errors shown → `<div class="lvn-form__summary" role="alert"><ul class="lvn-form__summary-list"><li><a class="lvn-form__summary-link" href="#<input id>">Label: message</a></li>…</ul></div>` before the button; changeset invalid → `aria-disabled="true"` on the button and a JS `focus` to the first invalid input in `phx-submit`; `action: "id"` with an enabled action and an effective `:web` hotkey → `aria-keyshortcuts` and the `lvn-hotkey` hint on the button |
+  | `Theme` | `<div class="lvn-theme">…child…</div>` | each token set in `overrides` → its custom property in `style`, with the names and order of `theme_attrs/1`; the effective brightness after the widget, when `:light` or `:dark` → `data-lvn-brightness="<light\\|dark>"`; `id` → `id` |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-button--elevated`,
@@ -104,7 +105,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-dropdown__select`, `lvn-date-picker`, `lvn-date-picker__form`,
   `lvn-date-picker__label`, `lvn-date-picker__input`, `lvn-form`,
   `lvn-form__error`, `lvn-form__summary`, `lvn-form__summary-list`,
-  `lvn-form__summary-link` and `lvn-form__submit`. Body text has no style class of
+  `lvn-form__summary-link`, `lvn-form__submit` and `lvn-theme`. Body text has no style class of
   its own: `.lvn-text` and `.lvn-rich-text` carry the `:body` size.
 
   Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
@@ -119,13 +120,19 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `--lvn-run-spacing`. `--lvn-icon-size` sizes an `Icon`; `Image` reuses
   `--lvn-width` and `--lvn-height`. The type scale is
   `--lvn-text-<style>-size` and `--lvn-text-<style>-line-height` for each
-  `style`, on `:root`. The stylesheet's `--lvn-base-text`,
-  `--lvn-base-focus`, `--lvn-button-quiet` and
+  `style`, on `:root`. Themes (`docs/adr/R-029.md`) add
+  `--lvn-light-color-<token>` and `--lvn-dark-color-<token>` for each
+  color token (`text`, `background`, `primary`, `on-primary`, `border`,
+  `focus`, `surface`, `error`), `--lvn-font-family`,
+  `--lvn-font-family-mono` and the spacing scale
+  `--lvn-space-xs|s|m|l|xl`. The stylesheet's `--lvn-base-text`,
+  `--lvn-base-focus`, `--lvn-base-error`, `--lvn-button-quiet`,
+  `--lvn-root-color-<token>` and
   `--lvn-safe-inset-top|right|bottom|left` are internal. See
   `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
   `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md`,
-  `docs/adr/R-025.md`, `docs/adr/R-026.md`, `docs/adr/R-027.md` and
-  `docs/adr/R-028.md`.
+  `docs/adr/R-025.md`, `docs/adr/R-026.md`, `docs/adr/R-027.md`,
+  `docs/adr/R-028.md` and `docs/adr/R-029.md`.
 
   ### Screen transitions
 
@@ -158,12 +165,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       `placeholder`, `checked`, `selected`, `disabled`, `aria-invalid`,
       `aria-describedby`, `aria-disabled`,
       `aria-valuetext`, `aria-hidden`,
-      `style`, `data-lvn-width`, `data-lvn-input`, `aria-keyshortcuts`,
+      `style`, `data-lvn-width`, `data-lvn-input`, `data-lvn-brightness`,
+      `aria-keyshortcuts`,
       `phx-update`, `phx-click`, `phx-change`, `phx-submit`,
       `phx-value-lvn_widget`, `phx-value-lvn_event`, each only when
       present (`docs/adr/R-027.md` adds `min`, `max`, `step`, `selected`
       and `aria-valuetext`; `docs/adr/R-028.md` adds `href`,
-      `aria-invalid`, `aria-describedby` and `aria-disabled`). The placeholder `<option>` of a `Dropdown` is
+      `aria-invalid`, `aria-describedby` and `aria-disabled`;
+      `docs/adr/R-029.md` adds `data-lvn-brightness`). The placeholder `<option>` of a `Dropdown` is
       written `<option value="" disabled selected>`. Values are
       double-quoted. `checked`, `selected` and `disabled` are written as
       the bare word.
@@ -360,6 +369,25 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       the button rules (`:unknown_action`, `:duplicate_action`); its
       hotkey is shown only while the action is enabled, because a form has
       no disabled state.
+    * **Themes** (`docs/adr/R-029.md`). The `theme:` option is the app
+      theme, a `LiveViewNative.UI.Theme` (default `Theme.default()`); the
+      app root writes it with `theme_attrs/1`. A `Theme` widget's subtree
+      uses its `overrides` merged over the theme in effect around it.
+      Checked right after the `Form` checks, in this order: a `Theme`
+      holds at most one child (`:too_many_children`, `field: :children`),
+      its `overrides` must be valid theme tokens
+      (`:invalid_theme_override`, `field: :props`, `prop: :overrides`,
+      with the `LiveViewNative.UI.Theme` errors in `errors`), and the
+      merged theme must meet every contrast pair of
+      `LiveViewNative.UI.Theme` in both variants
+      (`:insufficient_contrast`, `field: :props`, `prop: :overrides`,
+      with `variant`, `pair` and `ratio`, one error per failing pair),
+      also when the failing token comes from an ancestor `Theme`. After a
+      failing `Theme` its subtree is checked against the parent's theme,
+      so one bad override gives one error. `Column`/`Row` `spacing` and
+      `Padding` `padding`, `padding_x` and `padding_y` also take a spacing
+      token (`:xs`, `:s`, `:m`, `:l`, `:xl`), written as
+      `var(--lvn-space-<token>)`.
 
   The styles for these classes are in
   `priv/static/live_view_native_ui.css`; `stylesheet_path/0` returns its
@@ -620,8 +648,21 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * **Hotkeys for layout (2.1.4)** are not applicable: the box and stack
       layout widgets have no events and no actions. A `Button` inside them
       keeps its `aria-keyshortcuts`.
-    * A reusable check: `LiveViewNative.UI.Test.assert_accessible/1`. Dark
-      mode and themes: R-029.
+    * A reusable check: `LiveViewNative.UI.Test.assert_accessible/1`.
+    * **Themes and dark mode (1.4.1, 1.4.3, 1.4.11, 2.4.7).** Every theme
+      that can render meets WCAG 2.1 AA: `LiveViewNative.UI.Theme` checks
+      text at 4.5:1 and borders and focus rings at 3:1 for the light and
+      the dark colors, `render/2` rejects a `Theme` widget whose merged
+      theme fails a pair (`:insufficient_contrast`), and an invalid
+      `theme:` raises. `.lvn-app` and `.lvn-theme` paint their own
+      background and text color, so the checked pairs are the pairs on
+      screen. Brightness `:system` follows `prefers-color-scheme`;
+      `:light` and `:dark` force a set with `data-lvn-brightness`, and
+      `color-scheme` makes native controls match. Themes change color
+      values only; no state signal depends on them. Type sizes and spacing
+      are written in `rem` and line heights without a unit, so they follow
+      the user's text size. The `Theme` widget's `<div>` has no `role`,
+      `aria-*`, `tabindex` or key handler.
   """
 
   @behaviour LiveViewNative.UI.Renderer
@@ -632,6 +673,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     Environment,
     FormErrors,
     Icons,
+    Theme,
     Transition,
     Widget,
     WidgetDef,
@@ -641,17 +683,19 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   alias LiveViewNative.UI.Action.Keymap
   alias LiveViewNative.UI.Transition.{FadeTransition, SlideTransition, SwapTransition}
 
-  defstruct tree: nil, html: "", keymap: nil, environment: %Environment{}
+  defstruct tree: nil, html: "", keymap: nil, environment: %Environment{}, theme: nil
 
   @typedoc """
-  The renderer state: the tree as given or patched, its HTML, and the keymap
-  and environment it was rendered with, which `apply_ops/2` reuses.
+  The renderer state: the tree as given or patched, its HTML, and the
+  keymap, environment and theme it was rendered with, which `apply_ops/2`
+  reuses.
   """
   @type t :: %__MODULE__{
           tree: Widget.t(),
           html: String.t(),
           keymap: Keymap.t() | nil,
-          environment: Environment.t()
+          environment: Environment.t(),
+          theme: Theme.t() | nil
         }
 
   @typedoc """
@@ -987,9 +1031,29 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           required(:message) => String.t()
         }
 
+  @typedoc """
+  Returned for a `Theme` widget whose `overrides` are malformed
+  (`:invalid_theme_override`, with the `LiveViewNative.UI.Theme` errors in
+  `errors`) or whose merged theme fails a contrast pair
+  (`:insufficient_contrast`, one error per failing pair). See
+  `docs/adr/R-029.md`.
+  """
+  @type theme_error :: %{
+          required(:path) => Widget.path(),
+          required(:field) => :props,
+          required(:reason) => :invalid_theme_override | :insufficient_contrast,
+          required(:prop) => :overrides,
+          optional(:errors) => [Theme.error(), ...],
+          optional(:variant) => Theme.variant(),
+          optional(:pair) => {Theme.color_token(), Theme.color_token()},
+          optional(:ratio) => float(),
+          required(:message) => String.t()
+        }
+
   @typedoc "A `render/2` error."
   @type render_error ::
           form_error()
+          | theme_error()
           | invalid_range_error()
           | invalid_date_error()
           | dropdown_error()
@@ -1141,7 +1205,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     select_item?: false,
     stream_item?: false,
     in_adaptive?: false,
-    form?: false
+    form?: false,
+    theme: nil
   }
 
   @single_child_types ~w(Container Padding Center Align SizedBox Expanded Flexible Positioned
@@ -1283,25 +1348,81 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   copied into the inputs with `LiveViewNative.UI.FormErrors.resolve/1`;
   see "Forms" in the module documentation.
 
+  Themes (`docs/adr/R-029.md`) add the option `theme:`, a
+  `%LiveViewNative.UI.Theme{}` that passes `LiveViewNative.UI.Theme.validate/1`
+  (default `LiveViewNative.UI.Theme.default/0`). It is the theme in effect
+  at the root; the output for the default theme is the same as without the
+  option. A `Theme` widget adds, right after the `Form` checks:
+  `:too_many_children` for two or more children, then `%{path: path,
+  field: :props, reason: :invalid_theme_override, prop: :overrides, errors:
+  errors, message: message}` for malformed `overrides`, or `%{path: path,
+  field: :props, reason: :insufficient_contrast, prop: :overrides, variant:
+  variant, pair: pair, ratio: ratio, message: message}` once per contrast
+  pair that the overrides merged with the inherited theme fail; see
+  "Themes" in the module documentation.
+
   Raises `ArgumentError` for any other `opts`: another key, a repeated key,
   a value that is not a keyword list, a `keymap` that is neither `nil`
-  nor a `%LiveViewNative.UI.Action.Keymap{}`, or an `environment` that is
-  not a valid `%LiveViewNative.UI.Environment{}`.
+  nor a `%LiveViewNative.UI.Action.Keymap{}`, an `environment` that is
+  not a valid `%LiveViewNative.UI.Environment{}`, or a `theme` that is not
+  a valid `%LiveViewNative.UI.Theme{}`.
   """
   @impl LiveViewNative.UI.Renderer
   @spec render(Widget.t(), keyword()) :: {:ok, t()} | {:error, [render_error(), ...]}
   def render(tree, opts) do
-    {keymap, environment} = check_opts!(opts)
+    {keymap, environment, theme} = check_opts!(opts)
 
-    with {:ok, filled} <- validate(tree, keymap),
+    with {:ok, filled} <- validate(tree, keymap, theme),
          {:ok, resolved} <- Adaptive.resolve(filled, environment) do
       {:ok,
        %__MODULE__{
          tree: tree,
-         html: to_html(FormErrors.resolve(resolved), keymap, environment),
+         html: to_html(FormErrors.resolve(resolved), keymap, environment, theme),
          keymap: keymap,
-         environment: environment
+         environment: environment,
+         theme: theme
        }}
+    end
+  end
+
+  @doc """
+  Returns the attributes the app root carries for `theme`, as
+  `[style: style, "data-lvn-brightness": brightness]` with absent entries
+  left out, in the documented attribute order.
+
+  `style` holds only the tokens whose value differs from
+  `LiveViewNative.UI.Theme.default/0`, in this order:
+  `--lvn-light-color-<token>` and then `--lvn-dark-color-<token>` for each
+  color token (`_` written as `-`), `--lvn-font-family`,
+  `--lvn-font-family-mono`, then for each `Text` style
+  `--lvn-text-<style>-size` (`n/16` `rem`) and
+  `--lvn-text-<style>-line-height` (no unit), then `--lvn-space-<name>`
+  (`n/16` `rem`). `data-lvn-brightness` is `"light"` or `"dark"` when
+  `brightness` is not `:system`.
+
+      iex> alias LiveViewNative.UI.{HTMLRenderer, Theme}
+      iex> HTMLRenderer.theme_attrs(Theme.default())
+      []
+      iex> {:ok, theme} = Theme.new(brightness: :dark, spacing: %{m: 20})
+      iex> HTMLRenderer.theme_attrs(theme)
+      [style: "--lvn-space-m:1.25rem", "data-lvn-brightness": "dark"]
+
+  Raises `ArgumentError` when `theme` is not a valid theme.
+  """
+  @spec theme_attrs(Theme.t()) :: [{atom(), String.t()}]
+  def theme_attrs(theme) do
+    case Theme.validate(theme) do
+      :ok ->
+        default = Theme.default()
+        style = theme_style(theme, &(token_value(theme, &1) != token_value(default, &1)))
+
+        [style: style, "data-lvn-brightness": brightness_value(theme.brightness)]
+        |> Enum.reject(fn {_name, value} -> is_nil(value) end)
+
+      {:error, errors} ->
+        raise ArgumentError,
+              "#{inspect(__MODULE__)}.theme_attrs/1 expects a valid LiveViewNative.UI.Theme, " <>
+                "invalid fields: #{inspect(Enum.map(errors, & &1.field))}"
     end
   end
 
@@ -1320,10 +1441,12 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   @impl LiveViewNative.UI.Renderer
   @spec apply_ops(t(), [Diff.op()]) :: {:ok, t()} | {:error, error()}
   def apply_ops(%__MODULE__{tree: tree, keymap: keymap, environment: environment} = state, ops) do
+    theme = state.theme || Theme.default()
+
     with {:ok, new_tree} <- Diff.patch(tree, ops) do
-      with {:ok, filled} <- validate(new_tree, keymap),
+      with {:ok, filled} <- validate(new_tree, keymap, theme),
            {:ok, resolved} <- Adaptive.resolve(filled, environment) do
-        html = to_html(FormErrors.resolve(resolved), keymap, environment)
+        html = to_html(FormErrors.resolve(resolved), keymap, environment, theme)
         {:ok, %{state | tree: new_tree, html: html}}
       else
         {:error, errors} -> {:error, invalid_tree(errors)}
@@ -1367,19 +1490,24 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       iex> IO.iodata_to_binary(html)
       ~s(<span class="lvn-text">Milk</span>)
 
+  `opts` also takes `theme:`, the theme in effect at `list` (default
+  `LiveViewNative.UI.Theme.default/0`); `Theme` widgets inside the item
+  are checked and rendered against it.
+
   Raises `ArgumentError` when `list` is not a `ListView` widget, or for
   `opts` that `render/2` would reject.
   """
   @spec render_list_item(Widget.t(), Widget.t() | term(), keyword()) ::
           {:ok, iodata()} | {:error, [render_error(), ...]}
   def render_list_item(%Widget{type: "ListView"} = list, item, opts) do
-    {keymap, _environment} = check_opts!(opts, "render_list_item/3")
-    ctx = %{@root_ctx | parent: "ListView", list_item?: true, stream_item?: true}
+    {keymap, _environment, theme} = check_opts!(opts, "render_list_item/3")
+    ctx = %{@root_ctx | parent: "ListView", list_item?: true, stream_item?: true, theme: theme}
     ctx = %{ctx | select_item?: is_map(list.events) and is_map_key(list.events, :on_select)}
 
     with {:ok, filled} <- WidgetDef.validate_tree(item, Widgets.core()),
          {:ok, filled} <- check(filled, keymap, ctx) do
-      {:ok, list |> item_content(filled, keymap) |> segments() |> Enum.map(&segment_html/1)}
+      marked = mark_themes(filled, theme)
+      {:ok, list |> item_content(marked, keymap) |> segments() |> Enum.map(&segment_html/1)}
     end
   end
 
@@ -1399,13 +1527,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   @spec __segments__(t()) :: [String.t() | {:stream, map()}, ...]
   def __segments__(%__MODULE__{tree: tree, html: html, keymap: keymap} = state) do
     if stream_list?(tree) do
-      {:ok, filled} = validate(tree, keymap)
+      theme = state.theme || Theme.default()
+      {:ok, filled} = validate(tree, keymap, theme)
       {:ok, resolved} = Adaptive.resolve(filled, state.environment)
 
       resolved
       |> FormErrors.resolve()
       |> mark_adaptive(state.environment)
       |> mark_forms()
+      |> mark_themes(theme)
       |> render_node(keymap)
       |> segments()
     else
@@ -1495,22 +1625,34 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   # Options and validation
 
-  # Returns `{keymap, environment}`. `[]` and `[keymap: nil]` are the same.
-  # Each of `:keymap` and `:environment` may appear once, in any order.
+  # Returns `{keymap, environment, theme}`. `[]` and `[keymap: nil]` are the
+  # same. Each of `:keymap`, `:environment` and `:theme` may appear once, in
+  # any order.
   defp check_opts!(opts, fun \\ "render/2") do
     keys = if is_list(opts) and Keyword.keyword?(opts), do: Keyword.keys(opts), else: nil
 
     with [_ | _] = keys <- keys || [:invalid],
-         [] <- keys -- [:keymap, :environment],
+         [] <- keys -- [:keymap, :environment, :theme],
          true <- length(Enum.uniq(keys)) == length(keys),
          {:ok, keymap} <- check_keymap(Keyword.get(opts, :keymap)),
-         {:ok, environment} <- check_environment(Keyword.get(opts, :environment)) do
-      {keymap, environment}
+         {:ok, environment} <- check_environment(Keyword.get(opts, :environment)),
+         {:ok, theme} <- check_theme(Keyword.get(opts, :theme)) do
+      {keymap, environment, theme}
     else
-      [] when opts == [] -> {nil, Environment.default()}
+      [] when opts == [] -> {nil, Environment.default(), Theme.default()}
       _invalid -> raise_opts!(opts, fun)
     end
   end
+
+  # A struct built by hand that `Theme.validate/1` rejects is as wrong as
+  # any other value (docs/adr/R-029.md, D3).
+  defp check_theme(nil), do: {:ok, Theme.default()}
+
+  defp check_theme(%Theme{} = theme) do
+    if Theme.validate(theme) == :ok, do: {:ok, theme}, else: :error
+  end
+
+  defp check_theme(_other), do: :error
 
   defp check_keymap(nil), do: {:ok, nil}
   defp check_keymap(%Keymap{} = keymap), do: {:ok, keymap}
@@ -1532,14 +1674,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp raise_opts!(opts, fun) do
     raise ArgumentError,
           "#{inspect(__MODULE__)}.#{fun} takes no options other than :keymap and " <>
-            ":environment, expected a keyword list with at most one keymap: " <>
-            "%LiveViewNative.UI.Action.Keymap{} | nil and at most one environment: " <>
-            "%LiveViewNative.UI.Environment{}, got: #{inspect(opts)}"
+            ":environment and :theme, expected a keyword list with at most one keymap: " <>
+            "%LiveViewNative.UI.Action.Keymap{} | nil, at most one environment: " <>
+            "%LiveViewNative.UI.Environment{} and at most one theme: a valid " <>
+            "%LiveViewNative.UI.Theme{}, got: #{inspect(opts)}"
   end
 
-  defp validate(tree, keymap) do
+  defp validate(tree, keymap, theme) do
     with {:ok, filled} <- WidgetDef.validate_tree(tree, Widgets.core()) do
-      check(filled, keymap, @root_ctx)
+      check(filled, keymap, %{@root_ctx | theme: theme})
     end
   end
 
@@ -1570,6 +1713,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     acc = input_errors(widget, path, acc)
     acc = choice_errors(widget, path, ctx, acc)
     acc = form_errors(widget, path, ctx, acc)
+    acc = theme_errors(widget, path, ctx, acc)
     acc = label_errors(widget, path, acc)
     {acc, seen} = action_errors(widget, path, {acc, seen}, keymap)
     {acc, seen} = radio_errors(widget, path, {acc, seen})
@@ -1621,6 +1765,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp node_errors(_text, _path, state, _keymap, _ctx), do: state
 
+  # The errors of a `Theme` widget (docs/adr/R-029.md, D3), prepended to
+  # `acc`: `:too_many_children`, then `:invalid_theme_override` or one
+  # `:insufficient_contrast` per failing pair. Shared with
+  # `LiveViewNative.UI.TestRenderer` through `Theme.__widget_errors__/3`.
+  defp theme_errors(%Widget{type: "Theme"} = widget, path, ctx, acc) do
+    {errors, _theme} = Theme.__widget_errors__(widget, path, ctx.theme || Theme.default())
+    Enum.reverse(errors, acc)
+  end
+
+  defp theme_errors(_widget, _path, _ctx, acc), do: acc
+
   defp child_ctx(%Widget{type: "ListView", props: props, events: events}, ctx) do
     %{
       ctx
@@ -1645,6 +1800,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # D5).
   defp child_ctx(%Widget{type: "Form"}, ctx),
     do: %{ctx | parent: "Form", list_item?: false, form?: true}
+
+  # The subtree of a `Theme` is checked against its merged theme, or the
+  # parent's when the override fails, so one bad override gives one error
+  # (docs/adr/R-029.md, D3).
+  defp child_ctx(%Widget{type: "Theme"} = widget, ctx) do
+    {_errors, theme} = Theme.__widget_errors__(widget, [], ctx.theme || Theme.default())
+    %{ctx | parent: "Theme", list_item?: false, theme: theme}
+  end
 
   defp child_ctx(%Widget{type: type}, ctx), do: %{ctx | parent: type, list_item?: false}
 
@@ -2832,8 +2995,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # A tree without a stream-mode `ListView` takes the plain path; otherwise
   # the iodata holds `{:stream_list, list, attrs}` markers (see
   # `segments/1`), each written as an empty `<ul>`.
-  defp to_html(tree, keymap, environment) do
-    iodata = tree |> mark_adaptive(environment) |> mark_forms() |> render_node(keymap)
+  defp to_html(tree, keymap, environment, theme) do
+    iodata =
+      tree
+      |> mark_adaptive(environment)
+      |> mark_forms()
+      |> mark_themes(theme)
+      |> render_node(keymap)
 
     if stream_list?(tree) do
       iodata |> segments() |> Enum.map(&segment_html/1) |> IO.iodata_to_binary()
@@ -2841,6 +3009,23 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       IO.iodata_to_binary(iodata)
     end
   end
+
+  # Gives every `Theme` widget of a checked tree the theme in effect after
+  # it, whose `brightness` is the effective one (Option 5A of
+  # docs/adr/R-029.md), under an internal prop key, so its `render_node/2`
+  # clause can write the token values and `data-lvn-brightness`. The tree
+  # passed the theme checks, so `Theme.apply_widget/3` succeeds.
+  defp mark_themes(%Widget{type: "Theme", props: props, children: children} = widget, theme) do
+    {:ok, applied} = Theme.apply_widget(theme, props.overrides, props.brightness)
+    props = Map.put(props, :__lvn_theme__, applied)
+    %{widget | props: props, children: Enum.map(children, &mark_themes(&1, applied))}
+  end
+
+  defp mark_themes(%Widget{children: children} = widget, theme) do
+    %{widget | children: Enum.map(children, &mark_themes(&1, theme))}
+  end
+
+  defp mark_themes(text, _theme), do: text
 
   # Gives every `Adaptive` of a resolved tree the environment's width class
   # and input, under internal prop keys that no widget definition declares,
@@ -3007,6 +3192,35 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp render_node(%Widget{type: "Row"} = widget, keymap) do
     container("div", widget, "lvn-row", style("--lvn-spacing", widget.props[:spacing]), keymap)
+  end
+
+  # docs/adr/R-029.md, D3: only the tokens the widget's `overrides` set, with
+  # the values of the merged theme, and the effective brightness.
+  defp render_node(%Widget{type: "Theme", id: id, props: props, children: children}, keymap) do
+    theme =
+      case props do
+        %{__lvn_theme__: %Theme{} = theme} ->
+          theme
+
+        _unmarked ->
+          {:ok, theme} = Theme.apply_widget(Theme.default(), props.overrides, props.brightness)
+          theme
+      end
+
+    style = theme_style(theme, &Theme.__overridden__?(props.overrides, &1))
+
+    [
+      "<div",
+      attrs(
+        id: id,
+        class: "lvn-theme",
+        style: style,
+        "data-lvn-brightness": brightness_value(theme.brightness)
+      ),
+      ">",
+      Enum.map(children, &render_node(&1, keymap)),
+      "</div>"
+    ]
   end
 
   defp render_node(%Widget{type: "Text", props: props} = widget, keymap) do
@@ -3554,13 +3768,85 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     end
   end
 
-  # `{"--lvn-<prop>", "<n/16>rem"}` for each of `names`, `nil` when unset.
+  # `{"--lvn-<prop>", "<n/16>rem"}` for each of `names`, `nil` when unset. A
+  # spacing token (docs/adr/R-029.md, D3) gives `var(--lvn-space-<token>)`.
   defp size_pairs(props, names) do
     for name <- names do
-      value = if props[name], do: "#{__rem__(props[name])}rem"
+      value = if props[name], do: length_value(props[name])
       {"--lvn-#{css_name(name)}", value}
     end
   end
+
+  defp length_value(token) when is_atom(token), do: "var(--lvn-space-#{token})"
+  defp length_value(n), do: "#{__rem__(n)}rem"
+
+  # Themes (docs/adr/R-029.md, D3). Each token of a theme in the fixed
+  # order of `theme_attrs/1`: its path in the struct and its custom
+  # property.
+  @theme_tokens for(
+                  variant <- [:light, :dark],
+                  token <- [
+                    :text,
+                    :background,
+                    :primary,
+                    :on_primary,
+                    :border,
+                    :focus,
+                    :surface,
+                    :error
+                  ],
+                  do:
+                    {[:colors, variant, token],
+                     "--lvn-#{variant}-color-#{String.replace(Atom.to_string(token), "_", "-")}"}
+                ) ++
+                  [
+                    {[:typography, :font_family], "--lvn-font-family"},
+                    {[:typography, :monospace_family], "--lvn-font-family-mono"}
+                  ] ++
+                  for(
+                    style <- [:display, :headline, :title, :body, :label, :caption],
+                    key <- [:size, :line_height],
+                    do:
+                      {[:typography, style, key],
+                       "--lvn-text-#{style}-#{String.replace(Atom.to_string(key), "_", "-")}"}
+                  ) ++
+                  for(
+                    name <- [:xs, :s, :m, :l, :xl],
+                    do: {[:spacing, name], "--lvn-space-#{name}"}
+                  )
+
+  # The `style` of the tokens of `theme` whose path `keep?` accepts, joined
+  # with `;`, or `nil` when none is kept.
+  defp theme_style(theme, keep?) do
+    pairs =
+      for {path, property} <- @theme_tokens, keep?.(path) do
+        {property, token_css(path, token_value(theme, path))}
+      end
+
+    join_style(pairs)
+  end
+
+  defp token_value(theme, path), do: theme |> Map.from_struct() |> get_in(path)
+
+  # A `nil` font family writes `initial`, the guaranteed-invalid value, so
+  # the stylesheet's fallback (the page font, or the monospace fallback)
+  # applies inside the subtree.
+  defp token_css([:typography, _font], nil), do: "initial"
+  defp token_css([:typography, _style, :size], n), do: "#{__rem__(n)}rem"
+
+  defp token_css([:typography, _style, :line_height], n) when is_integer(n),
+    do: Integer.to_string(n)
+
+  defp token_css([:typography, _style, :line_height], x),
+    do: :erlang.float_to_binary(x * 1.0, [:short])
+
+  defp token_css([:spacing, _name], n), do: "#{__rem__(n)}rem"
+  defp token_css(_path, value) when is_binary(value), do: value
+
+  defp brightness_value(brightness) when brightness in [:light, :dark],
+    do: Atom.to_string(brightness)
+
+  defp brightness_value(_system), do: nil
 
   # The `style` pairs of a `GridView`, in prop declaration order. The column
   # count is a unitless integer, like the flex factor; `max_item_extent`
@@ -3831,7 +4117,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   end
 
   defp style(_property, nil), do: nil
-  defp style(property, n), do: "#{property}:#{__rem__(n)}rem"
+  defp style(property, n), do: "#{property}:#{length_value(n)}"
 
   # Keeps the order of `attrs`, drops nil and false values.
   defp attrs(attrs) do

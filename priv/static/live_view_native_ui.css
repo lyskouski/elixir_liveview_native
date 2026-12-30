@@ -2,9 +2,14 @@
  * Styles for the HTML emitted by LiveViewNative.UI.HTMLRenderer.
  *
  * The class names and custom properties below are a stable public contract
- * (docs/adr/R-007.md). Override the colors by redefining the --lvn-color-*
- * properties. Keep each color on its own line as a 6-digit hex value: the
- * contrast tests read them from this file.
+ * (docs/adr/R-007.md). Set colors, fonts, the type scale and spacing with
+ * LiveViewNative.UI.Theme (docs/adr/R-029.md), which checks contrast. You can
+ * still redefine the --lvn-color-* properties, but only on :root: inside
+ * .lvn-app and .lvn-theme they are computed from the per-variant
+ * --lvn-light-color-* and --lvn-dark-color-* properties, so an override on
+ * an element between :root and .lvn-app no longer reaches the widgets. Keep
+ * each color on its own line as a 6-digit hex value: the contrast tests read
+ * them from this file.
  */
 
 :root {
@@ -26,8 +31,22 @@
   --lvn-base-focus: var(--lvn-color-focus);
   --lvn-base-error: var(--lvn-color-error);
   /*
+   * Internal copies of the root colors (docs/adr/R-029.md): the light
+   * fallback of the .lvn-app and .lvn-theme mapping, so a :root override of
+   * --lvn-color-* still reaches the widgets.
+   */
+  --lvn-root-color-text: var(--lvn-color-text);
+  --lvn-root-color-background: var(--lvn-color-background);
+  --lvn-root-color-primary: var(--lvn-color-primary);
+  --lvn-root-color-on-primary: var(--lvn-color-on-primary);
+  --lvn-root-color-border: var(--lvn-color-border);
+  --lvn-root-color-focus: var(--lvn-color-focus);
+  --lvn-root-color-surface: var(--lvn-color-surface);
+  --lvn-root-color-error: var(--lvn-color-error);
+  /*
    * The type scale (docs/adr/R-024.md): a size in rem and a unitless line
-   * height for each Text style. Themes (R-029) may redefine them anywhere.
+   * height for each Text style. A theme (docs/adr/R-029.md) redefines them
+   * on .lvn-app or a .lvn-theme.
    */
   --lvn-text-display-size: 2.25rem;
   --lvn-text-display-line-height: 1.2;
@@ -41,6 +60,131 @@
   --lvn-text-label-line-height: 1.4;
   --lvn-text-caption-size: 0.75rem;
   --lvn-text-caption-line-height: 1.4;
+  /*
+   * The spacing scale (docs/adr/R-029.md) in rem, read by the spacing tokens
+   * of Column, Row and Padding.
+   */
+  --lvn-space-xs: 0.25rem;
+  --lvn-space-s: 0.5rem;
+  --lvn-space-m: 1rem;
+  --lvn-space-l: 1.5rem;
+  --lvn-space-xl: 2rem;
+}
+
+/*
+ * Default dark colors (R-029, docs/adr/R-029.md). They equal the dark colors
+ * of LiveViewNative.UI.Theme.default() and meet the same contrast pairs as
+ * the light ones. A theme overrides them with --lvn-dark-color-* inline.
+ */
+:root {
+  --lvn-dark-color-text: #e3e3e3;
+  --lvn-dark-color-background: #131314;
+  --lvn-dark-color-primary: #a8c7fa;
+  --lvn-dark-color-on-primary: #062e6f;
+  --lvn-dark-color-border: #8e918f;
+  --lvn-dark-color-focus: #a8c7fa;
+  --lvn-dark-color-surface: #1f1f1f;
+  --lvn-dark-color-error: #f2b8b5;
+}
+
+/*
+ * Themes (R-029, docs/adr/R-029.md). The app root and every Theme widget
+ * pick the light or dark set of each color token: the light set by default,
+ * the dark set under prefers-color-scheme: dark unless the theme forces
+ * light, and the dark set in any media when it forces dark. The renderer
+ * writes the effective brightness on each element, so each rule looks only
+ * at its own element. They reset the internal base copies, so a color
+ * Container inside a theme uses the theme's colors (docs/adr/R-020.md), and
+ * paint their own background and text, so the checked contrast pairs are
+ * the pairs on screen. Only colors and custom properties change: no
+ * display, overflow, outline, order, width or height.
+ */
+.lvn-app {
+  --lvn-color-text: var(--lvn-light-color-text, var(--lvn-root-color-text));
+  --lvn-color-background: var(--lvn-light-color-background, var(--lvn-root-color-background));
+  --lvn-color-primary: var(--lvn-light-color-primary, var(--lvn-root-color-primary));
+  --lvn-color-on-primary: var(--lvn-light-color-on-primary, var(--lvn-root-color-on-primary));
+  --lvn-color-border: var(--lvn-light-color-border, var(--lvn-root-color-border));
+  --lvn-color-focus: var(--lvn-light-color-focus, var(--lvn-root-color-focus));
+  --lvn-color-surface: var(--lvn-light-color-surface, var(--lvn-root-color-surface));
+  --lvn-color-error: var(--lvn-light-color-error, var(--lvn-root-color-error));
+  --lvn-base-text: var(--lvn-color-text);
+  --lvn-base-focus: var(--lvn-color-focus);
+  --lvn-base-error: var(--lvn-color-error);
+  --lvn-button-quiet: initial;
+  color-scheme: light;
+  background-color: var(--lvn-color-background);
+  color: var(--lvn-color-text);
+  font-family: var(--lvn-font-family);
+}
+
+.lvn-theme {
+  --lvn-color-text: var(--lvn-light-color-text, var(--lvn-root-color-text));
+  --lvn-color-background: var(--lvn-light-color-background, var(--lvn-root-color-background));
+  --lvn-color-primary: var(--lvn-light-color-primary, var(--lvn-root-color-primary));
+  --lvn-color-on-primary: var(--lvn-light-color-on-primary, var(--lvn-root-color-on-primary));
+  --lvn-color-border: var(--lvn-light-color-border, var(--lvn-root-color-border));
+  --lvn-color-focus: var(--lvn-light-color-focus, var(--lvn-root-color-focus));
+  --lvn-color-surface: var(--lvn-light-color-surface, var(--lvn-root-color-surface));
+  --lvn-color-error: var(--lvn-light-color-error, var(--lvn-root-color-error));
+  --lvn-base-text: var(--lvn-color-text);
+  --lvn-base-focus: var(--lvn-color-focus);
+  --lvn-base-error: var(--lvn-color-error);
+  --lvn-button-quiet: initial;
+  color-scheme: light;
+  background-color: var(--lvn-color-background);
+  color: var(--lvn-color-text);
+  font-family: var(--lvn-font-family);
+}
+
+@media (prefers-color-scheme: dark) {
+  .lvn-app:not([data-lvn-brightness="light"]) {
+    --lvn-color-text: var(--lvn-dark-color-text);
+    --lvn-color-background: var(--lvn-dark-color-background);
+    --lvn-color-primary: var(--lvn-dark-color-primary);
+    --lvn-color-on-primary: var(--lvn-dark-color-on-primary);
+    --lvn-color-border: var(--lvn-dark-color-border);
+    --lvn-color-focus: var(--lvn-dark-color-focus);
+    --lvn-color-surface: var(--lvn-dark-color-surface);
+    --lvn-color-error: var(--lvn-dark-color-error);
+    color-scheme: dark;
+  }
+
+  .lvn-theme:not([data-lvn-brightness="light"]) {
+    --lvn-color-text: var(--lvn-dark-color-text);
+    --lvn-color-background: var(--lvn-dark-color-background);
+    --lvn-color-primary: var(--lvn-dark-color-primary);
+    --lvn-color-on-primary: var(--lvn-dark-color-on-primary);
+    --lvn-color-border: var(--lvn-dark-color-border);
+    --lvn-color-focus: var(--lvn-dark-color-focus);
+    --lvn-color-surface: var(--lvn-dark-color-surface);
+    --lvn-color-error: var(--lvn-dark-color-error);
+    color-scheme: dark;
+  }
+}
+
+.lvn-app[data-lvn-brightness="dark"] {
+  --lvn-color-text: var(--lvn-dark-color-text);
+  --lvn-color-background: var(--lvn-dark-color-background);
+  --lvn-color-primary: var(--lvn-dark-color-primary);
+  --lvn-color-on-primary: var(--lvn-dark-color-on-primary);
+  --lvn-color-border: var(--lvn-dark-color-border);
+  --lvn-color-focus: var(--lvn-dark-color-focus);
+  --lvn-color-surface: var(--lvn-dark-color-surface);
+  --lvn-color-error: var(--lvn-dark-color-error);
+  color-scheme: dark;
+}
+
+.lvn-theme[data-lvn-brightness="dark"] {
+  --lvn-color-text: var(--lvn-dark-color-text);
+  --lvn-color-background: var(--lvn-dark-color-background);
+  --lvn-color-primary: var(--lvn-dark-color-primary);
+  --lvn-color-on-primary: var(--lvn-dark-color-on-primary);
+  --lvn-color-border: var(--lvn-dark-color-border);
+  --lvn-color-focus: var(--lvn-dark-color-focus);
+  --lvn-color-surface: var(--lvn-dark-color-surface);
+  --lvn-color-error: var(--lvn-dark-color-error);
+  color-scheme: dark;
 }
 
 .lvn-column {
@@ -58,6 +202,7 @@
 
 .lvn-text {
   color: var(--lvn-color-text);
+  font-family: var(--lvn-font-family);
   font-size: var(--lvn-text-body-size);
   line-height: var(--lvn-text-body-line-height);
   overflow-wrap: anywhere;
@@ -1162,6 +1307,7 @@
 .lvn-rich-text {
   margin: 0;
   color: var(--lvn-color-text);
+  font-family: var(--lvn-font-family);
   font-size: var(--lvn-text-body-size);
   line-height: var(--lvn-text-body-line-height);
   overflow-wrap: anywhere;
@@ -1227,6 +1373,14 @@
 
 .lvn-span--monospace {
   font-family: ui-monospace, monospace;
+}
+
+/*
+ * The theme's monospace family (docs/adr/R-029.md), with the same fallback
+ * as the rule above. A Span always carries lvn-span, so this rule wins.
+ */
+.lvn-span.lvn-span--monospace {
+  font-family: var(--lvn-font-family-mono, ui-monospace, monospace);
 }
 
 /*

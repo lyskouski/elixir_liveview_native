@@ -103,6 +103,7 @@ defmodule LiveViewNative.UI.Template do
   | `:number` | an integer if the whole string is one, otherwise the `:float` rule | neither parses |
   | `:boolean` | `"true"`, `""` or the attribute's own name → `true`; `"false"` → `false` | any other string, such as `"yes"` or `"1"` |
   | `{:one_of, values}` | the first item of `values` whose `to_string/1` equals the string | no item matches |
+  | `{:or, types}` | each item of `types` in order; the first conversion that succeeds wins, so `"16"` becomes `16` and `"m"` becomes `:m` for `{:or, [:integer, {:one_of, [:m]}]}` | no item converts (it cannot be set at all when no item can be) |
   | `:atom`, `:map`, `:list`, `{:list, _}` | cannot be set from a template attribute | always |
 
   A failed conversion gives `:invalid_attribute_value`.
@@ -616,6 +617,23 @@ defmodule LiveViewNative.UI.Template do
     case Enum.find_value(stringable, &if(to_string(&1) == value, do: {:ok, &1})) do
       {:ok, found} -> {:ok, found}
       nil -> {:error, "must be one of #{inspect(Enum.map(stringable, &to_string/1))}"}
+    end
+  end
+
+  # Tries each type in order and keeps the first conversion that succeeds.
+  # When no item can be set from a template the whole union cannot be.
+  defp convert_value({:or, types}, name, value) do
+    results = Enum.map(types, &convert_value(&1, name, value))
+
+    case Enum.find(results, &match?({:ok, _}, &1)) do
+      {:ok, converted} ->
+        {:ok, converted}
+
+      nil ->
+        case Enum.reject(results, &(&1 == {:error, :unsettable})) do
+          [] -> {:error, :unsettable}
+          texts -> {:error, Enum.map_join(texts, ", or ", fn {:error, text} -> text end)}
+        end
     end
   end
 

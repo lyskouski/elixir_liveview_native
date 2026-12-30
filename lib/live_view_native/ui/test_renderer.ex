@@ -58,6 +58,16 @@ defmodule LiveViewNative.UI.TestRenderer do
   `environment/1` returns the environment and `safe_area_insets/2` the
   padding of a `SafeArea`.
 
+  ## Themes (`docs/adr/R-029.md`)
+
+  `:theme` is a `LiveViewNative.UI.Theme` (default
+  `LiveViewNative.UI.Theme.default/0`), the theme at the root. After
+  validation `render/2` and `apply_ops/2` run the `"Theme"` widget checks
+  of `LiveViewNative.UI.HTMLRenderer` (`:too_many_children`,
+  `:invalid_theme_override`, `:insufficient_contrast`) with
+  `LiveViewNative.UI.Theme.tree_errors/2`, with the same fields and paths.
+  `theme_at/2` returns the theme in effect at a node.
+
   `render/2` raises `ArgumentError` for bad options, because they are a
   programming error. `apply_ops/2` never raises for any `ops` value, because
   ops come from data.
@@ -88,14 +98,15 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   @behaviour LiveViewNative.UI.Renderer
 
-  alias LiveViewNative.UI.{Adaptive, Diff, Environment, FormErrors, Widget, WidgetDef}
+  alias LiveViewNative.UI.{Adaptive, Diff, Environment, FormErrors, Theme, Widget, WidgetDef}
 
   defstruct tree: nil,
             source: nil,
             log: [],
             defs: [],
             focus: nil,
-            environment: %Environment{}
+            environment: %Environment{},
+            theme: nil
 
   @edges [:top, :right, :bottom, :left]
 
@@ -106,8 +117,8 @@ defmodule LiveViewNative.UI.TestRenderer do
   @typedoc """
   The renderer state: the resolved tree (what a platform shows), the
   source tree as given or patched, the log of successful calls, the widget
-  definitions given to `render/2`, the focused widget id and the
-  environment.
+  definitions given to `render/2`, the focused widget id, the environment
+  and the theme.
   """
   @type t :: %__MODULE__{
           tree: Widget.t(),
@@ -115,7 +126,8 @@ defmodule LiveViewNative.UI.TestRenderer do
           log: [log_entry()],
           defs: [module()],
           focus: String.t() | nil,
-          environment: Environment.t()
+          environment: Environment.t(),
+          theme: Theme.t() | nil
         }
 
   @typedoc "Returned by `apply_ops/2` when the ops apply but leave an invalid tree."
@@ -147,31 +159,37 @@ defmodule LiveViewNative.UI.TestRenderer do
   Renders `tree` from scratch and returns a new state.
 
   The options are `:defs`, a list of `LiveViewNative.UI.WidgetDef`
-  modules (default `[]`), and `:environment`, a
+  modules (default `[]`), `:environment`, a
   `%LiveViewNative.UI.Environment{}` (default
-  `LiveViewNative.UI.Environment.default/0`). With `defs: []` the tree is
+  `LiveViewNative.UI.Environment.default/0`), and `:theme`, a
+  `%LiveViewNative.UI.Theme{}` (default `LiveViewNative.UI.Theme.default/0`).
+  With `defs: []` the tree is
   validated with `LiveViewNative.UI.Widget.validate/1`, otherwise with
   `LiveViewNative.UI.WidgetDef.validate_tree/2`. Then it is resolved with
   `LiveViewNative.UI.Adaptive.resolve/2` and
   `LiveViewNative.UI.FormErrors.resolve/1`, so the inputs of a `Form`
   carry its shown changeset errors in `:error`, as in the HTML output.
+  Before resolving, the `"Theme"` widgets are checked; see "Themes" above.
 
   Returns `{:ok, state}` whose tree is the resolved tree (`tree` as given
   when it holds no `Adaptive`) and whose log is `[{:render, tree}]`, or
   `{:error, errors}`: the validator's errors unchanged, or, when the tree
-  is valid, the `resolve/2` errors. Raises `ArgumentError` when `opts` is
-  not a keyword list, has a key other than `:defs` and `:environment`,
-  when `:environment` is not a valid `%LiveViewNative.UI.Environment{}`, or
-  when `validate_tree/2` rejects the definitions.
+  is valid, the `"Theme"` widget errors and then the `resolve/2` errors.
+  Raises `ArgumentError` when `opts` is not a keyword list, has a key other
+  than `:defs`, `:environment` and `:theme`, when `:environment` is not a
+  valid `%LiveViewNative.UI.Environment{}`, when `:theme` is not a valid
+  `%LiveViewNative.UI.Theme{}`, or when `validate_tree/2` rejects the
+  definitions.
   """
   @impl LiveViewNative.UI.Renderer
   @spec render(Widget.t(), keyword()) ::
           {:ok, t()}
           | {:error, [Widget.error() | WidgetDef.error() | Adaptive.error(), ...]}
   def render(tree, opts) do
-    {defs, environment} = parse_opts!(opts)
+    {defs, environment, theme} = parse_opts!(opts)
 
     with :ok <- validate(tree, defs),
+         :ok <- check_themes(tree, theme),
          {:ok, resolved} <- Adaptive.resolve(tree, environment) do
       {:ok,
        %__MODULE__{
@@ -180,7 +198,8 @@ defmodule LiveViewNative.UI.TestRenderer do
          log: [{:render, tree}],
          defs: defs,
          focus: nil,
-         environment: environment
+         environment: environment,
+         theme: theme
        }}
     end
   end
@@ -207,7 +226,8 @@ defmodule LiveViewNative.UI.TestRenderer do
     source = state.source || state.tree
 
     with {:ok, new_source} <- Diff.patch(source, ops),
-         {:ok, resolved} <- validate_final(new_source, defs, state.environment) do
+         {:ok, resolved} <-
+           validate_final(new_source, defs, state.environment, state.theme || Theme.default()) do
       log = log ++ [{:apply_ops, ops}]
       state = %{state | tree: resolved, source: new_source}
 
@@ -242,6 +262,30 @@ defmodule LiveViewNative.UI.TestRenderer do
   """
   @spec environment(t()) :: Environment.t()
   def environment(%__MODULE__{environment: environment}), do: environment
+
+  @doc """
+  Returns the theme in effect at the node at `path` of the resolved tree
+  (child indexes from the root): the `:theme` option merged with the
+  `overrides` of every `"Theme"` widget from the root down to the node,
+  the node itself included. Its `brightness` is the effective one
+  (`:system`, `:light` or `:dark`), so a test can assert theming without
+  reading HTML. Returns `:error` when `path` names no node.
+
+  ## Examples
+
+      iex> alias LiveViewNative.UI.{TestRenderer, Widget}
+      iex> inner = Widget.new("Theme", [brightness: :dark], [Widget.new("Text", [], ["Hi"])])
+      iex> tree = Widget.new("Theme", [overrides: %{spacing: %{m: 20}}], [inner])
+      iex> {:ok, state} = TestRenderer.render(tree, [])
+      iex> {:ok, theme} = TestRenderer.theme_at(state, [0, 0])
+      iex> {theme.brightness, theme.spacing.m}
+      {:dark, 20}
+
+  """
+  @spec theme_at(t(), [non_neg_integer()]) :: {:ok, Theme.t()} | :error
+  def theme_at(%__MODULE__{tree: tree, theme: theme}, path) do
+    Theme.at(tree, theme || Theme.default(), path)
+  end
 
   @doc """
   Returns the padding, in logical pixels, that the `SafeArea` with `id`
@@ -419,19 +463,34 @@ defmodule LiveViewNative.UI.TestRenderer do
   defp parse_opts!(opts) do
     unless is_list(opts) and Keyword.keyword?(opts) do
       raise ArgumentError,
-            "expected opts to be a keyword list with the allowed options :defs and " <>
-              ":environment, got: #{inspect(opts)}"
+            "expected opts to be a keyword list with the allowed options :theme, " <>
+              ":defs and :environment, got: #{inspect(opts)}"
     end
 
-    case Keyword.keys(opts) -- [:defs, :environment] do
+    case Keyword.keys(opts) -- [:defs, :environment, :theme] do
       [] ->
         {Keyword.get(opts, :defs, []),
-         check_environment!(Keyword.get(opts, :environment, Environment.default()))}
+         check_environment!(Keyword.get(opts, :environment, Environment.default())),
+         check_theme!(Keyword.get(opts, :theme, Theme.default()))}
 
       [key | _] ->
         raise ArgumentError,
               "unknown option #{inspect(key)} for #{inspect(__MODULE__)}.render/2, " <>
-                "the allowed options are :defs and :environment"
+                "the allowed options are :theme, :defs and :environment"
+    end
+  end
+
+  # Validated like the `theme:` option of `LiveViewNative.UI.HTMLRenderer`
+  # (docs/adr/R-029.md, D7).
+  defp check_theme!(theme) do
+    case Theme.validate(theme) do
+      :ok ->
+        theme
+
+      {:error, errors} ->
+        raise ArgumentError,
+              "expected :theme to be a valid %LiveViewNative.UI.Theme{}, invalid fields: " <>
+                inspect(Enum.map(errors, & &1.field))
     end
   end
 
@@ -468,8 +527,18 @@ defmodule LiveViewNative.UI.TestRenderer do
     end
   end
 
-  defp validate_final(tree, defs, environment) do
+  # The `"Theme"` widget checks of `LiveViewNative.UI.HTMLRenderer`, with
+  # the same fields and paths (docs/adr/R-029.md, D7).
+  defp check_themes(tree, theme) do
+    case Theme.tree_errors(tree, theme) do
+      [] -> :ok
+      errors -> {:error, errors}
+    end
+  end
+
+  defp validate_final(tree, defs, environment, theme) do
     with :ok <- validate(tree, defs),
+         :ok <- check_themes(tree, theme),
          {:ok, resolved} <- Adaptive.resolve(tree, environment) do
       {:ok, FormErrors.resolve(resolved)}
     else
