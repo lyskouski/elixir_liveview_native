@@ -33,8 +33,10 @@ defmodule LiveViewNative.UI.Widgets.Drawer do
   Its only children are `NavigationItem`s, at least one, with unique
   values. A `Drawer` needs an `id`. When `:open` is `false` nothing of it
   is rendered: no hidden subtree, the same as for screens that are not
-  shown. It is not modal and does not trap focus; a modal drawer is R-031.
-  See `docs/adr/R-030.md`.
+  shown. It is not modal and does not trap focus. R-031 added modal
+  overlays (`LiveViewNative.UI.Widgets.Dialog` and `BottomSheet`) but no
+  modal drawer; one could reuse `LiveViewNative.UI.Overlay` later. See
+  `docs/adr/R-030.md` and `docs/adr/R-031.md`.
 
   `LiveViewNative.UI.HTMLRenderer` renders an open drawer as:
 

@@ -54,6 +54,12 @@ defmodule LiveViewNative.UI.Event do
   | `:unbound_event` | the widget does not both declare and bind the event in `"lvn_event"` |
   | `:disabled` | the widget's declared `disabled` accessibility state is `true` |
   | `:invalid_value` | the value is missing or does not convert to the declared type |
+  | `:closed` | the widget is an overlay that is not open, or lies inside one (`docs/adr/R-031.md`) |
+  | `:inert` | a modal `Dialog` or `BottomSheet` is open and the widget is outside it (`docs/adr/R-031.md`) |
+
+  `decode/3` itself returns only the first four. `LiveViewNative.UI.App`
+  returns `:closed` and `:inert` after decoding, from
+  `LiveViewNative.UI.Overlay.check_event/2`.
 
   A disabled control therefore does nothing on the server either, which
   matches what assistive technology announces for it (WCAG 4.1.2).
@@ -72,7 +78,8 @@ defmodule LiveViewNative.UI.Event do
         }
 
   @typedoc "Why a client message was rejected."
-  @type reason :: :unknown_widget | :unbound_event | :disabled | :invalid_value
+  @type reason ::
+          :unknown_widget | :unbound_event | :disabled | :invalid_value | :closed | :inert
 
   @doc """
   Decodes the params of a widget event against the current `tree`.

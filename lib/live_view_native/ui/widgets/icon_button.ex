@@ -9,7 +9,8 @@ defmodule LiveViewNative.UI.Widgets.IconButton do
       glyph.
     * `:label` (`:string`, required) - the accessible name. It is not
       visible, because the button shows only an icon, but screen readers
-      read it. It cannot be blank. A visible tooltip is roadmap item R-031.
+      read it. It cannot be blank. For a visible description, wrap the
+      button in a `LiveViewNative.UI.Widgets.Tooltip` (`docs/adr/R-031.md`).
     * `:disabled` (`:boolean`, default `false`) - when `true` the button
       cannot be focused or activated.
     * `:action` (`:string`, optional) - the id of a

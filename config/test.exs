@@ -55,6 +55,8 @@ config :live_view_native_test_endpoint,
     %{path: "/ui/list-stream/screen", module: LiveViewNativeTest.UI.StreamScreenHostLive},
     %{path: "/ui/adaptive", module: LiveViewNativeTest.UI.AdaptiveAppLive},
     %{path: "/ui/shell", module: LiveViewNativeTest.UI.ShellHostLive},
+    %{path: "/ui/overlays", module: LiveViewNativeTest.UI.OverlayAppLive},
+    %{path: "/ui/overlays/screen", module: LiveViewNativeTest.UI.OverlayHostLive},
     %{path: "/examples/counter", module: CounterWeb.CounterLive},
     %{path: "/screens", module: ScreensWeb.ScreensLive},
     %{path: "/screens/:screen", module: ScreensWeb.ScreensLive}

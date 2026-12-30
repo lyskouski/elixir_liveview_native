@@ -104,6 +104,7 @@ defmodule LiveViewNative.UI.TestRenderer do
     Environment,
     FormErrors,
     Navigation,
+    Overlay,
     Theme,
     Widget,
     WidgetDef
@@ -450,9 +451,22 @@ defmodule LiveViewNative.UI.TestRenderer do
       `expanded` state that is the drawer's `:open`, as in the HTML
       (`docs/adr/R-030.md`). The `selected` state of a `Tab` and the
       `current` state of a `NavigationItem` come from their bar's
-      `:selected`, through `LiveViewNative.UI.Navigation.resolve/1`.
+      `:selected`, through `LiveViewNative.UI.Navigation.resolve/1`;
+    * overlays (`docs/adr/R-031.md`): a closed `Dialog` or `BottomSheet`
+      and its subtree have no node at all, and neither has a server-mode
+      `Tooltip` with `open: false` (its child is still reported); a closed
+      `Snackbar` is a `:status` node with `name: nil`, an empty live
+      region; while a `Dialog` or `BottomSheet` is open, every node that
+      is neither inside it nor one of its ancestors is `hidden: true`, the
+      page behind being inert, but keeps its role, name, states and
+      description, as the HTML keeps its attributes; the
+      widget an overlay names in `:opener` has an `expanded` state, as for
+      a `Drawer`; and the child of a `Tooltip` has the tooltip's message
+      as its description (after its own description, joined with a
+      space), while its name is unchanged.
 
-  A hidden node and all of its descendants are `hidden: true` with
+  Apart from those inert nodes, a hidden node and all of its descendants
+  are `hidden: true` with
   `role: nil`, `name: nil`, `value: nil`, `state: %{}` and
   `description: nil`. A node is hidden
   when its kind is decorative, or its declaration names a `hidden:` prop
@@ -469,22 +483,52 @@ defmodule LiveViewNative.UI.TestRenderer do
   def accessibility(%__MODULE__{tree: tree, defs: defs}) do
     index = index_defs(defs)
     refs = Navigation.references(tree)
+    overlay_refs = Overlay.references(tree)
+
+    # The openers of a `Drawer` win over those of a `Dialog` or
+    # `BottomSheet` (docs/adr/R-031.md, D5).
+    openers =
+      Map.merge(
+        Map.new(overlay_refs.openers, fn {id, info} -> {id, %{open: info.open}} end),
+        Map.new(refs.openers, fn {id, info} -> {id, %{open: info.open}} end)
+      )
+
+    refs = %{panels: refs.panels, openers: openers, tooltips: overlay_refs.tooltips}
+    modal = modal_path(tree)
 
     tree
     |> snapshot([], index, false, [])
     |> Enum.reverse()
-    |> Enum.map(&reference_info(&1, refs))
+    |> Enum.map(&(&1 |> reference_info(refs) |> mark_inert(modal)))
+  end
+
+  # While a `Dialog` or `BottomSheet` is open, the page behind it is inert:
+  # hidden from assistive technology, but it keeps its role, name and
+  # states, as the HTML keeps its attributes (docs/adr/R-031.md, D5).
+  defp mark_inert(info, modal) do
+    if inert?(info.path, modal), do: %{info | hidden: true}, else: info
   end
 
   # The widget a `TabBar` names as its panel is a `:tabpanel` named by the
   # selected tab (or by the bar's label when none is selected), and the
-  # widget a `Drawer` names as its opener has an `expanded` state, as in the
-  # HTML (docs/adr/R-030.md, D5). Hidden nodes are left as they are.
+  # widget a `Drawer`, `Dialog` or `BottomSheet` names as its opener has an
+  # `expanded` state, as in the HTML (docs/adr/R-030.md, D5). The child of
+  # a `Tooltip` is described by its message, after its own description
+  # (docs/adr/R-031.md, D5). Hidden nodes are left as they are.
   defp reference_info(%{hidden: false, id: id} = info, refs) when is_binary(id) do
     info =
       case refs.panels do
         %{^id => panel} -> %{info | role: :tabpanel, name: panel.tab_label || panel.label}
         _ -> info
+      end
+
+    info =
+      case refs.tooltips do
+        %{^id => %{message: message}} when is_binary(message) ->
+          %{info | description: join_description(info.description, message)}
+
+        _ ->
+          info
       end
 
     case refs.openers do
@@ -494,6 +538,35 @@ defmodule LiveViewNative.UI.TestRenderer do
   end
 
   defp reference_info(info, _refs), do: info
+
+  defp join_description(nil, message), do: message
+  defp join_description(own, message), do: own <> " " <> message
+
+  # The path of the open `Dialog` or `BottomSheet`, or `nil`.
+  defp modal_path(tree) do
+    case Overlay.open_modal(tree) do
+      nil -> nil
+      modal -> path_of(tree, modal, [])
+    end
+  end
+
+  defp path_of(node, target, path) when node === target, do: path
+
+  defp path_of(%Widget{children: children}, target, path) do
+    children
+    |> Enum.with_index()
+    |> Enum.find_value(fn {child, i} -> path_of(child, target, path ++ [i]) end)
+  end
+
+  defp path_of(_text, _target, _path), do: nil
+
+  # While a modal is open, every node that is neither inside it nor one of
+  # its ancestors is inert, so it is hidden from assistive technology
+  # (docs/adr/R-031.md, D5).
+  defp inert?(_path, nil), do: false
+
+  defp inert?(path, modal_path),
+    do: not (List.starts_with?(path, modal_path) or List.starts_with?(modal_path, path))
 
   # Options and validation
 
@@ -716,11 +789,34 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   defp snapshot(text, _path, _index, _hidden?, acc) when is_binary(text), do: acc
 
-  defp snapshot(%Widget{} = node, path, index, hidden?, acc) do
+  # A closed `Dialog` or `BottomSheet` renders nothing, so neither it nor
+  # its subtree is reported. A server-mode `Tooltip` that is closed has no
+  # bubble, but its child is still there (docs/adr/R-031.md, D5).
+  defp snapshot(%Widget{type: type} = node, path, index, hidden?, acc)
+       when type in ["Dialog", "BottomSheet", "Tooltip"] do
+    cond do
+      type != "Tooltip" and not Overlay.open?(node) ->
+        acc
+
+      type == "Tooltip" and Map.get(node.props, :open) == false ->
+        snapshot_children(node, path, index, hidden?, acc)
+
+      true ->
+        snapshot_node(node, path, index, hidden?, acc)
+    end
+  end
+
+  defp snapshot(%Widget{} = node, path, index, hidden?, acc),
+    do: snapshot_node(node, path, index, hidden?, acc)
+
+  defp snapshot_node(node, path, index, hidden?, acc) do
     definition = Map.get(index, node.type)
     hidden? = hidden? or hidden?(index, node)
     acc = [node_info(node, path, definition, hidden?) | acc]
+    snapshot_children(node, path, index, hidden?, acc)
+  end
 
+  defp snapshot_children(node, path, index, hidden?, acc) do
     node.children
     |> Enum.with_index()
     |> Enum.reduce(acc, fn {child, i}, acc ->
@@ -745,12 +841,19 @@ defmodule LiveViewNative.UI.TestRenderer do
   defp node_info(node, path, definition, false = _hidden?) do
     a11y = definition.accessibility
 
+    # A closed `Snackbar` is an empty live region: it is there, but has no
+    # text yet (docs/adr/R-031.md, D5).
+    name =
+      if node.type == "Snackbar" and not Overlay.open?(node),
+        do: nil,
+        else: resolve(a11y.name, node, definition)
+
     %{
       path: path,
       id: node.id,
       type: node.type,
       role: a11y.role,
-      name: resolve(a11y.name, node, definition),
+      name: name,
       value: resolve(a11y.value, node, definition),
       state:
         Map.new(a11y.state, fn {key, source} -> {key, resolve(source, node, definition)} end),

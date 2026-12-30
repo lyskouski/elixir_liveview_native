@@ -449,6 +449,15 @@ defmodule LiveViewNative.UI.App do
       before the handler runs. An item's `:action` hotkey sends its bar's
       `:on_select` with the item's `:value`, and the claimed hotkey is
       checked against that item's action.
+    * **Overlays (4.1.2, 2.1.2, 2.1.4, `docs/adr/R-031.md`).** An event for
+      a closed `Dialog`, `BottomSheet`, `Snackbar` or server-mode
+      `Tooltip`, or for anything inside one, is rejected as `:closed`. While
+      a `Dialog` or `BottomSheet` is open, an event for a widget outside it
+      is rejected as `:inert`. A dialog's `:on_result` must carry the
+      `:value` of an enabled `DialogAction` (`:invalid_value` or
+      `:disabled`), and an `:on_dismiss` of a dialog with `dismissible:
+      false` is `:unbound_event`. A `DialogAction`'s `:action` hotkey sends
+      its dialog's `:on_result` with the action's `:value`.
 
   Not applicable here, or left to later items:
 
@@ -456,10 +465,11 @@ defmodule LiveViewNative.UI.App do
       layouts for digit and punctuation hotkeys, native desktop menu
       accelerators and clashes with OS and screen reader keys: R-064.
       Announcing a triggered action: no roadmap item covers this yet.
-    * **Status messages (4.1.3)** are not applicable to a plain App: it
-      renders no live region. `LiveViewNative.UI.ScreenHost` adds one
-      that announces screen switches. Stream inserts and deletes are not
-      announced; apps use a status widget (R-031).
+    * **Status messages (4.1.3).** A plain App renders no live region of
+      its own. `LiveViewNative.UI.ScreenHost` adds one that announces
+      screen switches. Stream inserts and deletes are not announced; apps
+      announce them with a `LiveViewNative.UI.Widgets.Snackbar`
+      (`docs/adr/R-031.md`).
     * Streams in the screens of `LiveViewNative.UI.ScreenHost`, and focus
       when the focused stream item is deleted or the stream is reset: no
       roadmap item covers these yet.
@@ -487,6 +497,7 @@ defmodule LiveViewNative.UI.App do
     FormErrors,
     HTMLRenderer,
     Navigation,
+    Overlay,
     Template,
     Theme,
     Widget,
@@ -682,9 +693,14 @@ defmodule LiveViewNative.UI.App do
 
     case Event.decode(tree, widgets, params) do
       {:ok, ^event, %Event{} = payload} ->
+        overlay = check_overlay(tree, payload)
         selection = check_selection(tree, payload)
 
         cond do
+          overlay != :ok ->
+            {:error, reason} = overlay
+            reject(module, reason, event, params, socket)
+
           selection != :ok ->
             {:error, reason} = selection
             reject(module, reason, event, params, socket)
@@ -755,9 +771,17 @@ defmodule LiveViewNative.UI.App do
 
   # The widget whose `action` a hotkey message claims: the widget itself,
   # or for a `TabBar`, `BottomNavigationBar` or `Drawer` the item whose
-  # `value` the message carries (docs/adr/R-030.md, D7).
+  # `value` the message carries (docs/adr/R-030.md, D7), or for a `Dialog`
+  # the `DialogAction` whose `value` it carries (docs/adr/R-031.md, D6). A
+  # `Snackbar` carries its own `action`.
   defp action_widget(tree, widget_id, params) do
     case find_widget(tree, widget_id) do
+      %Widget{type: "Dialog"} = dialog ->
+        case Overlay.action(dialog, params["value"]) do
+          {:ok, action} -> action
+          :error -> nil
+        end
+
       %Widget{type: type} = bar when is_binary(type) ->
         if type in Navigation.bar_types() do
           case Navigation.item(bar, params["value"]) do
@@ -789,6 +813,24 @@ defmodule LiveViewNative.UI.App do
   end
 
   defp check_selection(_tree, _payload), do: :ok
+
+  # An event for a closed overlay, or for a widget behind an open modal, is
+  # rejected like a forged one; so is a forged `on_result` value, an
+  # `on_dismiss` of a dialog that can't be dismissed and an `on_action` of
+  # a snackbar without an enabled action (docs/adr/R-031.md, D6). Runs
+  # before `check_selection/2` and the hotkey check.
+  defp check_overlay(tree, %Event{widget_id: id, widget_type: type} = payload) do
+    with :ok <- Overlay.check_event(tree, id) do
+      if type in Overlay.overlay_types() do
+        case find_widget(tree, id) do
+          %Widget{} = overlay -> Overlay.check_request(overlay, payload)
+          nil -> :ok
+        end
+      else
+        :ok
+      end
+    end
+  end
 
   # A submit of a `Form` (docs/adr/R-028.md, D6). While the changeset is
   # invalid the app's handler never runs, whether the submit came from a
@@ -1160,6 +1202,22 @@ defmodule LiveViewNative.UI.App do
   defp do_mark_submitted(text, _submitted), do: text
 
   defp apply_disabled_actions(tree, nil), do: tree
+
+  # A `Snackbar` has no `disabled` prop, which would also reject its
+  # `on_dismiss`; a disabled action sets `action_disabled` instead
+  # (docs/adr/R-031.md, D1).
+  defp apply_disabled_actions(
+         %Widget{type: "Snackbar", props: %{action: action} = props} = widget,
+         keymap
+       )
+       when is_binary(action) do
+    with {:ok, id} <- HTMLRenderer.__resolve_action__(keymap, action),
+         {:ok, %{enabled: false}} <- Keymap.action(keymap, id) do
+      %{widget | props: Map.put(props, :action_disabled, true)}
+    else
+      _ -> widget
+    end
+  end
 
   # Any widget that may bind an action (`HTMLRenderer.__action_types__/0`:
   # the button widgets, `Checkbox`, `Switch`, `Radio` and `Form`) whose

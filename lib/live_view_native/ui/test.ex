@@ -61,8 +61,8 @@ defmodule LiveViewNative.UI.Test do
       no app, so the hotkey checks run only with the `keymap:` option (a
       `%LiveViewNative.UI.Action.Keymap{}` or `nil`, the default). A
       renderer state has no app to receive events, so `tap/2`,
-      `enter_text/3`, `toggle/2`, `set_value/3`, `submit_text/2` and
-      `submit_form/2` raise `ArgumentError`.
+      `enter_text/3`, `toggle/2`, `set_value/3`, `submit_text/2`,
+      `submit_form/2`, `dismiss/2` and `respond/2,3` raise `ArgumentError`.
 
   Any other value raises `ArgumentError`.
 
@@ -74,6 +74,12 @@ defmodule LiveViewNative.UI.Test do
       (WCAG 2.1.1).
     * `select_item/3` clicks the native `<button>` of one `ListView` item
       the same way, and sends the item's `id` as the value.
+    * `dismiss/2` clicks the close button of an open `Dialog`,
+      `BottomSheet` or `Snackbar`, as Escape or the scrim would, and sends
+      the Escape message of a server-mode `Tooltip`. `respond/3` presses a
+      `DialogAction` and `respond/2` a `Snackbar`'s action. They refuse a
+      closed overlay, one behind an open modal and a disabled action, as the
+      server does (`docs/adr/R-031.md`).
     * `toggle/2` clicks a native checkbox, switch or radio, for which a
       browser fires the same `click` on Space and on arrow-key selection.
       `enter_text/3` types into a core `TextField` through its rendered
@@ -153,6 +159,17 @@ defmodule LiveViewNative.UI.Test do
   | `:on_submit` | `:textbox`, `:combobox`, `:form` |
   | `:on_select` | `:list`, `:tablist`, `:navigation` |
   | `:on_close` | `:navigation` |
+  | `:on_result` | `:dialog` |
+  | `:on_dismiss` | `:dialog`, `:status`, `:tooltip` |
+  | `:on_action` | `:status` |
+
+  `:on_result` on a `:dialog` passes because each `DialogAction` is a
+  native button; `:on_dismiss` on a `:dialog` or `:status` because the
+  close button is one and Escape sends it, and on a `:tooltip` because
+  Escape sends it; `:on_action` on a `:status` because the snackbar's
+  action is a native button (`docs/adr/R-031.md`). A closed `Dialog` or
+  `BottomSheet` renders nothing, so it and its subtree are not checked,
+  and neither is a server-mode `Tooltip` with `open: false` (its child is).
 
   `:on_select` on a `:tablist` or a `:navigation` passes because each
   `Tab` and `NavigationItem` is a native button, and `:on_close` on a
@@ -202,6 +219,7 @@ defmodule LiveViewNative.UI.Test do
     App,
     HTMLRenderer,
     Navigation,
+    Overlay,
     TestRenderer,
     Widget,
     WidgetDef
@@ -266,7 +284,12 @@ defmodule LiveViewNative.UI.Test do
     on_change: [:checkbox, :radio, :switch, :slider, :textbox, :combobox],
     on_submit: [:textbox, :combobox, :form],
     on_select: [:list, :tablist, :navigation],
-    on_close: [:navigation]
+    on_close: [:navigation],
+    # Overlays (docs/adr/R-031.md): every result, action and close control
+    # is a native button, and Escape sends `on_dismiss`.
+    on_result: [:dialog],
+    on_dismiss: [:dialog, :status, :tooltip],
+    on_action: [:status]
   }
 
   # Roles whose accessible name is checked when the definition declares a
@@ -812,6 +835,194 @@ defmodule LiveViewNative.UI.Test do
   end
 
   @doc """
+  Dismisses the open overlay with `id`, the way its close button does
+  (`docs/adr/R-031.md`).
+
+  `id` names a `LiveViewNative.UI.Widgets.Dialog`, `BottomSheet`,
+  `Snackbar` or server-mode `Tooltip`. Raises `ExUnit.AssertionError`,
+  without sending anything, when no widget has `id`, when it is not one of
+  these, when it is closed (or is a `Tooltip` in automatic mode), when it
+  sits behind an open modal, when it does not bind `:on_dismiss`, or when
+  it is a `Dialog` with `dismissible: false`.
+
+  Otherwise it clicks the rendered close button with
+  `Phoenix.LiveViewTest.render_click/1`, so `handle_event/3` receives
+  `%LiveViewNative.UI.Event{event: :on_dismiss, widget_id: id}`. A
+  `Tooltip` has no close button: Escape dismisses it, so the hook's
+  message is sent with `Phoenix.LiveViewTest.render_hook/3`. Returns
+  `view`, or the redirect tuple as `tap/2` does.
+
+  Raises `ArgumentError` for a target that is not a UI App view.
+
+      view
+      |> dismiss("confirm")
+      |> assert_widget(id: "delete", state: [expanded: false])
+  """
+  @spec dismiss(%Phoenix.LiveViewTest.View{}, String.t()) ::
+          %Phoenix.LiveViewTest.View{} | redirect()
+  def dismiss(view, id) do
+    {view, module, tree} = view_target!(view, "dismiss/2")
+    widget = fetch_widget!(tree, id, "dismiss/2")
+    open_overlay!(tree, widget, Overlay.overlay_types(), "dismiss/2")
+
+    unless bound?(widget, definition(module, widget.type), :on_dismiss) do
+      fail!("dismiss/2: #{widget.type} #{inspect(id)} has no bound on_dismiss")
+    end
+
+    if widget.type == "Dialog" and Map.get(widget.props, :dismissible) == false do
+      fail!("dismiss/2: Dialog #{inspect(id)} has dismissible: false, so it can't be dismissed")
+    end
+
+    case widget.type do
+      "Tooltip" ->
+        params = %{"lvn_widget" => id, "lvn_event" => "on_dismiss"}
+
+        view
+        |> Phoenix.LiveViewTest.render_hook(widget.events.on_dismiss, params)
+        |> result(view)
+
+      type ->
+        class = if type == "Snackbar", do: "lvn-snackbar__close", else: "lvn-dialog__close"
+
+        view
+        |> Phoenix.LiveViewTest.element(
+          ~s([id="#{escape(id)}"] button.#{class}[phx-value-lvn_event="on_dismiss"])
+        )
+        |> Phoenix.LiveViewTest.render_click()
+        |> result(view)
+    end
+  end
+
+  @doc """
+  Presses the action button of the open `LiveViewNative.UI.Widgets.Snackbar`
+  with `id`, the way a pointer, Enter or Space would
+  (`docs/adr/R-031.md`).
+
+  Raises `ExUnit.AssertionError`, without sending anything, when no widget
+  has `id`, when it is not a `Snackbar`, when it is closed or behind an
+  open modal, when it has no `:action_label`, when it does not bind
+  `:on_action`, or when `:action_disabled` is `true`.
+
+  Otherwise it clicks the rendered action button, so `handle_event/3`
+  receives `%LiveViewNative.UI.Event{event: :on_action, widget_id: id}`.
+  Returns `view`, or the redirect tuple as `tap/2` does. Raises
+  `ArgumentError` for a target that is not a UI App view.
+
+      view
+      |> respond("saved")
+      |> assert_widget(id: "saved", props: [open: false])
+  """
+  @spec respond(%Phoenix.LiveViewTest.View{}, String.t()) ::
+          %Phoenix.LiveViewTest.View{} | redirect()
+  def respond(view, id) do
+    {view, module, tree} = view_target!(view, "respond/2")
+    widget = fetch_widget!(tree, id, "respond/2")
+    open_overlay!(tree, widget, ["Snackbar"], "respond/2")
+
+    unless is_binary(widget.props[:action_label]) do
+      fail!("respond/2: Snackbar #{inspect(id)} has no :action_label, so it has no action")
+    end
+
+    unless bound?(widget, definition(module, "Snackbar"), :on_action) do
+      fail!("respond/2: Snackbar #{inspect(id)} has no bound on_action")
+    end
+
+    if widget.props[:action_disabled] == true do
+      fail!("respond/2: the action of Snackbar #{inspect(id)} is disabled")
+    end
+
+    view
+    |> Phoenix.LiveViewTest.element(
+      ~s([id="#{escape(id)}"] button[phx-value-lvn_event="on_action"])
+    )
+    |> Phoenix.LiveViewTest.render_click()
+    |> result(view)
+  end
+
+  @doc """
+  Presses the `LiveViewNative.UI.Widgets.DialogAction` with `value` in the
+  open `LiveViewNative.UI.Widgets.Dialog` with `id`, the way a pointer,
+  Enter or Space would (`docs/adr/R-031.md`).
+
+  Raises `ExUnit.AssertionError`, without sending anything, when no widget
+  has `id`, when it is not a `Dialog`, when it is closed or behind another
+  open modal, when it does not bind `:on_result`, when no action has
+  `value`, or when that action is disabled.
+
+  Otherwise it clicks the action's rendered button, which sends its
+  `value`, so `handle_event/3` receives `%LiveViewNative.UI.Event{event:
+  :on_result, widget_id: id, value: value}`. Returns `view`, or the
+  redirect tuple as `tap/2` does. Raises `ArgumentError` when `value` is
+  not a string, and for a target that is not a UI App view.
+
+      view
+      |> respond("confirm", "delete")
+      |> assert_widget(id: "last-result", text: "delete")
+  """
+  @spec respond(%Phoenix.LiveViewTest.View{}, String.t(), String.t()) ::
+          %Phoenix.LiveViewTest.View{} | redirect()
+  def respond(view, id, value) do
+    {view, module, tree} = view_target!(view, "respond/3")
+
+    unless is_binary(value) do
+      raise ArgumentError, "respond/3 expects value to be a string, got: #{inspect(value)}"
+    end
+
+    widget = fetch_widget!(tree, id, "respond/3")
+    open_overlay!(tree, widget, ["Dialog"], "respond/3")
+
+    unless bound?(widget, definition(module, "Dialog"), :on_result) do
+      fail!("respond/3: Dialog #{inspect(id)} has no bound on_result")
+    end
+
+    case Overlay.check_result(widget, value) do
+      :ok ->
+        :ok
+
+      {:error, :disabled} ->
+        fail!("respond/3: the action #{inspect(value)} of Dialog #{inspect(id)} is disabled")
+
+      {:error, :invalid_value} ->
+        fail!("respond/3: Dialog #{inspect(id)} has no action with value #{inspect(value)}")
+    end
+
+    view
+    |> Phoenix.LiveViewTest.element(
+      ~s([id="#{escape(id)}"] button[phx-value-lvn_event="on_result"][value="#{escape(value)}"])
+    )
+    |> Phoenix.LiveViewTest.render_click()
+    |> result(view)
+  end
+
+  # The overlay checks shared by `dismiss/2` and `respond/2,3`: the widget
+  # is one of `types`, open, and not behind an open modal.
+  defp open_overlay!(tree, %Widget{id: id, type: type} = widget, types, fun) do
+    unless type in types do
+      fail!("#{fun}: widget #{inspect(id)} is a #{type}, not a #{Enum.join(types, " or ")}")
+    end
+
+    cond do
+      type == "Tooltip" and not is_boolean(widget.props[:open]) ->
+        fail!(
+          "#{fun}: Tooltip #{inspect(id)} is in automatic mode (open: nil); only a tooltip " <>
+            "whose :open the server sets can be dismissed"
+        )
+
+      not Overlay.open?(widget) ->
+        fail!("#{fun}: #{type} #{inspect(id)} is closed")
+
+      Overlay.check_event(tree, id) == {:error, :inert} ->
+        fail!("#{fun}: #{type} #{inspect(id)} is behind an open Dialog or BottomSheet")
+
+      Overlay.check_event(tree, id) == {:error, :closed} ->
+        fail!("#{fun}: #{type} #{inspect(id)} is inside a closed overlay")
+
+      true ->
+        :ok
+    end
+  end
+
+  @doc """
   Reports a new screen size and input type to a running UI App, the way
   the `LvnEnvironment` hook of a browser does.
 
@@ -1285,12 +1496,29 @@ defmodule LiveViewNative.UI.Test do
   defp decorative?(%{accessibility: %{decorative: true}}), do: true
   defp decorative?(_definition), do: false
 
-  # Pre-order walk; problems are accumulated in reverse.
-  defp walk(%Widget{} = node, path, hidden?, index, defs, acc) do
-    definition = Map.get(index, node.type)
-    hidden? = hidden? or (definition != nil and WidgetDef.hidden?(definition, node))
-    acc = Enum.reverse(node_problems(node, path, definition, hidden?, defs), acc)
+  # Pre-order walk; problems are accumulated in reverse. A closed `Dialog`
+  # or `BottomSheet` is not rendered, and a closed server-mode `Tooltip`
+  # only renders its child (docs/adr/R-031.md).
+  defp walk(%Widget{type: type} = node, path, hidden?, index, defs, acc)
+       when type in ["Dialog", "BottomSheet", "Tooltip"] do
+    cond do
+      type != "Tooltip" and not Overlay.open?(node) ->
+        acc
 
+      type == "Tooltip" and Map.get(node.props, :open) == false ->
+        walk_children(node, path, hidden?, index, defs, acc)
+
+      true ->
+        walk_node(node, path, hidden?, index, defs, acc)
+    end
+  end
+
+  defp walk(%Widget{} = node, path, hidden?, index, defs, acc),
+    do: walk_node(node, path, hidden?, index, defs, acc)
+
+  defp walk(_text, _path, _hidden?, _index, _defs, acc), do: acc
+
+  defp walk_children(node, path, hidden?, index, defs, acc) do
     node.children
     |> Enum.with_index()
     |> Enum.reduce(acc, fn {child, i}, acc ->
@@ -1298,7 +1526,12 @@ defmodule LiveViewNative.UI.Test do
     end)
   end
 
-  defp walk(_text, _path, _hidden?, _index, _defs, acc), do: acc
+  defp walk_node(%Widget{} = node, path, hidden?, index, defs, acc) do
+    definition = Map.get(index, node.type)
+    hidden? = hidden? or (definition != nil and WidgetDef.hidden?(definition, node))
+    acc = Enum.reverse(node_problems(node, path, definition, hidden?, defs), acc)
+    walk_children(node, path, hidden?, index, defs, acc)
+  end
 
   defp node_problems(node, path, nil = _definition, _hidden?, _defs) do
     missing_role =

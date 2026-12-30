@@ -181,9 +181,11 @@ defmodule LiveViewNative.UI.WidgetDef do
       `:tablist`, `:tabpanel`, `:menu`, `:menuitem`, `:list`, `:listitem`,
       `:image`, `:heading`, `:text`, `:progressbar`, `:status`, `:alert`,
       `:dialog`, `:form`, `:toolbar`, `:navigation`, `:group`, `:generic`,
-      `:banner`, `:main`. The names follow WAI-ARIA 1.2; `:image` stands for
-      ARIA `img`, and `:text` for static text. `:banner` and `:main` are the
-      page landmarks of an app shell (`docs/adr/R-030.md`).
+      `:banner`, `:main`, `:tooltip`. The names follow WAI-ARIA 1.2; `:image`
+      stands for ARIA `img`, and `:text` for static text. `:banner` and
+      `:main` are the page landmarks of an app shell (`docs/adr/R-030.md`).
+      `:tooltip` is a short description of one control, shown on hover or
+      focus (`docs/adr/R-031.md`).
     * `:name` - where the accessible name comes from.
     * `:value` - where the current value comes from.
     * `:state` - a keyword list from a state key to its source. State keys
@@ -320,7 +322,8 @@ defmodule LiveViewNative.UI.WidgetDef do
     :group,
     :generic,
     :banner,
-    :main
+    :main,
+    :tooltip
   ]
   @name_required_roles [
     :button,
@@ -446,6 +449,7 @@ defmodule LiveViewNative.UI.WidgetDef do
           | :generic
           | :banner
           | :main
+          | :tooltip
 
   @typedoc "A state a widget can expose to assistive technology."
   @type state_key ::

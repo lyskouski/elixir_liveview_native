@@ -667,6 +667,88 @@ defmodule LiveViewNativeTest.UI.ShellHostLive do
   end
 end
 
+defmodule LiveViewNativeTest.UI.OverlayAppLive do
+  @moduledoc false
+  # Routed at /ui/overlays (R-031). An App showing
+  # `LiveViewNativeTest.UI.OverlayScreens.tree/1`. `send(view.pid,
+  # {:observe, self()})` makes it report every event to the test process;
+  # the other handle_info clauses open overlays and change the keymap the
+  # way an app would. See docs/adr/R-031.md.
+  use Phoenix.LiveView
+  use LiveViewNative.UI.App, title: "Files"
+
+  alias LiveViewNative.UI.Event
+  alias LiveViewNative.UI.Action.Keymap
+  alias LiveViewNativeTest.UI.OverlayScreens
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket) do
+    {:ok,
+     assign(
+       socket,
+       OverlayScreens.initial() ++ [keymap: OverlayScreens.default_keymap(), observer: nil]
+     )}
+  end
+
+  @impl LiveViewNative.UI.App
+  def keymap(assigns), do: assigns.keymap
+
+  @impl LiveViewNative.UI.App
+  def widget_tree(assigns), do: OverlayScreens.tree(assigns)
+
+  @impl Phoenix.LiveView
+  def handle_event(name, %Event{} = event, socket) do
+    if pid = socket.assigns.observer, do: send(pid, {:lvn_event, name, event})
+    {:noreply, assign(socket, OverlayScreens.handle(name, event.value))}
+  end
+
+  @impl Phoenix.LiveView
+  def handle_info({:observe, pid}, socket), do: {:noreply, assign(socket, :observer, pid)}
+  def handle_info(:show_saved, socket), do: {:noreply, assign(socket, :snackbar, :saved)}
+  def handle_info(:show_hint, socket), do: {:noreply, assign(socket, :hint_open, true)}
+  def handle_info(:close_confirm, socket), do: {:noreply, assign(socket, :confirm_open, false)}
+  def handle_info({:assign, attrs}, socket), do: {:noreply, assign(socket, attrs)}
+
+  def handle_info({:remap, id, hotkey}, socket) do
+    {:ok, keymap} = Keymap.remap(socket.assigns.keymap, id, :web, hotkey)
+    {:noreply, assign(socket, :keymap, keymap)}
+  end
+
+  def handle_info({:disable_hotkey, id}, socket) do
+    {:ok, keymap} = Keymap.disable(socket.assigns.keymap, id, :web)
+    {:noreply, assign(socket, :keymap, keymap)}
+  end
+
+  def handle_info({:set_enabled, id, enabled}, socket) do
+    {:ok, keymap} = Keymap.set_enabled(socket.assigns.keymap, id, enabled)
+    {:noreply, assign(socket, :keymap, keymap)}
+  end
+
+  def handle_info(:disable_single_character, socket) do
+    {:noreply, assign(socket, :keymap, Keymap.disable_single_character(socket.assigns.keymap))}
+  end
+end
+
+defmodule LiveViewNativeTest.UI.OverlayHostLive do
+  @moduledoc false
+  # Routed at /ui/overlays/screen (R-031). Hosts the same overlay page as
+  # the screen `LiveViewNativeTest.UI.OverlayScreens.Overlays`, with the
+  # same keymap.
+  use Phoenix.LiveView
+
+  use LiveViewNative.UI.ScreenHost,
+    screens: [LiveViewNativeTest.UI.OverlayScreens.Overlays]
+
+  alias LiveViewNativeTest.UI.OverlayScreens
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket),
+    do: {:ok, assign(socket, keymap: OverlayScreens.default_keymap())}
+
+  @impl LiveViewNative.UI.App
+  def keymap(assigns), do: assigns.keymap
+end
+
 defmodule LiveViewNativeTest.UI.Layouts do
   @moduledoc false
   # A root layout with a <title>, because the shared test router sets none.

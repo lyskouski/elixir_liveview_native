@@ -2,8 +2,9 @@
 // docs/adr/R-061.md), focus on screen switches (`LvnScreen`,
 // docs/adr/R-063.md), which also replays screen transitions
 // (docs/adr/R-016.md), the screen size report for adaptive layouts
-// (`LvnEnvironment`, docs/adr/R-093.md), and keyboard support for the app
-// structure widgets (`LvnTabs` and `LvnDrawer`, docs/adr/R-030.md).
+// (`LvnEnvironment`, docs/adr/R-093.md), keyboard support for the app
+// structure widgets (`LvnTabs` and `LvnDrawer`, docs/adr/R-030.md), and the
+// overlays (`LvnDialog`, `LvnSnackbar` and `LvnTooltip`, docs/adr/R-031.md).
 //
 // An ES module with no imports and no dependencies. Register all hooks in
 // your LiveSocket:
@@ -211,6 +212,22 @@ export function focusSelector(attr) {
   return focus && typeof focus[1].to === "string" ? focus[1].to : null
 }
 
+// The open modal overlays (docs/adr/R-031.md): a Dialog or BottomSheet.
+const OPEN_MODAL = "dialog.lvn-dialog[open], dialog.lvn-sheet[open]"
+
+/**
+ * Returns true when a Dialog or BottomSheet is open in the document of
+ * `el` and `el` is outside it, so the page behind is inert and a hotkey must
+ * not reach `el` (docs/adr/R-031.md, D8).
+ */
+export function outsideOpenModal(el) {
+  if (!el) return false
+  const doc = el.ownerDocument || globalThis.document
+  const modal = doc && typeof doc.querySelector === "function" ? doc.querySelector(OPEN_MODAL) : null
+  if (!modal) return false
+  return !(modal === el || (typeof modal.contains === "function" && modal.contains(el)))
+}
+
 function findTarget(root, aria) {
   if (!root || typeof root.querySelectorAll !== "function") return null
   for (const el of Array.from(root.querySelectorAll("[aria-keyshortcuts]"))) {
@@ -220,6 +237,8 @@ function findTarget(root, aria) {
     // `aria-disabled` is not `disabled`: the submit button of an invalid
     // Form stays a target, so the server records the blocked attempt.
     if (isDisabled(el)) continue
+    // Behind an open modal the page is inert (docs/adr/R-031.md, D8).
+    if (outsideOpenModal(el)) continue
     return el
   }
   return null
@@ -711,4 +730,438 @@ export const LvnDrawer = {
   }
 }
 
-export const Hooks = {LvnHotkeys, LvnScreen, LvnEnvironment, LvnTabs, LvnDrawer}
+// LvnDialog (docs/adr/R-031.md, D8): on the `<dialog>` of an open Dialog or
+// BottomSheet. The server renders the dialog only while it is open, and
+// renders it with `open` (LiveView 1.0 would otherwise drop an attribute
+// set only on the client). `mounted()` closes it and opens it again with
+// `showModal()`, so the page behind is inert and the dialog is in the top
+// layer. Focus goes to the first enabled action, else the close button,
+// else the dialog. `showModal()` keeps Tab and Shift+Tab inside, with no
+// custom trap. Escape (the `cancel` close request) sends the close button's `on_dismiss` when the dialog is
+// dismissible, and never closes it on the client: the server decides. On
+// close focus goes back to the opener, else to the element focused before.
+
+function hasClass(el, name) {
+  if (!el || typeof el.getAttribute !== "function") return false
+  return String(el.getAttribute("class") || "").split(/\s+/).includes(name)
+}
+
+function queryAll(el, selector) {
+  if (!el || typeof el.querySelectorAll !== "function") return []
+  return Array.from(el.querySelectorAll(selector))
+}
+
+function queryOne(el, selector) {
+  return el && typeof el.querySelector === "function" ? el.querySelector(selector) : null
+}
+
+/**
+ * Returns `{event, payload}`, the message of the close button `button`
+ * (`phx-click` with `phx-value-lvn_widget`) with `lvn_event`, or `null`
+ * when it has no plain `phx-click`.
+ */
+function buttonMessage(button, lvnEvent) {
+  if (!button || typeof button.getAttribute !== "function") return null
+  const click = button.getAttribute("phx-click")
+  if (typeof click !== "string" || click === "" || click.trimStart().startsWith("[")) return null
+  return {
+    event: click,
+    payload: {lvn_widget: button.getAttribute("phx-value-lvn_widget"), lvn_event: lvnEvent}
+  }
+}
+
+/**
+ * Returns the element of the open dialog `el` to focus when it opens: the
+ * first enabled `.lvn-dialog__action`, else the enabled close button, else
+ * `el` itself (WCAG 2.4.3).
+ */
+export function dialogFocusTarget(el) {
+  const action = queryAll(el, ".lvn-dialog__action").find((a) => !isDisabled(a))
+  if (action) return action
+  const close = queryOne(el, ".lvn-dialog__close")
+  if (close && !isDisabled(close)) return close
+  return el || null
+}
+
+/**
+ * Returns `{event, payload}`, the `on_dismiss` message of the dialog `el`,
+ * or `null` when it is not dismissible (`data-lvn-dismissible` is not
+ * `"true"`) or its close button is unbound.
+ */
+export function dismissMessage(el) {
+  if (!el || typeof el.getAttribute !== "function") return null
+  if (el.getAttribute("data-lvn-dismissible") !== "true") return null
+  return buttonMessage(queryOne(el, ".lvn-dialog__close"), "on_dismiss")
+}
+
+/**
+ * Handles the `cancel` close request (Escape, or the back gesture of a
+ * WebView) of the dialog of `hook` (an object with `el` and `pushEvent`).
+ * Always calls `preventDefault()`, so the client never closes the dialog,
+ * then pushes `on_dismiss` when the dialog is dismissible. Returns true
+ * when it pushed.
+ */
+export function handleDialogCancel(hook, event) {
+  if (event && typeof event.preventDefault === "function") event.preventDefault()
+  const message = dismissMessage(hook && hook.el)
+  if (message === null) return false
+  hook.pushEvent(message.event, message.payload)
+  return true
+}
+
+/**
+ * Opens the dialog `el` as a modal: `close()` first when the server
+ * rendered it `open`, then `showModal()`. Returns true when `showModal()`
+ * ran. Without `showModal()` (an old WebView) the dialog stays shown in
+ * place and every button still works.
+ */
+export function openModal(el) {
+  if (!el || typeof el.showModal !== "function") return false
+  if (el.open && typeof el.close === "function") el.close()
+  try {
+    el.showModal()
+    return true
+  } catch (_error) {
+    return false
+  }
+}
+
+/**
+ * Handles the `close` event of the dialog of `hook`. The hook's own
+ * `close()` in `openModal/1` fires it after `showModal()`, when the dialog
+ * is open again: nothing to do. When the browser closed a dialog that the
+ * server still renders (a close watcher), it is opened again, and
+ * `on_dismiss` is sent when dismissible. Returns true when it reopened.
+ */
+export function handleDialogClose(hook) {
+  const el = hook && hook.el
+  if (!el || el.isConnected === false || el.open) return false
+  openModal(el)
+  const message = dismissMessage(el)
+  if (message !== null) hook.pushEvent(message.event, message.payload)
+  return true
+}
+
+/**
+ * Restores focus after the dialog closed, only when focus was lost: to the
+ * opener `openerId` (`restoreOpenerFocus`), else to `saved`, the element
+ * focused before the dialog opened, when it is still in the page and
+ * enabled. Returns the focused element, or `null`.
+ */
+export function restoreDialogFocus(doc, openerId, saved) {
+  if (!doc) return null
+  const opener = restoreOpenerFocus(doc, openerId)
+  if (opener) return opener
+  const active = doc.activeElement
+  const lost = !active || active === doc.body || active.isConnected === false
+  if (!lost) return null
+  if (!saved || saved === doc.body || saved.isConnected === false) return null
+  if (typeof saved.focus !== "function" || isDisabled(saved)) return null
+  saved.focus()
+  return saved
+}
+
+export const LvnDialog = {
+  mounted() {
+    const doc = globalThis.document
+    this.saved = doc ? doc.activeElement : null
+    this.opener = this.el.getAttribute("data-lvn-opener")
+    openModal(this.el)
+    const target = dialogFocusTarget(this.el)
+    if (target === this.el) this.el.setAttribute("tabindex", "-1")
+    if (target && typeof target.focus === "function") target.focus()
+    // Escape and the back gesture arrive as `cancel`; `showModal()` keeps
+    // Tab inside and makes the page behind inert, so no keydown handler.
+    this.onCancel = (event) => handleDialogCancel(this, event)
+    this.onClose = () => handleDialogClose(this)
+    this.el.addEventListener("cancel", this.onCancel)
+    this.el.addEventListener("close", this.onClose)
+  },
+  updated() {
+    this.opener = this.el.getAttribute("data-lvn-opener")
+    // A patch that dropped `open` closed the modal; the server still shows it.
+    if (!this.el.open) openModal(this.el)
+  },
+  destroyed() {
+    restoreDialogFocus(globalThis.document, this.opener, this.saved)
+  }
+}
+
+// LvnSnackbar (docs/adr/R-031.md, D8): on the `role="status"` region of a
+// Snackbar, which is in the page also while closed. It never moves focus.
+// When the snackbar is open and has `data-lvn-duration`, a timer sends the
+// close button's `on_dismiss` when the time is up. The timer pauses while
+// the pointer or the keyboard focus is inside and starts again from the
+// full duration when both left. When the time is up while a modal is open
+// (the snackbar is inert behind it), it starts again instead. Escape
+// inside sends `on_dismiss` too.
+
+/**
+ * Returns `{event, payload}`, the `on_dismiss` message of the snackbar
+ * `el`'s close button, or `null`.
+ */
+export function snackbarDismissMessage(el) {
+  return buttonMessage(queryOne(el, ".lvn-snackbar__close"), "on_dismiss")
+}
+
+/**
+ * Returns the timer of the snackbar `el`. `clock` has `setTimeout` and
+ * `clearTimeout`. `start(onEnd)` (re)starts it from the full duration when
+ * the snackbar is open, has a duration and is not paused; otherwise it
+ * stops. `pointer(inside)` and `focus(inside)` pause it while either is
+ * true and restart it when both are false. `running()` tells whether a
+ * timeout is pending; `stop()` clears it.
+ */
+export function snackbarTimer(el, clock) {
+  const state = {pointer: false, focus: false, handle: null, onEnd: null}
+  const timers = clock || globalThis
+
+  function duration() {
+    const raw = el && typeof el.getAttribute === "function" ? el.getAttribute("data-lvn-duration") : null
+    const ms = Number(raw)
+    return raw !== null && Number.isFinite(ms) && ms > 0 ? ms : null
+  }
+
+  function stop() {
+    if (state.handle !== null) timers.clearTimeout(state.handle)
+    state.handle = null
+  }
+
+  function start(onEnd) {
+    if (typeof onEnd === "function") state.onEnd = onEnd
+    stop()
+    const ms = duration()
+    if (ms === null || !hasClass(el, "lvn-snackbar--open")) return
+    if (state.pointer || state.focus) return
+    state.handle = timers.setTimeout(() => {
+      state.handle = null
+      if (state.onEnd) state.onEnd()
+    }, ms)
+  }
+
+  function pause(key, inside) {
+    state[key] = !!inside
+    if (state.pointer || state.focus) stop()
+    else if (state.handle === null) start()
+  }
+
+  return {
+    start,
+    stop,
+    pointer: (inside) => pause("pointer", inside),
+    focus: (inside) => pause("focus", inside),
+    running: () => state.handle !== null
+  }
+}
+
+/**
+ * What the timer of the snackbar of `hook` does when the time is up:
+ * pushes `on_dismiss`, or, while a modal is open, starts again. Returns
+ * true when it pushed.
+ */
+export function snackbarTimeUp(hook) {
+  if (outsideOpenModal(hook.el)) {
+    hook.timer.start()
+    return false
+  }
+  const message = snackbarDismissMessage(hook.el)
+  if (message === null) return false
+  hook.pushEvent(message.event, message.payload)
+  return true
+}
+
+/**
+ * Handles one `keydown` inside the snackbar of `hook`: Escape calls
+ * `preventDefault()` and pushes `on_dismiss`. Focus is never moved.
+ */
+export function handleSnackbarKeydown(hook, event) {
+  if (!event || event.defaultPrevented || event.isComposing || event.key !== "Escape") return
+  const message = snackbarDismissMessage(hook.el)
+  if (message === null) return
+  event.preventDefault()
+  hook.pushEvent(message.event, message.payload)
+}
+
+function snackbarKey(el) {
+  const message = queryOne(el, ".lvn-snackbar__message")
+  const text = message && typeof message.textContent === "string" ? message.textContent : ""
+  return `${hasClass(el, "lvn-snackbar--open")}|${text}`
+}
+
+export const LvnSnackbar = {
+  mounted() {
+    this.timer = snackbarTimer(this.el, globalThis)
+    this.key = snackbarKey(this.el)
+    this.onPointerEnter = () => this.timer.pointer(true)
+    this.onPointerLeave = () => this.timer.pointer(false)
+    this.onFocusIn = () => this.timer.focus(true)
+    this.onFocusOut = (event) => {
+      const next = event && event.relatedTarget
+      if (!(next && typeof this.el.contains === "function" && this.el.contains(next))) {
+        this.timer.focus(false)
+      }
+    }
+    this.onKeydown = (event) => handleSnackbarKeydown(this, event)
+    this.el.addEventListener("pointerenter", this.onPointerEnter)
+    this.el.addEventListener("pointerleave", this.onPointerLeave)
+    this.el.addEventListener("focusin", this.onFocusIn)
+    this.el.addEventListener("focusout", this.onFocusOut)
+    this.el.addEventListener("keydown", this.onKeydown)
+    this.timer.start(() => snackbarTimeUp(this))
+  },
+  updated() {
+    // A new message, or opening or closing, starts the timer from the full
+    // duration again (or stops it).
+    const key = snackbarKey(this.el)
+    if (key === this.key) return
+    this.key = key
+    this.timer.start()
+  },
+  destroyed() {
+    this.timer.stop()
+  }
+}
+
+// LvnTooltip (docs/adr/R-031.md, D8): on the `<span class="lvn-tooltip">` of
+// a Tooltip. In automatic mode (`data-lvn-mode="auto"`) it shows the bubble
+// while the child has hover or focus, after a long press on touch, and while
+// the pointer is over the bubble itself; it hides it when they all left and
+// on Escape, which moves neither focus nor the pointer (WCAG 1.4.13). In
+// server mode it never shows or hides the bubble: Escape sends `on_dismiss`
+// (the handler in `data-lvn-dismiss`), and the server decides.
+
+const LONG_PRESS_MS = 500
+
+/**
+ * Returns the controller of the tooltip `el`. `clock` has `setTimeout` and
+ * `clearTimeout` for the long press. The methods take what the hook's
+ * listeners see: `hover(part, inside)` with part `"child"` or `"bubble"`,
+ * `focus(inside)`, `pointerDown(event)`, `pointerUp()` and
+ * `escape(event, hook)`. `visible()` tells whether the bubble is shown.
+ */
+export function tooltipController(el, clock) {
+  const timers = clock || globalThis
+  const bubble = queryOne(el, ".lvn-tooltip__bubble")
+  const server = el && el.getAttribute("data-lvn-mode") === "server"
+  const state = {child: false, bubble: false, focus: false, long: false, dismissed: false, press: null}
+
+  function visible() {
+    return !!bubble && !bubble.hasAttribute("hidden")
+  }
+
+  function engaged() {
+    return state.child || state.bubble || state.focus || state.long
+  }
+
+  function update() {
+    if (server || !bubble) return
+    // Once every reason to show it is gone, a later hover or focus shows it again.
+    if (!engaged()) state.dismissed = false
+    const show = engaged() && !state.dismissed
+    if (show && !visible()) bubble.removeAttribute("hidden")
+    if (!show && visible()) bubble.setAttribute("hidden", "")
+  }
+
+  function clearPress() {
+    if (state.press !== null) timers.clearTimeout(state.press)
+    state.press = null
+  }
+
+  return {
+    bubble,
+    server,
+    visible,
+    hover(part, inside) {
+      state[part === "bubble" ? "bubble" : "child"] = !!inside
+      if (inside) state.dismissed = false
+      update()
+    },
+    focus(inside) {
+      state.focus = !!inside
+      if (!inside) state.long = false
+      update()
+    },
+    pointerDown(event) {
+      clearPress()
+      if (state.long) {
+        // A second press on the child closes a tooltip a long press opened.
+        state.long = false
+        update()
+        return
+      }
+      if (!event || event.pointerType !== "touch") return
+      state.press = timers.setTimeout(() => {
+        state.press = null
+        state.long = true
+        state.dismissed = false
+        update()
+      }, LONG_PRESS_MS)
+    },
+    pointerUp() {
+      clearPress()
+    },
+    escape(event, hook) {
+      if (!event || event.key !== "Escape" || event.defaultPrevented) return false
+      if (server) {
+        if (!visible() || !engaged()) return false
+        const handler = el.getAttribute("data-lvn-dismiss")
+        if (!handler) return false
+        event.preventDefault()
+        hook.pushEvent(handler, {lvn_widget: el.getAttribute("id"), lvn_event: "on_dismiss"})
+        return true
+      }
+      if (!visible()) return false
+      event.preventDefault()
+      state.dismissed = true
+      state.long = false
+      update()
+      return true
+    }
+  }
+}
+
+export const LvnTooltip = {
+  mounted() {
+    this.tip = tooltipController(this.el, globalThis)
+    const bubble = this.tip.bubble
+    const first = this.el.firstElementChild
+    this.child = first && first !== bubble ? first : null
+    this.listeners = []
+    const on = (target, type, fn) => {
+      if (!target || typeof target.addEventListener !== "function") return
+      target.addEventListener(type, fn)
+      this.listeners.push([target, type, fn])
+    }
+    on(this.child, "pointerenter", () => this.tip.hover("child", true))
+    on(this.child, "pointerleave", () => this.tip.hover("child", false))
+    on(bubble, "pointerenter", () => this.tip.hover("bubble", true))
+    on(bubble, "pointerleave", () => this.tip.hover("bubble", false))
+    on(this.el, "focusin", () => this.tip.focus(true))
+    on(this.el, "focusout", (event) => {
+      const next = event && event.relatedTarget
+      if (!(next && typeof this.el.contains === "function" && this.el.contains(next))) {
+        this.tip.focus(false)
+      }
+    })
+    on(this.child, "pointerdown", (event) => this.tip.pointerDown(event))
+    on(this.child, "pointerup", () => this.tip.pointerUp())
+    on(this.child, "pointercancel", () => this.tip.pointerUp())
+    // Escape also works while only the pointer is over the child or bubble.
+    on(globalThis.window, "keydown", (event) => this.tip.escape(event, this))
+  },
+  destroyed() {
+    for (const [target, type, fn] of this.listeners || []) target.removeEventListener(type, fn)
+    this.listeners = []
+  }
+}
+
+export const Hooks = {
+  LvnHotkeys,
+  LvnScreen,
+  LvnEnvironment,
+  LvnTabs,
+  LvnDrawer,
+  LvnDialog,
+  LvnSnackbar,
+  LvnTooltip
+}

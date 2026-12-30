@@ -69,6 +69,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `BottomNavigationBar` | `<nav class="lvn-bottom-nav" aria-label="<label>">` and per `NavigationItem` `<button class="lvn-nav-item" type="button" value="<value>">[icon]<span class="lvn-nav-item__label">label</span></button>` | current item → class `lvn-nav-item lvn-nav-item--current` and `aria-current="page"`; `disabled`, `on_select`, `icon` and `action` as on `TabBar` |
   | `Drawer` | `open: true` → `<nav id="<id>" class="lvn-drawer" aria-label="<label>" data-lvn-opener="<opener>" phx-hook="LvnDrawer"><button class="lvn-drawer__close" type="button" phx-click="<on_close handler>" phx-value-lvn_widget="<id>" phx-value-lvn_event="on_close">close_label</button>…items as BottomNavigationBar…</nav>`; `open: false` → nothing | the widget whose id is `opener` gets `aria-expanded="<true\\|false>"`, and `aria-controls="<drawer id>"` while open |
   | `Tab`, `NavigationItem` | only inside their bars, see above | |
+  | `Dialog` | `open: true` → `<dialog id="<id>" class="lvn-dialog" open aria-modal="true" aria-labelledby="<id>-title" data-lvn-opener="<opener>" data-lvn-dismissible="<true\\|false>" phx-hook="LvnDialog">[scrim]<div class="lvn-dialog__panel"><h2 id="<id>-title" class="lvn-dialog__title">title</h2>[close]<div class="lvn-dialog__content">…content…</div><div class="lvn-dialog__actions">…actions…</div></div></dialog>`; `open: false` → nothing | `dismissible: true` → the scrim `<button class="lvn-dialog__scrim" type="button" tabindex="-1" aria-hidden="true" …on_dismiss…></button>` and the close `<button class="lvn-dialog__close" type="button" …on_dismiss…>close_label</button>`; no content or no actions → no `<div>` for it; the widget whose id is `opener` gets `aria-haspopup="dialog"`, `aria-expanded="<true\\|false>"`, and `aria-controls="<id>"` while open (`docs/adr/R-031.md`) |
+  | `DialogAction` | only inside its `Dialog`: `<button class="lvn-dialog__action" type="button" value="<value>" phx-click="<on_result handler>" phx-value-lvn_widget="<dialog id>" phx-value-lvn_event="on_result">label</button>` | `disabled: true` → class `lvn-dialog__action lvn-dialog__action--disabled`, `disabled`, no `phx-*`; `action` as `Button` |
+  | `BottomSheet` | as `Dialog`, with class `lvn-dialog lvn-sheet`, every child in the content `<div>`, no actions `<div>`, and the close button always | `dismissible: false` → no scrim, `data-lvn-dismissible="false"` |
+  | `Snackbar` | `<div id="<id>" class="lvn-snackbar" role="status" data-lvn-duration="<ms>" phx-hook="LvnSnackbar"></div>`, also while closed | `open: true` → class `lvn-snackbar lvn-snackbar--open` and content `<span class="lvn-snackbar__message">message</span>[action]<button class="lvn-snackbar__close" type="button" …on_dismiss…>close_label</button>`; `action_label` → `<button class="lvn-snackbar__action" type="button" …on_action…>action_label</button>`, `action` as `Button`, `action_disabled: true` → `disabled` and no `phx-*`; `action_label` set or `duration: :infinity` → no `data-lvn-duration` |
+  | `Tooltip` | `<span id="<id>" class="lvn-tooltip" data-lvn-mode="auto" phx-hook="LvnTooltip">…child…<span id="<id>-text" class="lvn-tooltip__bubble" role="tooltip" hidden>message</span></span>` | the child's control gets `aria-describedby="<id>-text"` (after its error message's id); `open: true\\|false` → `data-lvn-mode="server"`, `data-lvn-dismiss="<on_dismiss handler>"`, and `hidden` only when `false` |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-button--elevated`,
@@ -647,11 +652,12 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * Hotkeys on platforms other than `:web`, and avoiding OS and screen
       reader shortcuts: R-064 and R-065. Conflict checks:
       `LiveViewNative.UI.Test.assert_accessible/1`.
-    * **Status messages (4.1.3)** are not applicable: this module emits no
-      live region. `LiveViewNative.UI.ScreenHost` adds one that announces
-      screen switches. Inserting into or deleting from a `ListView` is not
-      announced by the list; apps announce changes with a status widget
-      (R-031).
+    * **Status messages (4.1.3).** The only live region this module emits
+      is the `role="status"` region of a
+      `LiveViewNative.UI.Widgets.Snackbar`. `LiveViewNative.UI.ScreenHost`
+      adds one that announces screen switches. Inserting into or deleting
+      from a `ListView` is not announced by the list; apps announce
+      changes with a `Snackbar` (`docs/adr/R-031.md`).
     * Arrow-key roving focus between `ListView` items, and moving focus
       when the focused item is deleted or the list is reset: no roadmap
       item covers these yet.
@@ -690,6 +696,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     FormErrors,
     Icons,
     Navigation,
+    Overlay,
     Theme,
     Transition,
     Widget,
@@ -1137,7 +1144,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # Every widget type that may set `action`: its hotkey triggers the
   # widget's one event (`on_press` for buttons, `on_change` for toggles,
   # `on_submit` for a `Form`, docs/adr/R-028.md, D5).
-  @action_types @button_types ++ @toggle_types ++ ["Form", "Tab", "NavigationItem"]
+  # A `DialogAction` sends its dialog's `on_result`, and a `Snackbar`'s
+  # `action` presses its action button (docs/adr/R-031.md, D5).
+  @action_types @button_types ++
+                  @toggle_types ++
+                  ["Form", "Tab", "NavigationItem", "DialogAction", "Snackbar"]
+
+  # The overlays (docs/adr/R-031.md). Each carries a LiveView hook, so each
+  # needs an `id`.
+  @overlay_types ~w(Dialog BottomSheet Snackbar Tooltip)
 
   # The bars of the app structure widgets (docs/adr/R-030.md). Each item is
   # a native button whose click and hotkey send the bar's `on_select` with
@@ -1162,6 +1177,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
                 |> Map.merge(Map.new(@toggle_types, &{{&1, :on_change}, :"phx-click"}))
                 |> Map.merge(Map.new(@bar_types, &{{&1, :on_select}, :"phx-click"}))
                 |> Map.put({"Drawer", :on_close}, :"phx-click")
+                |> Map.put({"Dialog", :on_result}, :"phx-click")
+                |> Map.put({"Dialog", :on_dismiss}, :"phx-click")
+                |> Map.put({"BottomSheet", :on_dismiss}, :"phx-click")
+                |> Map.put({"Snackbar", :on_action}, :"phx-click")
+                |> Map.put({"Snackbar", :on_dismiss}, :"phx-click")
 
   # The buttons that show only a glyph, named by `aria-label`.
   @icon_button_types ~w(IconButton FloatingActionButton)
@@ -1400,6 +1420,20 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   Before rendering, `LiveViewNative.UI.Navigation.resolve/1` sets the
   selected tab and the current item from each bar's `selected`.
 
+  Overlay widgets (`docs/adr/R-031.md`) add, right after the app
+  structure checks: `%{path: path, field: :events, reason:
+  :dialog_without_on_dismiss, message: message}` for a dismissible
+  `Dialog`, any `BottomSheet` or `Snackbar`, or a `Tooltip` whose `open`
+  is a boolean, that does not bind `on_dismiss`; then `reason:
+  :dialog_without_on_result` for a `Dialog` with a `DialogAction` that
+  does not bind `on_result`; then `reason: :action_without_on_action` for
+  a `Snackbar` with `action_label` that does not bind `on_action`. A
+  `DialogAction` or `Snackbar` `action` also gets `:unknown_action` and
+  `:duplicate_action`. A `Dialog`, `BottomSheet`, `Snackbar` or `Tooltip`
+  without an `id` is `:missing_id` (`field: :id`). After
+  `LiveViewNative.UI.Adaptive.resolve/2`, `:no_way_out` and
+  `:stacked_modal` are checked again on the tree that is shown.
+
   Raises `ArgumentError` for any other `opts`: another key, a repeated key,
   a value that is not a keyword list, a `keymap` that is neither `nil`
   nor a `%LiveViewNative.UI.Action.Keymap{}`, an `environment` that is
@@ -1413,7 +1447,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
     with {:ok, filled} <- validate(tree, keymap, theme),
          {:ok, resolved} <- Adaptive.resolve(filled, environment),
-         :ok <- check_panels(resolved) do
+         :ok <- check_panels(resolved),
+         :ok <- check_overlays(resolved) do
       {:ok,
        %__MODULE__{
          tree: tree,
@@ -1486,7 +1521,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     with {:ok, new_tree} <- Diff.patch(tree, ops) do
       with {:ok, filled} <- validate(new_tree, keymap, theme),
            {:ok, resolved} <- Adaptive.resolve(filled, environment),
-           :ok <- check_panels(resolved) do
+           :ok <- check_panels(resolved),
+           :ok <- check_overlays(resolved) do
         html = to_html(resolve_items(resolved), keymap, environment, theme)
         {:ok, %{state | tree: new_tree, html: html}}
       else
@@ -1741,6 +1777,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     end
   end
 
+  # `:no_way_out` and `:stacked_modal` again on the tree that is shown,
+  # after a layout was chosen (docs/adr/R-031.md, D3).
+  defp check_overlays(resolved) do
+    case Overlay.__render_errors__(resolved) do
+      [] -> :ok
+      errors -> {:error, errors}
+    end
+  end
+
   # The `render/2` rules for a validated, default-filled tree whose root
   # sits in `ctx`.
   defp check(filled, keymap, ctx) do
@@ -1770,6 +1815,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     acc = form_errors(widget, path, ctx, acc)
     acc = theme_errors(widget, path, ctx, acc)
     acc = nav_errors(widget, path, acc)
+    acc = overlay_errors(widget, path, acc)
     acc = label_errors(widget, path, acc)
     {acc, seen} = action_errors(widget, path, {acc, seen}, keymap)
     {acc, seen} = radio_errors(widget, path, {acc, seen})
@@ -1882,6 +1928,85 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   end
 
   defp nav_errors(_widget, _path, acc), do: acc
+
+  # The render errors of an overlay (docs/adr/R-031.md, D5), prepended to
+  # `acc`, in this order: `:dialog_without_on_dismiss` when a close button,
+  # Escape or the timer would send an unbound `on_dismiss` (a dismissible
+  # `Dialog`, every `BottomSheet` and `Snackbar`, a server-mode
+  # `Tooltip`), `:dialog_without_on_result` for a `Dialog` with actions,
+  # then `:action_without_on_action` for a `Snackbar` with an action.
+  defp overlay_errors(
+         %Widget{type: type, props: props, events: events, children: children},
+         path,
+         acc
+       )
+       when type in @overlay_types do
+    needs_dismiss? =
+      case type do
+        "Dialog" -> props.dismissible
+        "Tooltip" -> is_boolean(props[:open])
+        _sheet_or_snackbar -> true
+      end
+
+    acc =
+      if needs_dismiss? and not Map.has_key?(events, :on_dismiss) do
+        error = %{
+          path: path,
+          field: :events,
+          reason: :dialog_without_on_dismiss,
+          message:
+            "#{article(type)} #{type} #{dismiss_cause(type)} sends :on_dismiss, but it is not " <>
+              "bound; add events: [on_dismiss: \"handler\"] and set :open to false in it"
+        }
+
+        [error | acc]
+      else
+        acc
+      end
+
+    acc =
+      if type == "Dialog" and not Map.has_key?(events, :on_result) and
+           Enum.any?(children, &match?(%Widget{type: "DialogAction"}, &1)) do
+        error = %{
+          path: path,
+          field: :events,
+          reason: :dialog_without_on_result,
+          message:
+            "a Dialog with DialogActions sends :on_result when one is pressed, but it is not " <>
+              "bound; add events: [on_result: \"handler\"]"
+        }
+
+        [error | acc]
+      else
+        acc
+      end
+
+    if type == "Snackbar" and is_binary(props[:action_label]) and
+         not Map.has_key?(events, :on_action) do
+      error = %{
+        path: path,
+        field: :events,
+        reason: :action_without_on_action,
+        message:
+          "a Snackbar with :action_label shows an action button that sends :on_action, but " <>
+            "it is not bound; add events: [on_action: \"handler\"] or remove :action_label"
+      }
+
+      [error | acc]
+    else
+      acc
+    end
+  end
+
+  defp overlay_errors(_widget, _path, acc), do: acc
+
+  defp dismiss_cause("Dialog"), do: "with dismissible: true has a close button and Escape, which"
+  defp dismiss_cause("BottomSheet"), do: "always has a close button, which"
+  defp dismiss_cause("Snackbar"), do: "has a close button and a timer, which"
+  defp dismiss_cause("Tooltip"), do: "with :open set by the server is closed by Escape, which"
+
+  defp article(<<first, _rest::binary>>) when first in ~c"AEIOU", do: "an"
+  defp article(_type), do: "a"
 
   defp child_ctx(%Widget{type: "ListView", props: props, events: events}, ctx) do
     %{
@@ -2061,7 +2186,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # A `TabBar` and a `Drawer` carry a LiveView hook, which needs an id
   # (docs/adr/R-030.md, D5).
   defp id_errors(%Widget{id: nil, type: type}, path, _ctx, acc)
-       when type in ["TabBar", "Drawer"] do
+       when type in ["TabBar", "Drawer" | @overlay_types] do
     error = %{
       path: path,
       field: :id,
@@ -2601,6 +2726,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp noun("Form"), do: "a Form"
   defp noun("Tab"), do: "a Tab"
   defp noun("NavigationItem"), do: "a NavigationItem"
+  defp noun("DialogAction"), do: "a DialogAction"
+  defp noun("Snackbar"), do: "a Snackbar"
   defp noun(type), do: button_noun(type)
 
   # The errors of a `Form`, and of a `TextField` that binds `on_submit`
@@ -3155,8 +3282,19 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # (docs/adr/R-030.md, D5), under internal prop keys: the panel of a
   # `TabBar` gets `__lvn_panel__`, the opener of a `Drawer` (a button)
   # `__lvn_opener__`. Only the first widget with an id is marked.
+  #
+  # The openers of a `Dialog` or a `BottomSheet` (docs/adr/R-031.md, D5) get
+  # `__lvn_opener__` too, with `popup: "dialog"`. When one id opens both a
+  # `Drawer` and an overlay, the `Drawer` wins.
   defp mark_navigation(tree) do
     refs = Navigation.references(tree)
+
+    overlay_openers =
+      Map.new(Overlay.references(tree).openers, fn {id, info} ->
+        {id, %{drawer_id: info.overlay_id, open: info.open, popup: "dialog"}}
+      end)
+
+    refs = %{refs | openers: Map.merge(overlay_openers, refs.openers)}
 
     if map_size(refs.panels) == 0 and map_size(refs.openers) == 0 do
       tree
@@ -3327,11 +3465,21 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   # The `aria-invalid` and `aria-describedby` attributes of an input, in
   # the documented order, or none without an error.
+  # The child of a `Tooltip` is also described by the tooltip's bubble,
+  # after the error message (docs/adr/R-031.md, D5).
   defp error_attrs(%Widget{props: props}, error_id) do
+    tooltip = Map.get(props, :__lvn_described_by__)
+
     if present_error(props[:error]) do
-      ["aria-invalid": "true", "aria-describedby": error_id]
+      described_by =
+        case Enum.reject([error_id, tooltip], &is_nil/1) do
+          [] -> nil
+          ids -> Enum.join(ids, " ")
+        end
+
+      ["aria-invalid": "true", "aria-describedby": described_by]
     else
-      []
+      ["aria-describedby": tooltip]
     end
   end
 
@@ -3980,6 +4128,206 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     ]
   end
 
+  # Overlays (docs/adr/R-031.md, D5). A closed `Dialog` or `BottomSheet`
+  # writes nothing at all. An open one is a `<dialog>` that the server
+  # renders `open`; the `LvnDialog` hook opens it again with `showModal()`,
+  # so the rest of the page is inert.
+  defp render_node(%Widget{type: type, props: %{open: false}}, _keymap)
+       when type in ["Dialog", "BottomSheet"],
+       do: []
+
+  defp render_node(%Widget{type: type, props: props, children: children} = widget, keymap)
+       when type in ["Dialog", "BottomSheet"] do
+    sheet? = type == "BottomSheet"
+    title_id = widget.id <> "-title"
+
+    attrs = [
+      id: widget.id,
+      class: if(sheet?, do: "lvn-dialog lvn-sheet", else: "lvn-dialog"),
+      open: true,
+      "aria-modal": "true",
+      "aria-labelledby": title_id,
+      "data-lvn-opener": props[:opener],
+      "data-lvn-dismissible": to_string(props.dismissible),
+      "phx-hook": "LvnDialog"
+    ]
+
+    # The scrim is for the pointer only: the close button is its keyboard
+    # and screen reader alternative (2.1.1, 2.5.1).
+    scrim =
+      if props.dismissible do
+        scrim_attrs =
+          [class: "lvn-dialog__scrim", type: "button", tabindex: "-1", "aria-hidden": "true"] ++
+            event_attrs(widget, :on_dismiss, false)
+
+        ["<button", attrs(scrim_attrs), "></button>"]
+      else
+        []
+      end
+
+    close =
+      if sheet? or props.dismissible do
+        close_attrs =
+          [class: "lvn-dialog__close", type: "button"] ++ event_attrs(widget, :on_dismiss, false)
+
+        ["<button", attrs(close_attrs), ">", escape(props.close_label), "</button>"]
+      else
+        []
+      end
+
+    {actions, content} =
+      if sheet?,
+        do: {[], children},
+        else: Enum.split_with(children, &match?(%Widget{type: "DialogAction"}, &1))
+
+    content_html =
+      case content do
+        [] ->
+          []
+
+        content ->
+          [
+            ~s(<div class="lvn-dialog__content">),
+            Enum.map(content, &render_node(&1, keymap)),
+            "</div>"
+          ]
+      end
+
+    actions_html =
+      case actions do
+        [] ->
+          []
+
+        actions ->
+          [
+            ~s(<div class="lvn-dialog__actions">),
+            Enum.map(actions, &dialog_action(widget, &1, keymap)),
+            "</div>"
+          ]
+      end
+
+    [
+      "<dialog",
+      attrs(attrs),
+      ">",
+      scrim,
+      ~s(<div class="lvn-dialog__panel"><h2),
+      attrs(id: title_id, class: "lvn-dialog__title"),
+      ">",
+      escape(props.title),
+      "</h2>",
+      close,
+      content_html,
+      actions_html,
+      "</div></dialog>"
+    ]
+  end
+
+  # A `Snackbar` always writes its `role="status"` region, so the message
+  # is announced when it is filled (4.1.3). `data-lvn-duration` is there
+  # only when the hook runs a timer: no action and a finite duration.
+  defp render_node(%Widget{type: "Snackbar", props: props} = widget, keymap) do
+    action? = is_binary(props[:action_label])
+
+    duration =
+      if not action? and is_integer(props.duration), do: Integer.to_string(props.duration)
+
+    attrs = [
+      id: widget.id,
+      class: if(props.open, do: "lvn-snackbar lvn-snackbar--open", else: "lvn-snackbar"),
+      role: "status",
+      "data-lvn-duration": duration,
+      "phx-hook": "LvnSnackbar"
+    ]
+
+    content =
+      if props.open do
+        action =
+          if action? do
+            {aria, hint} = hotkey_attrs(keymap, props[:action])
+
+            action_attrs =
+              [
+                class: "lvn-snackbar__action",
+                type: "button",
+                disabled: props.action_disabled,
+                "aria-keyshortcuts": aria
+              ] ++ event_attrs(widget, :on_action, props.action_disabled)
+
+            ["<button", attrs(action_attrs), ">", escape(props.action_label), hint, "</button>"]
+          else
+            []
+          end
+
+        close_attrs =
+          [class: "lvn-snackbar__close", type: "button"] ++
+            event_attrs(widget, :on_dismiss, false)
+
+        [
+          ~s(<span class="lvn-snackbar__message">),
+          escape(props.message),
+          "</span>",
+          action,
+          "<button",
+          attrs(close_attrs),
+          ">",
+          escape(props.close_label),
+          "</button>"
+        ]
+      else
+        []
+      end
+
+    ["<div", attrs(attrs), ">", content, "</div>"]
+  end
+
+  # A `Tooltip` wraps its child, which gets `aria-describedby` to the
+  # bubble. The bubble is always written. In automatic mode (`open: nil`)
+  # it starts `hidden` and the `LvnTooltip` hook shows it on hover, focus
+  # or long press; in server mode `open` alone decides.
+  defp render_node(%Widget{type: "Tooltip", props: props, children: children} = widget, keymap) do
+    bubble_id = widget.id <> "-text"
+    server? = is_boolean(props[:open])
+
+    attrs = [
+      id: widget.id,
+      class: "lvn-tooltip",
+      "data-lvn-mode": if(server?, do: "server", else: "auto"),
+      "data-lvn-dismiss": if(server?, do: widget.events[:on_dismiss]),
+      "phx-hook": "LvnTooltip"
+    ]
+
+    child =
+      Enum.map(children, fn
+        %Widget{props: child_props} = child ->
+          child
+          |> Map.put(:props, Map.put(child_props, :__lvn_described_by__, bubble_id))
+          |> render_node(keymap)
+
+        text ->
+          render_node(text, keymap)
+      end)
+
+    bubble = [
+      id: bubble_id,
+      class: "lvn-tooltip__bubble",
+      role: "tooltip",
+      hidden: props[:open] != true
+    ]
+
+    [
+      "<span",
+      attrs(attrs),
+      ">",
+      child,
+      "<span",
+      attrs(bubble),
+      ">",
+      escape(props.message),
+      "</span></span>"
+    ]
+  end
+
   # One `<li>` of a static `ListView` or a `GridView`, with the item
   # class `class`. The `<li>` carries the item's `id`, and the item's own
   # element is rendered without it, so no `id` appears twice
@@ -4191,6 +4539,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         disabled: props.disabled
       ] ++
         opener_attrs(props) ++
+        tooltip_attrs(props) ++
         [style: style("width", props[:width]), "aria-keyshortcuts": aria] ++
         event_attrs(widget, :on_press, props.disabled)
 
@@ -4200,11 +4549,21 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # `aria-expanded` of the button that opens a `Drawer`, and
   # `aria-controls` only while the drawer is open, because a closed drawer
   # is not in the DOM (docs/adr/R-030.md, D5).
-  defp opener_attrs(%{__lvn_opener__: %{open: open, drawer_id: drawer_id}}) do
-    ["aria-expanded": to_string(open), "aria-controls": if(open, do: drawer_id)]
+  # The opener of a `Dialog` or a `BottomSheet` also gets
+  # `aria-haspopup="dialog"` first (docs/adr/R-031.md, D5).
+  defp opener_attrs(%{__lvn_opener__: %{open: open, drawer_id: drawer_id} = opener}) do
+    [
+      "aria-haspopup": Map.get(opener, :popup),
+      "aria-expanded": to_string(open),
+      "aria-controls": if(open, do: drawer_id)
+    ]
   end
 
   defp opener_attrs(_props), do: []
+
+  # `aria-describedby` of the child of a `Tooltip`, pointing to the
+  # tooltip's bubble (docs/adr/R-031.md, D5), or none.
+  defp tooltip_attrs(props), do: ["aria-describedby": Map.get(props, :__lvn_described_by__)]
 
   # App structure widgets (docs/adr/R-030.md, D5)
 
@@ -4255,6 +4614,30 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       hint,
       "</button>"
     ]
+  end
+
+  # One `DialogAction` of `dialog`: a native button that sends the dialog's
+  # `on_result` with its `value`. A disabled action has `disabled`, a
+  # class for its non-color cue (1.4.1) and no `phx-*`.
+  defp dialog_action(dialog, %Widget{props: props} = action, keymap) do
+    {aria, hint} = hotkey_attrs(keymap, props[:action])
+
+    class =
+      if props.disabled,
+        do: "lvn-dialog__action lvn-dialog__action--disabled",
+        else: "lvn-dialog__action"
+
+    attrs =
+      [
+        id: action.id,
+        class: class,
+        type: "button",
+        value: props.value,
+        disabled: props.disabled,
+        "aria-keyshortcuts": aria
+      ] ++ event_attrs(dialog, :on_result, props.disabled)
+
+    ["<button", attrs(attrs), ">", escape(props.label), hint, "</button>"]
   end
 
   # The decorative icon and the visible label of an item. The label is
