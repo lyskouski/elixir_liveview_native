@@ -209,7 +209,7 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
 
     test "core/0 has 34 modules and ends with FloatingActionButton and the four inputs" do
       core = Widgets.core()
-      assert length(core) == 40
+      assert length(core) == 47
       assert Enum.slice(core, 29, 5) == [Widgets.FloatingActionButton | @modules]
       assert Enum.map(@modules, & &1.__widget_def__().type) == @types
     end
@@ -219,7 +219,7 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
 
       for module <- @modules, do: assert(doc =~ inspect(module))
       assert doc =~ "docs/adr/R-026.md"
-      assert doc =~ "R-030 to R-034"
+      assert doc =~ "R-031 to R-034"
     end
 
     test "each moduledoc has props, events, HTML and an Accessibility section" do
@@ -538,9 +538,10 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
       end
     end
 
-    test "HTMLRenderer.__action_types__/0 lists the buttons, the three toggles and Form" do
+    test "HTMLRenderer.__action_types__/0 lists the buttons, the three toggles, Form and the R-030 items" do
       assert HTMLRenderer.__action_types__() ==
-               HTMLRenderer.__button_types__() ++ ["Checkbox", "Switch", "Radio", "Form"]
+               HTMLRenderer.__button_types__() ++
+                 ["Checkbox", "Switch", "Radio", "Form", "Tab", "NavigationItem"]
     end
   end
 

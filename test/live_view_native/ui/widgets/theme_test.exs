@@ -50,7 +50,17 @@ defmodule LiveViewNative.UI.Widgets.ThemeTest do
       assert def.events == %{}
       assert def.accessibility.role == :generic
       assert def.accessibility.decorative == false
-      assert List.last(Widgets.core()) == Widgets.Theme
+      # R-030 appends the app structure widgets right after Theme.
+      assert Enum.drop_while(Widgets.core(), &(&1 != Widgets.Theme)) == [
+               Widgets.Theme,
+               Widgets.Scaffold,
+               Widgets.AppBar,
+               Widgets.TabBar,
+               Widgets.Tab,
+               Widgets.BottomNavigationBar,
+               Widgets.Drawer,
+               Widgets.NavigationItem
+             ]
     end
 
     test "the moduledoc has an Accessibility section and points at the ADR" do

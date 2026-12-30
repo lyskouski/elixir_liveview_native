@@ -173,10 +173,10 @@ defmodule LiveViewNative.UI.Widgets.FormTest do
       end
     end
 
-    test "Widgets.core/0 has 40 modules, with DatePicker, Form before Theme" do
+    test "Widgets.core/0 has 47 modules, with DatePicker, Form before Theme" do
       core = Widgets.core()
-      assert length(core) == 40
-      assert Enum.take(core, -3) == [Widgets.DatePicker, Form, Widgets.Theme]
+      assert length(core) == 47
+      assert Enum.slice(core, 37, 3) == [Widgets.DatePicker, Form, Widgets.Theme]
     end
 
     test "no platform term in form.ex or form_errors.ex" do

@@ -98,7 +98,16 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   @behaviour LiveViewNative.UI.Renderer
 
-  alias LiveViewNative.UI.{Adaptive, Diff, Environment, FormErrors, Theme, Widget, WidgetDef}
+  alias LiveViewNative.UI.{
+    Adaptive,
+    Diff,
+    Environment,
+    FormErrors,
+    Navigation,
+    Theme,
+    Widget,
+    WidgetDef
+  }
 
   defstruct tree: nil,
             source: nil,
@@ -193,7 +202,7 @@ defmodule LiveViewNative.UI.TestRenderer do
          {:ok, resolved} <- Adaptive.resolve(tree, environment) do
       {:ok,
        %__MODULE__{
-         tree: FormErrors.resolve(resolved),
+         tree: resolve_items(resolved),
          source: tree,
          log: [{:render, tree}],
          defs: defs,
@@ -434,7 +443,14 @@ defmodule LiveViewNative.UI.TestRenderer do
     * the `:text_content` name joins every text node in the node's subtree,
       in pre-order, with no separator, as HTML reads a paragraph, or is
       `nil` when there is none;
-    * `state` has every declared state key.
+    * `state` has every declared state key;
+    * the widget a `TabBar` names in `:panel` has `role: :tabpanel` and the
+      selected tab's label as its name (the bar's label when no tab is
+      selected), and the widget a `Drawer` names in `:opener` has an
+      `expanded` state that is the drawer's `:open`, as in the HTML
+      (`docs/adr/R-030.md`). The `selected` state of a `Tab` and the
+      `current` state of a `NavigationItem` come from their bar's
+      `:selected`, through `LiveViewNative.UI.Navigation.resolve/1`.
 
   A hidden node and all of its descendants are `hidden: true` with
   `role: nil`, `name: nil`, `value: nil`, `state: %{}` and
@@ -452,11 +468,32 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   def accessibility(%__MODULE__{tree: tree, defs: defs}) do
     index = index_defs(defs)
+    refs = Navigation.references(tree)
 
     tree
     |> snapshot([], index, false, [])
     |> Enum.reverse()
+    |> Enum.map(&reference_info(&1, refs))
   end
+
+  # The widget a `TabBar` names as its panel is a `:tabpanel` named by the
+  # selected tab (or by the bar's label when none is selected), and the
+  # widget a `Drawer` names as its opener has an `expanded` state, as in the
+  # HTML (docs/adr/R-030.md, D5). Hidden nodes are left as they are.
+  defp reference_info(%{hidden: false, id: id} = info, refs) when is_binary(id) do
+    info =
+      case refs.panels do
+        %{^id => panel} -> %{info | role: :tabpanel, name: panel.tab_label || panel.label}
+        _ -> info
+      end
+
+    case refs.openers do
+      %{^id => opener} -> %{info | state: Map.put(info.state, :expanded, opener.open)}
+      _ -> info
+    end
+  end
+
+  defp reference_info(info, _refs), do: info
 
   # Options and validation
 
@@ -513,6 +550,10 @@ defmodule LiveViewNative.UI.TestRenderer do
             inspect(value)
   end
 
+  # As in `LiveViewNative.UI.HTMLRenderer`: shown form errors, then the
+  # selected tab and current item of every bar (docs/adr/R-030.md, D4).
+  defp resolve_items(tree), do: tree |> FormErrors.resolve() |> Navigation.resolve()
+
   defp validate(tree, []) do
     case Widget.validate(tree) do
       {:ok, _tree} -> :ok
@@ -540,7 +581,7 @@ defmodule LiveViewNative.UI.TestRenderer do
     with :ok <- validate(tree, defs),
          :ok <- check_themes(tree, theme),
          {:ok, resolved} <- Adaptive.resolve(tree, environment) do
-      {:ok, FormErrors.resolve(resolved)}
+      {:ok, resolve_items(resolved)}
     else
       {:error, [first | _] = errors} ->
         {:error,

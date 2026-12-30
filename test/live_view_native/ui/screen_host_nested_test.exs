@@ -334,7 +334,13 @@ defmodule LiveViewNative.UI.ScreenHostNestedTest do
 
     test "no new key handler is added (2.1.1)" do
       js = File.read!(Path.expand("../../../priv/static/live_view_native_ui.js", __DIR__))
-      assert length(String.split(js, ~s[addEventListener("keydown"])) - 1 == 1
+
+      # The window-level LvnHotkeys handler, plus the two element-level
+      # handlers of the app structure hooks LvnTabs and LvnDrawer
+      # (docs/adr/R-030.md, D8). Nested managers add none.
+      assert length(String.split(js, ~s[addEventListener("keydown"])) - 1 == 3
+      assert length(String.split(js, ~s[window.addEventListener("keydown"])) - 1 == 1
+      assert length(String.split(js, ~s[this.el.addEventListener("keydown"])) - 1 == 2
     end
 
     test "the moduledocs describe nested managers" do

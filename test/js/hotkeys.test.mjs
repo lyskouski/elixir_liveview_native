@@ -453,6 +453,21 @@ describe("pushFromAttribute (R-026)", () => {
     })
   })
 
+  test("sends phx-value-lvn_event and the value of a Tab or NavigationItem (R-030)", () => {
+    const tab = element("button", {
+      role: "tab",
+      value: "security",
+      "phx-click": "pick",
+      "phx-value-lvn_widget": "tabs",
+      "phx-value-lvn_event": "on_select",
+      "aria-keyshortcuts": "Alt+2"
+    })
+    assert.deepEqual(pushFromAttribute(tab, "Alt+2"), {
+      event: "pick",
+      payload: {lvn_widget: "tabs", lvn_event: "on_select", lvn_hotkey: "Alt+2", value: "security"}
+    })
+  })
+
   test("returns null without phx-click", () => {
     assert.equal(pushFromAttribute(element("input"), "Control+S"), null)
     assert.equal(pushFromAttribute(null, "Control+S"), null)

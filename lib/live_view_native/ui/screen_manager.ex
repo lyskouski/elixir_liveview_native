@@ -42,6 +42,12 @@ defmodule LiveViewNative.UI.ScreenManager do
       removes it from the history. On an empty history it returns
       `{:error, :empty_history}` and changes nothing.
 
+  `select/2` is the form a navigation bar uses (`docs/adr/R-030.md`): it
+  takes the screen name as an atom or as the string a `TabBar`,
+  `BottomNavigationBar` or `Drawer` sends, never creates an atom, calls
+  `switch_to/3` when the target is not current, and returns the manager
+  unchanged when it is, so pressing the selected tab again does nothing.
+
   `last_navigation/1` tells which of the three made the last successful
   navigation (`:push`, `:switch_to` or `:pop`), or `nil` before the first
   one. It tells a `pop/1` from a `switch_to/3` even when both end with an
@@ -164,6 +170,17 @@ defmodule LiveViewNative.UI.ScreenManager do
                                    -> {:ok, switch_to(manager, name, assigns: assigns)}
       {:pop, screen}               -> {:ok, manager} after pop/1, or
                                       {:error, :empty_history, manager}
+      {:select, name, screen}      -> {:ok, select(manager, name)}
+
+  `{:select, name, screen}` takes the name as an atom or a string, so a
+  screen can pass the `:value` of a bar's `:on_select` as it is. It acts on
+  the manager that holds the returning screen. A shell screen whose
+  `TabBar` drives its *child* manager calls `select/2` on that child
+  instead and returns `{:noreply, screen}`:
+
+      def handle_event("pick", event, screen) do
+        {:noreply, update(screen, :sections, &ScreenManager.select(&1, event.value))}
+      end
 
   The screen is stored before the switch, so its `on_pre_leave/1` sees
   the assigns `handle_event/3` set. On an empty history the returned
@@ -227,7 +244,11 @@ defmodule LiveViewNative.UI.ScreenManager do
       the parent). `last_navigation_scope/1` becomes `:nested` and
       `nested_focus/1` names the widget to focus: after a nested pop the
       child's `return_focus/1`; after a nested push or switch the pressed
-      widget when it is still in `render/1`'s tree, else `nil`.
+      widget when it is still in `render/1`'s tree, else `nil`. For an
+      event of a `TabBar`, `BottomNavigationBar` or `Drawer` the pressed
+      widget is the item whose `:value` was sent, then, for a `Drawer`
+      that closed, its `:opener`, then the bar
+      (`LiveViewNative.UI.Navigation.focus_target/3`).
       Navigations made on a child manager outside `dispatch_event/3` are
       not counted.
     * **Callbacks.** Entering or leaving a parent runs no callback on the
@@ -316,7 +337,7 @@ defmodule LiveViewNative.UI.ScreenManager do
   2.4.3, 4.1.3).
   """
 
-  alias LiveViewNative.UI.{Event, Screen, Template, Transition, Widget, Widgets}
+  alias LiveViewNative.UI.{Event, Navigation, Screen, Template, Transition, Widget, Widgets}
   alias LiveViewNative.UI.Transition.NoTransition
 
   @new_opts [:transition, :start]
@@ -563,6 +584,60 @@ defmodule LiveViewNative.UI.ScreenManager do
   end
 
   def switch_to(manager, _name, _opts), do: raise_manager!(:switch_to, 3, manager)
+
+  @doc """
+  Makes the screen named `name` current, unless it already is.
+
+  `name` is an atom or a string. A string is matched against the added
+  names with `Atom.to_string/1`, so no atom is ever created from it: a
+  `TabBar`, `BottomNavigationBar` or `Drawer` sends the chosen item's
+  `:value` as text, and it can be passed here as it is
+  (`docs/adr/R-030.md`).
+
+      manager = LiveViewNative.UI.ScreenManager.select(manager, "security")
+
+  When the target is not current it calls `switch_to/2`, so the history,
+  the transition, the callbacks and `navigations/1` are exactly those of
+  `switch_to/2`. When the target is already current it returns `manager`
+  unchanged: no callback runs and nothing is counted, so pressing the
+  selected tab again does nothing.
+
+  Raises `ArgumentError` for an unknown name (the message lists the added
+  screens), for a name that is neither an atom nor a string, and on a
+  manager built with `new(start: :manual)` before `start/2`.
+  """
+  @spec select(t(), atom() | String.t()) :: t()
+  def select(%__MODULE__{} = manager, name) when is_atom(name) or is_binary(name) do
+    check_started!(manager, "select/2")
+
+    case select_target(manager, name) do
+      {:ok, target} when target == manager.current -> manager
+      {:ok, target} -> switch_to(manager, target)
+      :error -> raise ArgumentError, unknown_select_message(manager, name)
+    end
+  end
+
+  def select(%__MODULE__{}, name) do
+    raise ArgumentError,
+          "select/2 expects a screen name as an atom or a string, got: #{inspect(name)}"
+  end
+
+  def select(manager, _name), do: raise_manager!(:select, 2, manager)
+
+  defp select_target(manager, name) when is_atom(name) do
+    if Map.has_key?(manager.screens, name), do: {:ok, name}, else: :error
+  end
+
+  defp select_target(manager, name) do
+    case Enum.find(manager.order, &(Atom.to_string(&1) == name)) do
+      nil -> :error
+      target -> {:ok, target}
+    end
+  end
+
+  defp unknown_select_message(manager, name) do
+    "select/2: unknown screen #{inspect(name)}, the added screens are #{inspect(manager.order)}"
+  end
 
   @doc """
   Records the current screen in the history, then makes the screen named
@@ -1137,6 +1212,9 @@ defmodule LiveViewNative.UI.ScreenManager do
       {:switch_to, name, screen, assigns} ->
         {screen, {:ok, manager |> store(screen) |> switch_to(name, assigns: assigns)}}
 
+      {:select, name, screen} ->
+        {screen, {:ok, manager |> store(screen) |> select(name)}}
+
       {:pop, screen} ->
         manager = store(manager, screen)
 
@@ -1210,7 +1288,10 @@ defmodule LiveViewNative.UI.ScreenManager do
 
   # The focus rule of Decision 2: after a nested pop, the child's return
   # focus; after a nested push or switch, the pressed widget if it is
-  # still shown.
+  # still shown. For a `TabBar`, `BottomNavigationBar` or `Drawer` event
+  # the pressed control is an item of the bar, so
+  # `Navigation.focus_target/3` picks the item, the drawer's opener or the
+  # bar (docs/adr/R-030.md, D6).
   defp focus_after(old, new, event) do
     case innermost_navigating(old, new) do
       nil ->
@@ -1220,8 +1301,12 @@ defmodule LiveViewNative.UI.ScreenManager do
         id
 
       %__MODULE__{} ->
-        id = event.widget_id
-        if is_binary(id) and id in widget_ids(render(new)), do: id
+        if event.widget_type in Navigation.bar_types() do
+          Navigation.focus_target(render(old), render(new), event)
+        else
+          id = event.widget_id
+          if is_binary(id) and id in widget_ids(render(new)), do: id
+        end
     end
   end
 

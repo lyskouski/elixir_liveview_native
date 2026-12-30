@@ -161,8 +161,9 @@ defmodule LiveViewNative.UI.Screen do
     * `c:handle_event/3` - runs in `dispatch_event/3`. No default. Returns
       `{:noreply, screen}`, or asks for navigation with
       `{:push, name, screen}`, `{:switch_to, name, screen}`,
-      `{:push, name, screen, assigns}`, `{:switch_to, name, screen, assigns}`
-      or `{:pop, screen}`. See "Navigation requests" below.
+      `{:push, name, screen, assigns}`, `{:switch_to, name, screen, assigns}`,
+      `{:pop, screen}` or `{:select, name, screen}`. See "Navigation
+      requests" below.
     * `c:on_pre_enter/1`, `c:on_enter/1`, `c:on_pre_leave/1`,
       `c:on_leave/1` - run during a switch. Default: `{:ok, screen}`.
 
@@ -187,6 +188,14 @@ defmodule LiveViewNative.UI.Screen do
       def handle_event("open", _event, screen), do: {:push, :details, screen}
       def handle_event("home", _event, screen), do: {:switch_to, :home, screen}
       def handle_event("back", _event, screen), do: {:pop, screen}
+
+  `{:select, name, screen}` switches to the screen unless it is already
+  current (`LiveViewNative.UI.ScreenManager.select/2`). `name` may be an
+  atom or the string a `TabBar`, `BottomNavigationBar` or `Drawer` sends
+  with `:on_select`, so a bar's value is passed on as it is and no atom is
+  created (`docs/adr/R-030.md`):
+
+      def handle_event("pick", event, screen), do: {:select, event.value, screen}
 
   `{:push, name, screen, assigns}` and `{:switch_to, name, screen, assigns}`
   also hand data to the screen being opened, as Kivy code sets attributes
@@ -320,6 +329,7 @@ defmodule LiveViewNative.UI.Screen do
           | {:switch_to, atom(), t()}
           | {:switch_to, atom(), t(), assigns()}
           | {:pop, t()}
+          | {:select, atom() | String.t(), t()}
 
   @typedoc """
   Assigns handed to the screen being opened: a map or keyword list with
@@ -808,6 +818,9 @@ defmodule LiveViewNative.UI.Screen do
       {:pop, %__MODULE__{} = new} ->
         {:pop, same_screen!(screen, :handle_event, arity, value, new)}
 
+      {:select, name, %__MODULE__{} = new} when is_atom(name) or is_binary(name) ->
+        {:select, name, same_screen!(screen, :handle_event, arity, value, new)}
+
       _ ->
         raise_return!(screen, :handle_event, arity, value)
     end
@@ -851,7 +864,8 @@ defmodule LiveViewNative.UI.Screen do
             "{:pop, %LiveViewNative.UI.Screen{}}, or " <>
             "{:push, name, %LiveViewNative.UI.Screen{}, assigns} or " <>
             "{:switch_to, name, %LiveViewNative.UI.Screen{}, assigns}, with an atom name, " <>
-            "assigns as a map or keyword list with atom keys, and",
+            "assigns as a map or keyword list with atom keys, or " <>
+            "{:select, name, %LiveViewNative.UI.Screen{}} with an atom or string name, and",
         else: "{:ok, %LiveViewNative.UI.Screen{}} with"
 
     raise ArgumentError,
