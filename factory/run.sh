@@ -14,7 +14,8 @@ MAX_ATTEMPTS="${FACTORY_MAX_ATTEMPTS:-3}"
 EFFORT="${FACTORY_EFFORT:-medium}"
 MAX_SESSION="${FACTORY_MAX_SESSION:-80}"       # % of the 5-hour Claude limit; 100 = no check
 MODEL="${FACTORY_MODEL:-}"                    # empty = your Claude Code default
-MAX_TURNS="${FACTORY_MAX_TURNS:-120}"
+MAX_TURNS="${FACTORY_MAX_TURNS:-200}"
+MAX_CONTINUES="${FACTORY_MAX_CONTINUES:-3}"   # how often one stage may be continued
 STAGE_TIMEOUT="${FACTORY_STAGE_TIMEOUT:-45m}"
 CI_WAIT="${FACTORY_CI_WAIT:-480}"             # seconds to wait for CI per tick
 PAUSE_AFTER_PLAN="${FACTORY_PAUSE_AFTER_PLAN:-0}"
@@ -91,6 +92,47 @@ note_limits() {
   if [[ -n "$at" ]] && (( at > $(date +%s) )); then put WAIT_UNTIL "$at"; return 1; fi
 }
 
+# --- interrupted requests ---------------------------------------------------
+# A request that ran out of turns, time or plan limit keeps its files and its
+# Claude session, and the next tick continues it instead of starting over.
+WIP="$STATE/wip"
+last_result() { jq -Rr 'fromjson? | select(.type=="result") | .subtype' "$1" 2>/dev/null | tail -n1; }
+drop_wip() { rm -rf "$WIP"; }
+save_wip() {  # save_wip <prompt-file> <log>
+  local n sid; n="$(cat "$WIP/count" 2>/dev/null || echo 0)"
+  sid="$(jq -Rr 'fromjson? | .session_id // empty' "$2" 2>/dev/null | tail -n1)"
+  [[ -n "$sid" ]] || return 1
+  rm -rf "$WIP"; mkdir -p "$WIP"
+  g add -A; g diff --cached --binary HEAD > "$WIP/patch"
+  cp -R "$OUT" "$WIP/out"
+  printf '%s' "$n" > "$WIP/count"; printf '%s' "$sid" > "$WIP/session"
+  printf '%s' "$1 $(get BRANCH)" > "$WIP/for"
+}
+restore_wip() {  # restore_wip <prompt-file>: 0 if there is work to continue
+  [[ -s "$WIP/session" && "$(cat "$WIP/for")" == "$1 $(get BRANCH)" ]] || { drop_wip; return 1; }
+  if [[ -s "$WIP/patch" ]] && ! g apply --index --3way "$WIP/patch" 2>/dev/null; then
+    say "saved work no longer applies, starting the stage again"
+    g reset -q --hard; g clean -qfd; drop_wip; return 1
+  fi
+  cp -R "$WIP/out/." "$OUT/"
+}
+adopt_wip() {  # keep the work of a request that this script did not live to see end
+  local log prompt; [[ -d "$OUT" ]] || return 0
+  log="$(find "$LOGS" -name '*.jsonl' | sort | tail -n1)"
+  [[ -n "$log" && "$log" != "$(get HANDLED)" ]] || return 0
+  prompt="$(basename "$log" .jsonl | cut -d- -f3-).md"
+  [[ "$prompt" == "$(get STAGE 1)-"* && "$(g branch --show-current)" == "$(get BRANCH "$BASE")" ]] || return 0
+  [[ "$(jq -Rr 'fromjson? | select(.type=="result") | .is_error' "$log" | tail -n1)" != false ]] || return 0
+  if save_wip "$prompt" "$log"; then say "found unfinished work of $prompt, continuing it"; fi
+  put HANDLED "$log"
+}
+interrupted() {  # interrupted <reason> <prompt-file> <log> <1 = counts as a continuation>
+  local n; save_wip "$2" "$3" || fail "$1, and there is no session to continue, see $3"
+  n=$(( $(cat "$WIP/count") + $4 )); printf '%s' "$n" > "$WIP/count"
+  if (( n > MAX_CONTINUES )); then drop_wip; fail "$1, still not finished after $MAX_CONTINUES continuations, see $3"; fi
+  say "$1, the work is kept and the next tick continues it"; exit "$LATER"
+}
+
 # --- the one place a Claude request is spent --------------------------------
 budget_ok() {
   local now; now=$(date +%s); touch "$STATE/ledger"
@@ -109,11 +151,25 @@ ask() {  # ask <prompt-file> <inputs-text> [extra allowed tools...]
     --permission-mode dontAsk --setting-sources user --strict-mcp-config
     --tools "$tools" --allowedTools "Read(./**)" "Edit(./**)" Glob Grep "$@")
   [[ -n "$MODEL" ]] && args+=(--model "$MODEL")
-  say "Claude request: $prompt"
-  { cat "$PROMPTS/common.md" "$PROMPTS/$prompt"; printf '\n## Inputs\n\n%s\n' "$inputs"; } |
+  local text; text="$(cat "$PROMPTS/common.md" "$PROMPTS/$prompt"; printf '\n## Inputs\n\n%s\n' "$inputs")"
+  if restore_wip "$prompt"; then
+    args+=(--resume "$(cat "$WIP/session")")
+    text="You were interrupted before this stage was finished. Your changes are still in the working tree. Continue from where you stopped, do not start again, and finish everything the stage asks for, including the files it must write.
+
+$inputs"
+    say "Claude request: $prompt (continued)"
+  else
+    say "Claude request: $prompt"
+  fi
+  printf '%s\n' "$text" |
     ( cd "$WORK" && env -u GH_TOKEN -u GITHUB_TOKEN timeout "$STAGE_TIMEOUT" claude "${args[@]}" ) > "$log" 2>&1 || rc=$?
-  # Running into a plan limit is not a failure of the stage: repeat it after the reset.
-  if ! note_limits "$log"; then say "Claude limit reached during the request"; exit "$LATER"; fi
+  put HANDLED "$log"
+  if ! note_limits "$log"; then interrupted "Claude limit reached" "$prompt" "$log" 0; fi
+  if [[ $rc == 124 ]]; then interrupted "stage ran longer than $STAGE_TIMEOUT" "$prompt" "$log" 1; fi
+  if [[ "$(last_result "$log")" == error_max_turns ]]; then interrupted "stage used all $MAX_TURNS turns" "$prompt" "$log" 1; fi
+  if [[ $rc != 0 && -z "$(last_result "$log")" ]] && grep -q '"session_id"' "$log"; then
+    interrupted "Claude was cut off" "$prompt" "$log" 1; fi
+  drop_wip
   if [[ $rc != 0 ]] || [[ "$(jq -Rr 'fromjson? | select(.type=="result") | .is_error' "$log" | tail -n1)" == true ]]; then
     fail "Claude request failed, see $log"; fi
 }
@@ -283,7 +339,7 @@ stage_7() {  # merge gate, spends no Claude request
   github pr merge "$pr" -R "$REPO" --squash --delete-branch --match-head-commit "$sha" >/dev/null
   say "merged PR #$pr"; next_cycle
 }
-next_cycle() { rm -f "$STATE"/{ID,ISSUE,PR,BRANCH,KICKED,ticket.md,findings}; put STAGE 2; }
+next_cycle() { rm -f "$STATE"/{ID,ISSUE,PR,BRANCH,KICKED,ticket.md,findings}; drop_wip; put STAGE 2; }
 
 # --- commands ---------------------------------------------------------------
 tick() {
@@ -292,7 +348,7 @@ tick() {
   local before rc n; before="$(get STAGE 1)"
   # Stage 7 only waits for CI and merges, so it does not need Claude.
   if [[ "$before" != 7 ]] && ! session_ok; then exit 0; fi
-  set +e; ( set -e; need_token; sync_repo; "stage_$before" ); rc=$?; set -e
+  set +e; ( set -e; need_token; adopt_wip; sync_repo; "stage_$before" ); rc=$?; set -e
   if [[ $rc == 0 ]]; then
     # Validation retries keep counting when CI sends a task back from the merge gate.
     if [[ "$before" != 5 ]]; then put ATTEMPTS 0; fi
