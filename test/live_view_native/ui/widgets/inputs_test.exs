@@ -192,8 +192,8 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
 
     test "core/0 has 34 modules and ends with FloatingActionButton and the four inputs" do
       core = Widgets.core()
-      assert length(core) == 34
-      assert Enum.take(core, -5) == [Widgets.FloatingActionButton | @modules]
+      assert length(core) == 38
+      assert Enum.slice(core, 29, 5) == [Widgets.FloatingActionButton | @modules]
       assert Enum.map(@modules, & &1.__widget_def__().type) == @types
     end
 
@@ -202,7 +202,7 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
 
       for module <- @modules, do: assert(doc =~ inspect(module))
       assert doc =~ "docs/adr/R-026.md"
-      assert doc =~ "R-027 to R-034"
+      assert doc =~ "R-028 to R-034"
     end
 
     test "each moduledoc has props, events, HTML and an Accessibility section" do

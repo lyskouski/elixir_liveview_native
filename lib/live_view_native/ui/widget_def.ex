@@ -164,10 +164,10 @@ defmodule LiveViewNative.UI.WidgetDef do
   ### Options
 
     * `:role` (required) - one of `:button`, `:link`, `:checkbox`, `:radio`,
-      `:switch`, `:slider`, `:textbox`, `:combobox`, `:tab`, `:tablist`,
-      `:tabpanel`, `:menu`, `:menuitem`, `:list`, `:listitem`, `:image`,
-      `:heading`, `:text`, `:progressbar`, `:status`, `:alert`, `:dialog`,
-      `:toolbar`, `:navigation`, `:group`, `:generic`. The names follow
+      `:switch`, `:slider`, `:textbox`, `:combobox`, `:option`, `:tab`,
+      `:tablist`, `:tabpanel`, `:menu`, `:menuitem`, `:list`, `:listitem`,
+      `:image`, `:heading`, `:text`, `:progressbar`, `:status`, `:alert`,
+      `:dialog`, `:toolbar`, `:navigation`, `:group`, `:generic`. The names follow
       WAI-ARIA 1.2; `:image` stands for ARIA `img`, and `:text` for static
       text.
     * `:name` - where the accessible name comes from.
@@ -225,7 +225,7 @@ defmodule LiveViewNative.UI.WidgetDef do
 
   | Rule | Roles |
   |---|---|
-  | `:name` is required | `:button`, `:link`, `:checkbox`, `:radio`, `:switch`, `:slider`, `:textbox`, `:combobox`, `:tab`, `:menuitem`, `:image`, `:heading`, `:dialog`, `:tabpanel` |
+  | `:name` is required | `:button`, `:link`, `:checkbox`, `:radio`, `:switch`, `:slider`, `:textbox`, `:combobox`, `:option`, `:tab`, `:menuitem`, `:image`, `:heading`, `:dialog`, `:tabpanel` |
   | `:value` is required | `:slider`, `:textbox`, `:combobox` |
   | `:value` is allowed | `:progressbar` (no value means indeterminate) and the three roles above |
   | `state: [checked: ...]` is required | `:checkbox`, `:radio`, `:switch` |
@@ -273,6 +273,7 @@ defmodule LiveViewNative.UI.WidgetDef do
     :slider,
     :textbox,
     :combobox,
+    :option,
     :tab,
     :tablist,
     :tabpanel,
@@ -301,6 +302,7 @@ defmodule LiveViewNative.UI.WidgetDef do
     :slider,
     :textbox,
     :combobox,
+    :option,
     :tab,
     :menuitem,
     :image,
@@ -388,6 +390,7 @@ defmodule LiveViewNative.UI.WidgetDef do
           | :slider
           | :textbox
           | :combobox
+          | :option
           | :tab
           | :tablist
           | :tabpanel

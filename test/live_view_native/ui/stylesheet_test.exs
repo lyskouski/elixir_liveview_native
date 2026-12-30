@@ -1428,4 +1428,126 @@ defmodule LiveViewNative.UI.StylesheetTest do
       end
     end
   end
+
+  describe "choice inputs (R-027)" do
+    alias LiveViewNative.UI.Contrast
+
+    @choice_rules ~w(.lvn-slider__form .lvn-dropdown__form .lvn-date-picker__form
+                     .lvn-slider .lvn-dropdown .lvn-date-picker
+                     .lvn-slider__label .lvn-dropdown__label .lvn-date-picker__label
+                     .lvn-slider__input .lvn-slider__value .lvn-dropdown__select
+                     .lvn-date-picker__input .lvn-slider__input:focus-visible
+                     .lvn-dropdown__select:focus-visible .lvn-date-picker__input:focus-visible
+                     .lvn-slider__input:disabled .lvn-dropdown__select:disabled
+                     .lvn-date-picker__input:disabled)
+    @choice_controls ~w(.lvn-slider__input .lvn-dropdown__select .lvn-date-picker__input)
+
+    # The CSS text of the commented R-027 block, up to the next block comment.
+    defp choice_block(css) do
+      [_, rest] = String.split(css, "choice inputs (R-027, docs/adr/R-027.md)", parts: 2)
+      [_comment_end, rest] = String.split(rest, "*/", parts: 2)
+      [block | _] = String.split(rest, "/*", parts: 2)
+      block
+    end
+
+    test "every rule exists as a top-level rule, in a commented block", %{css: css} do
+      for selector <- @choice_rules do
+        assert rule(css, selector) != nil, selector
+      end
+
+      assert css =~ ~r/choice inputs \(R-027, docs\/adr\/R-027\.md\)/
+      block = choice_block(css)
+
+      for selector <- @choice_rules do
+        assert block =~ ~r/(^|\n)#{Regex.escape(selector)}\s*\{/, selector
+      end
+    end
+
+    test "each control has a 2px solid --lvn-color-focus outline on :focus-visible (2.4.7)",
+         %{css: css} do
+      for control <- @choice_controls do
+        decls = declarations(rule(css, control <> ":focus-visible"))
+        assert {"outline", "2px solid var(--lvn-color-focus)"} in decls, control
+        assert {"outline-offset", "2px"} in decls, control
+      end
+
+      c = Contrast.colors(css)
+      assert Contrast.ratio(c["--lvn-color-focus"], c["--lvn-color-background"]) >= 3.0
+    end
+
+    test "disabled controls are dashed, never faded (1.4.1)", %{css: css} do
+      for selector <- [".lvn-dropdown__select:disabled", ".lvn-date-picker__input:disabled"] do
+        assert {"border-style", "dashed"} in declarations(rule(css, selector)), selector
+      end
+
+      assert {"outline", "2px dashed var(--lvn-button-quiet, var(--lvn-color-border))"} in declarations(
+               rule(css, ".lvn-slider__input:disabled")
+             )
+
+      for selector <- @choice_rules do
+        refute rule(css, selector) =~ "opacity", selector
+      end
+
+      refute choice_block(css) =~ "opacity"
+    end
+
+    test "colors reuse the tokens: accent, select and date fill, labels (no new token)",
+         %{css: css} do
+      assert {"accent-color", "var(--lvn-button-quiet, var(--lvn-color-primary))"} in declarations(
+               rule(css, ".lvn-slider__input")
+             )
+
+      for selector <- [".lvn-dropdown__select", ".lvn-date-picker__input"] do
+        decls = declarations(rule(css, selector))
+        assert {"color", "var(--lvn-base-text)"} in decls, selector
+        assert {"background-color", "var(--lvn-color-background)"} in decls, selector
+        assert {"border", "2px solid var(--lvn-color-border)"} in decls, selector
+      end
+
+      for selector <- [".lvn-slider", ".lvn-dropdown", ".lvn-date-picker"] do
+        assert {"color", "var(--lvn-color-text)"} in declarations(rule(css, selector)), selector
+      end
+
+      refute choice_block(css) =~ ~r/#[0-9a-fA-F]{3,8}\b/
+      refute choice_block(css) =~ ~r/--lvn-color-[a-z-]+\s*:/
+    end
+
+    test "text reaches 4.5:1, borders, accent and focus 3:1 (1.4.3, 1.4.11)", %{css: css} do
+      c = Contrast.colors(css)
+
+      for bg <- ["--lvn-color-background", "--lvn-color-surface"] do
+        assert Contrast.ratio(c["--lvn-color-text"], c[bg]) >= 4.5, "label and value on #{bg}"
+        assert Contrast.ratio(c["--lvn-color-border"], c[bg]) >= 3.0, "border on #{bg}"
+      end
+
+      assert Contrast.ratio(c["--lvn-color-primary"], c["--lvn-color-background"]) >= 3.0
+      assert Contrast.ratio(c["--lvn-color-focus"], c["--lvn-color-background"]) >= 3.0
+    end
+
+    test "sizes: only 2px borders and outlines, no height, max-width 100% (1.4.4, 1.4.10)",
+         %{css: css} do
+      block = strip_comments(choice_block(css))
+      without_2px = Regex.replace(~r/\b2px\b/, block, "")
+      refute without_2px =~ ~r/\d\s*px\b/
+      refute block =~ ~r/(^|[\s;{])height\s*:/
+
+      for selector <- @choice_rules,
+          {name, value} <- declarations(rule(css, selector)),
+          value =~ "2px" do
+        assert name in ["border", "outline", "outline-offset"], "#{selector} #{name}"
+      end
+
+      for selector <- @choice_controls do
+        decls = declarations(rule(css, selector))
+        assert {"max-width", "100%"} in decls, selector
+        assert {"min-width", "0"} in decls, selector
+      end
+
+      for selector <- [".lvn-slider", ".lvn-dropdown", ".lvn-date-picker"] do
+        decls = declarations(rule(css, selector))
+        assert {"max-width", "100%"} in decls, selector
+        assert {"overflow-wrap", "anywhere"} in decls, selector
+      end
+    end
+  end
 end

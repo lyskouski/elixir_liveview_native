@@ -324,4 +324,76 @@ defmodule LiveViewNative.UI.EventTest do
       end
     end
   end
+
+  describe "decode/3 for the choice inputs (R-027)" do
+    defp choice_tree(disabled) do
+      Widget.new("Column", [], [
+        Widget.new("Slider",
+          id: "vol",
+          label: "Volume",
+          step: 0.5,
+          disabled: disabled,
+          events: [on_change: "vol"]
+        ),
+        Widget.new(
+          "Dropdown",
+          [id: "size", label: "Size", disabled: disabled, events: [on_change: "size"]],
+          [Widget.new("DropdownItem", label: "Medium", value: "m")]
+        ),
+        Widget.new("DatePicker",
+          id: "start",
+          label: "Start",
+          disabled: disabled,
+          events: [on_change: "start"]
+        )
+      ])
+    end
+
+    test "a Slider gives an integer for \"70\" and a float for \"2.5\"" do
+      for {raw, value} <- [{"70", 70}, {"2.5", 2.5}] do
+        assert Event.decode(
+                 choice_tree(false),
+                 Widgets.core(),
+                 params("vol", "on_change", %{"value" => raw})
+               ) ==
+                 {:ok, "vol",
+                  %Event{event: :on_change, widget_id: "vol", widget_type: "Slider", value: value}}
+      end
+    end
+
+    test "a Dropdown gives the item value and a DatePicker the ISO date" do
+      assert {:ok, "size", %Event{widget_type: "Dropdown", value: "m"}} =
+               Event.decode(
+                 choice_tree(false),
+                 Widgets.core(),
+                 params("size", "on_change", %{"value" => "m"})
+               )
+
+      assert {:ok, "start", %Event{widget_type: "DatePicker", value: "2027-01-15"}} =
+               Event.decode(
+                 choice_tree(false),
+                 Widgets.core(),
+                 params("start", "on_change", %{"value" => "2027-01-15"})
+               )
+    end
+
+    test "a slider value of \"abc\" is :invalid_value; any disabled choice input is :disabled" do
+      assert Event.decode(
+               choice_tree(false),
+               Widgets.core(),
+               params("vol", "on_change", %{"value" => "abc"})
+             ) ==
+               {:error, :invalid_value}
+
+      for {id, value} <- [{"vol", "40"}, {"size", "m"}, {"start", "2027-01-15"}] do
+        assert Event.decode(
+                 choice_tree(true),
+                 Widgets.core(),
+                 params(id, "on_change", %{"value" => value})
+               ) ==
+                 {:error, :disabled},
+               id
+      end
+    end
+  end
 end
