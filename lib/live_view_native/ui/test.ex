@@ -61,8 +61,8 @@ defmodule LiveViewNative.UI.Test do
       no app, so the hotkey checks run only with the `keymap:` option (a
       `%LiveViewNative.UI.Action.Keymap{}` or `nil`, the default). A
       renderer state has no app to receive events, so `tap/2`,
-      `enter_text/3`, `toggle/2`, `set_value/3` and `submit_text/2` raise
-      `ArgumentError`.
+      `enter_text/3`, `toggle/2`, `set_value/3`, `submit_text/2` and
+      `submit_form/2` raise `ArgumentError`.
 
   Any other value raises `ArgumentError`.
 
@@ -150,7 +150,7 @@ defmodule LiveViewNative.UI.Test do
   |---|---|
   | `:on_press` | `:button`, `:link`, `:menuitem`, `:tab`, `:checkbox`, `:radio`, `:switch` |
   | `:on_change` | `:checkbox`, `:radio`, `:switch`, `:slider`, `:textbox`, `:combobox` |
-  | `:on_submit` | `:textbox`, `:combobox` |
+  | `:on_submit` | `:textbox`, `:combobox`, `:form` |
   | `:on_select` | `:list` |
 
   Any other pair is reported, for example `:on_long_press` on a `:button`.
@@ -220,8 +220,8 @@ defmodule LiveViewNative.UI.Test do
           message: String.t()
         }
 
-  @expectation_keys [:id, :type, :text, :props, :role, :name, :value, :state]
-  @accessibility_keys [:role, :name, :value, :state]
+  @expectation_keys [:id, :type, :text, :props, :role, :name, :value, :state, :description]
+  @accessibility_keys [:role, :name, :value, :state, :description]
 
   # The checks of `assert_accessible/2` (docs/adr/R-062.md). This is policy
   # kept by hand: a new role or event (R-034 gestures) must be added here.
@@ -243,11 +243,13 @@ defmodule LiveViewNative.UI.Test do
   # field for a submit. Any other bound pair is `:pointer_only`.
   # `on_select` on a `:list` (docs/adr/R-022.md, D9): each item is a native
   # button on the Web and an activatable row on mobile, so the list's items
-  # are the controls.
+  # are the controls. `on_submit` on a `:form` (docs/adr/R-028.md, D9): a
+  # form is submitted by Enter in a field, its native submit button and
+  # its hotkey.
   @keyboard_operable %{
     on_press: [:button, :link, :menuitem, :tab, :checkbox, :radio, :switch],
     on_change: [:checkbox, :radio, :switch, :slider, :textbox, :combobox],
-    on_submit: [:textbox, :combobox],
+    on_submit: [:textbox, :combobox, :form],
     on_select: [:list]
   }
 
@@ -713,6 +715,55 @@ defmodule LiveViewNative.UI.Test do
   end
 
   @doc """
+  Submits the form with `id`, the way a user presses its submit button or
+  Enter in one of its fields.
+
+  Raises `ExUnit.AssertionError`, without sending anything, when no widget
+  has `id`, when the widget's declared role is not `:form`, or when the
+  definition does not declare `:on_submit` or the tree does not bind it.
+
+  Otherwise it submits the rendered `<form>` with
+  `Phoenix.LiveViewTest.render_submit/1`, so the rendered `phx-submit`
+  wiring is exercised. While the form's changeset is valid,
+  `handle_event/3` receives `%LiveViewNative.UI.Event{event: :on_submit}`.
+  While it is invalid, the app blocks the submit and shows the errors;
+  that is not a failure here, so assert on the errors afterwards. See
+  `docs/adr/R-028.md`. Returns `view`, or the redirect tuple as `tap/2`
+  does.
+
+  Raises `ArgumentError` for a target that is not a UI App view.
+
+  `Phoenix.LiveViewTest` has its own `submit_form/2` (for
+  `phx-trigger-action`), so a test module that imports both and calls
+  `submit_form/2` must exclude one, for example
+  `import Phoenix.LiveViewTest, except: [submit_form: 2]`.
+
+      view
+      |> submit_form("signup")
+      |> assert_widget(id: "email", state: [invalid: true])
+  """
+  @spec submit_form(%Phoenix.LiveViewTest.View{}, String.t()) ::
+          %Phoenix.LiveViewTest.View{} | redirect()
+  def submit_form(view, id) do
+    {view, module, tree} = view_target!(view, "submit_form/2")
+    widget = fetch_widget!(tree, id, "submit_form/2")
+    definition = definition(module, widget.type)
+
+    unless role(definition) == :form do
+      fail!("submit_form/2: widget #{inspect(id)} (#{widget.type}) is not a form")
+    end
+
+    unless bound?(widget, definition, :on_submit) do
+      fail!("submit_form/2: widget #{inspect(id)} (#{widget.type}) has no bound on_submit")
+    end
+
+    view
+    |> Phoenix.LiveViewTest.element(~s{form[id="#{escape(id)}"]})
+    |> Phoenix.LiveViewTest.render_submit()
+    |> result(view)
+  end
+
+  @doc """
   Reports a new screen size and input type to a running UI App, the way
   the `LvnEnvironment` hook of a browser does.
 
@@ -783,7 +834,9 @@ defmodule LiveViewNative.UI.Test do
     * `:role`, `:name`, `:value` - what assistive technology is told, from
       `LiveViewNative.UI.TestRenderer.accessibility/1`;
     * `:state` - a keyword list of accessibility states, compared like
-      `:props`.
+      `:props`;
+    * `:description` - the accessible description, for example a field's
+      error message, or `nil` for none (`docs/adr/R-028.md`).
 
   All values are compared with `==`. Returns the widget on success. On
   failure it raises one `ExUnit.AssertionError` that lists every
@@ -1067,6 +1120,9 @@ defmodule LiveViewNative.UI.Test do
   defp mismatches({:role, expected}, _widget, info), do: compare(:role, expected, info.role)
   defp mismatches({:name, expected}, _widget, info), do: compare(:name, expected, info.name)
   defp mismatches({:value, expected}, _widget, info), do: compare(:value, expected, info.value)
+
+  defp mismatches({:description, expected}, _widget, info),
+    do: compare(:description, expected, info.description)
 
   defp mismatches({:props, expected}, widget, _info) do
     Enum.flat_map(expected, fn {key, value} ->

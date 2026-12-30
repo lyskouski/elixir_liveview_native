@@ -82,13 +82,17 @@ defmodule LiveViewNative.UI.Widgets do
       option of a `Dropdown`.
     * `LiveViewNative.UI.Widgets.DatePicker` (`"DatePicker"`): a labelled
       field that picks a calendar date.
+    * `LiveViewNative.UI.Widgets.Form` (`"Form"`): a named group of inputs
+      with one submit button, which shows changeset errors and blocks the
+      submit while invalid.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
-  renderer that accepts definitions. Later widget items (R-028 to R-034)
+  renderer that accepts definitions. Later widget items (R-029 to R-034)
   extend `core/0` and the renderers' mappings. See `docs/adr/R-007.md`,
   `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
   `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md`,
-  `docs/adr/R-025.md`, `docs/adr/R-026.md` and `docs/adr/R-027.md`.
+  `docs/adr/R-025.md`, `docs/adr/R-026.md`, `docs/adr/R-027.md` and
+  `docs/adr/R-028.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
@@ -107,6 +111,7 @@ defmodule LiveViewNative.UI.Widgets do
     Expanded,
     Flexible,
     FloatingActionButton,
+    Form,
     GridView,
     Icon,
     IconButton,
@@ -176,7 +181,8 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.Slider,
         LiveViewNative.UI.Widgets.Dropdown,
         LiveViewNative.UI.Widgets.DropdownItem,
-        LiveViewNative.UI.Widgets.DatePicker
+        LiveViewNative.UI.Widgets.DatePicker,
+        LiveViewNative.UI.Widgets.Form
       ]
 
   """
@@ -220,6 +226,7 @@ defmodule LiveViewNative.UI.Widgets do
       Slider,
       Dropdown,
       DropdownItem,
-      DatePicker
+      DatePicker,
+      Form
     ]
 end

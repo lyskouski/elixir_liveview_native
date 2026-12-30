@@ -91,7 +91,7 @@ defmodule LiveViewNative.UI.Widgets.GridViewTest do
 
   test "core/0 has GridView right after ListView (R-093 adds three widgets after it)" do
     core = Widgets.core()
-    assert length(core) == 38
+    assert length(core) == 39
     assert Enum.slice(core, 16, 2) == [Widgets.ListView, GridView]
   end
 

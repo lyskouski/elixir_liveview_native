@@ -207,6 +207,16 @@ defmodule LiveViewNative.UI.App do
   `handle_event/3` and never crashes the LiveView. The warning never
   contains the event's value or the pressed hotkey.
 
+  **Forms** (`docs/adr/R-028.md`). A submit of a
+  `LiveViewNative.UI.Widgets.Form` whose changeset is invalid never calls
+  `handle_event/3`, whether it came from the submit button, Enter in a
+  field, the hotkey or a forged message. It logs nothing, because a
+  blocked submit is normal use. The form's id is added to the
+  `:lvn_submitted_forms` assign (a `MapSet`), and from then on the form is
+  rendered with a copy of its changeset whose `:action` is `:submit` when
+  the app's `:action` is `nil`, so its errors are shown. A submit that is
+  delivered removes the id again.
+
   The event name `"lvn:environment"` is reserved too (see "Screen sizes").
 
   The params `"lvn_widget"`, `"lvn_event"` and `"lvn_hotkey"` are reserved. Every event
@@ -266,7 +276,8 @@ defmodule LiveViewNative.UI.App do
       `LiveViewNative.UI.Action.Hotkey.to_aria/1` of the widget's current
       `:web` hotkey; otherwise it is rejected with `:stale_hotkey`. The
       other checks are those of `LiveViewNative.UI.Event.decode/3`, so a
-      hotkey for a disabled button is rejected with `:disabled`.
+      hotkey for a disabled button is rejected with `:disabled`. A hotkey
+      message for a disabled action is rejected with `:stale_hotkey`.
     * **Rendering errors.** An `action` the keymap does not have
       (`:unknown_action`), an `action` without a bound `on_press`
       (`:action_without_on_press`) and two widgets with the same `action`
@@ -437,6 +448,7 @@ defmodule LiveViewNative.UI.App do
     Adaptive,
     Environment,
     Event,
+    FormErrors,
     HTMLRenderer,
     Template,
     Widget,
@@ -632,10 +644,15 @@ defmodule LiveViewNative.UI.App do
 
     case Event.decode(tree, widgets, params) do
       {:ok, ^event, %Event{} = payload} ->
-        if hotkey_ok?(params, tree, keymap, payload.widget_id) do
-          call_handle_event(module, event, payload, socket)
-        else
-          reject(module, :stale_hotkey, event, params, socket)
+        cond do
+          not hotkey_ok?(params, tree, keymap, payload.widget_id) ->
+            reject(module, :stale_hotkey, event, params, socket)
+
+          payload.widget_type == "Form" ->
+            submit_form(module, event, payload, tree, socket)
+
+          true ->
+            call_handle_event(module, event, payload, socket)
         end
 
       {:ok, _other_handler, _payload} ->
@@ -675,10 +692,14 @@ defmodule LiveViewNative.UI.App do
   defp hotkey_ok?(params, _tree, _keymap, _widget_id) when not is_map_key(params, "lvn_hotkey"),
     do: true
 
+  # A disabled action fails too. For buttons and toggles that changes
+  # nothing, because a disabled action already disables them and decoding
+  # rejects first; a `Form` has no disabled state (docs/adr/R-028.md, D6).
   defp hotkey_ok?(%{"lvn_hotkey" => claimed}, tree, %Keymap{} = keymap, widget_id)
        when is_binary(claimed) do
     with %Widget{props: %{action: action}} <- find_widget(tree, widget_id),
          {:ok, id} <- HTMLRenderer.__resolve_action__(keymap, action),
+         {:ok, %{enabled: true}} <- Keymap.action(keymap, id),
          %Hotkey{} = hotkey <- Keymap.hotkey(keymap, id, :web) do
       Hotkey.to_aria(hotkey) == claimed
     else
@@ -687,6 +708,32 @@ defmodule LiveViewNative.UI.App do
   end
 
   defp hotkey_ok?(_params, _tree, _keymap, _widget_id), do: false
+
+  # A submit of a `Form` (docs/adr/R-028.md, D6). While the changeset is
+  # invalid the app's handler never runs, whether the submit came from a
+  # click, Enter, a hotkey or a forged message: the attempt is recorded
+  # under the form's id, so its errors are shown from then on, and nothing
+  # is logged, because a blocked submit is normal use. A delivered submit
+  # clears the record.
+  defp submit_form(module, event, %Event{widget_id: id} = payload, tree, socket) do
+    submitted = Map.get(socket.assigns, :lvn_submitted_forms) || MapSet.new()
+
+    valid? =
+      case find_widget(tree, id) do
+        %Widget{props: props} ->
+          match?({:ok, %{valid?: true}}, FormErrors.status(Map.get(props, :changeset, %{})))
+
+        nil ->
+          false
+      end
+
+    if valid? do
+      socket = assign(socket, :lvn_submitted_forms, MapSet.delete(submitted, id))
+      call_handle_event(module, event, payload, socket)
+    else
+      {:halt, assign(socket, :lvn_submitted_forms, MapSet.put(submitted, id))}
+    end
+  end
 
   defp find_widget(%Widget{id: id} = widget, id), do: widget
 
@@ -897,7 +944,7 @@ defmodule LiveViewNative.UI.App do
     {tree, keymap} = current_tree!(module, assigns)
 
     case Adaptive.resolve(tree, environment(assigns)) do
-      {:ok, resolved} -> {resolved, keymap}
+      {:ok, resolved} -> {FormErrors.resolve(resolved), keymap}
       {:error, errors} -> raise RenderError, module: module, errors: errors
     end
   end
@@ -907,7 +954,10 @@ defmodule LiveViewNative.UI.App do
   # button widget (`Button`, `ElevatedButton`, `TextButton`,
   # `OutlinedButton`, `IconButton`, `FloatingActionButton`) whose action is
   # disabled (`enabled: false`) is made
-  # `disabled: true` here, once (docs/adr/R-061.md, A4).
+  # `disabled: true` here, once (docs/adr/R-061.md, A4). A `Form` with a
+  # blocked submit and a changeset whose `:action` is `nil` gets a copy of
+  # its changeset with `action: :submit`, so its errors are shown; the
+  # app's assigns are never changed (docs/adr/R-028.md, D6).
   defp current_tree!(module, assigns) do
     %{widgets: widgets} = module.__lvn_ui_app__()
     tree = module.widget_tree(assigns)
@@ -915,7 +965,13 @@ defmodule LiveViewNative.UI.App do
     case build_tree(module, tree, widgets) do
       {:ok, filled} ->
         keymap = keymap!(module, assigns)
-        {apply_disabled_actions(filled, keymap), keymap}
+
+        filled =
+          filled
+          |> apply_disabled_actions(keymap)
+          |> mark_submitted_forms(Map.get(assigns, :lvn_submitted_forms))
+
+        {filled, keymap}
 
       {:error, errors} ->
         raise RenderError, module: module, errors: errors
@@ -939,19 +995,47 @@ defmodule LiveViewNative.UI.App do
     end
   end
 
+  defp mark_submitted_forms(tree, %MapSet{} = submitted) do
+    if MapSet.size(submitted) == 0, do: tree, else: do_mark_submitted(tree, submitted)
+  end
+
+  defp mark_submitted_forms(tree, _none), do: tree
+
+  defp do_mark_submitted(%Widget{type: "Form", id: id, props: props} = form, submitted) do
+    form =
+      case props do
+        %{changeset: changeset} when is_map(changeset) ->
+          if MapSet.member?(submitted, id) and Map.get(changeset, :action) == nil,
+            do: %{form | props: %{props | changeset: Map.put(changeset, :action, :submit)}},
+            else: form
+
+        _other ->
+          form
+      end
+
+    %{form | children: Enum.map(form.children, &do_mark_submitted(&1, submitted))}
+  end
+
+  defp do_mark_submitted(%Widget{children: children} = widget, submitted),
+    do: %{widget | children: Enum.map(children, &do_mark_submitted(&1, submitted))}
+
+  defp do_mark_submitted(text, _submitted), do: text
+
   defp apply_disabled_actions(tree, nil), do: tree
 
   # Any widget that may bind an action (`HTMLRenderer.__action_types__/0`:
-  # the button widgets, `Checkbox`, `Switch` and `Radio`) whose action is
-  # disabled. None of them has children, so there is nothing to recurse
-  # into. Other widgets with an `action` prop fall through to the next
-  # clause.
+  # the button widgets, `Checkbox`, `Switch`, `Radio` and `Form`) whose
+  # action is disabled and which has a `disabled` prop. Those have no
+  # children, so there is nothing to recurse into. A `Form` has no
+  # `disabled` prop: it is never disabled, and the inputs inside it are
+  # still visited (docs/adr/R-028.md, D6). Other widgets with an `action`
+  # prop fall through to the next clause.
   defp apply_disabled_actions(
          %Widget{type: type, props: %{action: action} = props} = widget,
          keymap
        )
        when is_binary(action) and is_binary(type) do
-    if type in HTMLRenderer.__action_types__() do
+    if type in HTMLRenderer.__action_types__() and is_map_key(props, :disabled) do
       with {:ok, id} <- HTMLRenderer.__resolve_action__(keymap, action),
            {:ok, %{enabled: false}} <- Keymap.action(keymap, id) do
         %{widget | props: %{props | disabled: true}}

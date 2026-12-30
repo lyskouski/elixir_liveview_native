@@ -20,7 +20,7 @@
 // same with `prefers-reduced-motion`.
 //
 // LvnHotkeys: the server renders `aria-keyshortcuts` on every widget bound to an action
-// (buttons, checkboxes, switches, radios).
+// (buttons, checkboxes, switches, radios, and the submit button of a form).
 // On each key press the hook builds the WAI-ARIA string of the key, finds the
 // first enabled element in its root whose `aria-keyshortcuts` holds it, and
 // pushes the same message a click on that element sends, plus `lvn_hotkey`.
@@ -174,12 +174,50 @@ function isDisabled(el) {
   return el.disabled === true || (typeof el.hasAttribute === "function" && el.hasAttribute("disabled"))
 }
 
+/**
+ * Returns the command a click on `el` runs: its `phx-click`, or, for the
+ * `<button type="submit">` of a Form, its form's `phx-submit`
+ * (docs/adr/R-028.md, D7). Returns `null` when there is none.
+ */
+export function commandAttribute(el) {
+  if (!el || typeof el.getAttribute !== "function") return null
+  const click = el.getAttribute("phx-click")
+  if (typeof click === "string" && click !== "") return click
+  const tag = String(el.tagName || "").toLowerCase()
+  const type = String(el.getAttribute("type") || "").toLowerCase()
+  if (tag !== "button" || type !== "submit") return null
+  const form = el.form || (typeof el.closest === "function" ? el.closest("form") : null)
+  if (!form || typeof form.getAttribute !== "function") return null
+  const submit = form.getAttribute("phx-submit")
+  return typeof submit === "string" && submit !== "" ? submit : null
+}
+
+/**
+ * Returns the selector of the first `["focus", {"to": selector}]` entry of
+ * a LiveView JS command, or `null`. A Form's submit moves focus to its first
+ * invalid field this way (docs/adr/R-028.md, D7).
+ */
+export function focusSelector(attr) {
+  if (typeof attr !== "string" || !attr.trimStart().startsWith("[")) return null
+  let commands
+  try {
+    commands = JSON.parse(attr)
+  } catch (_error) {
+    return null
+  }
+  if (!Array.isArray(commands)) return null
+  const focus = commands.find((c) => Array.isArray(c) && c[0] === "focus" && c[1])
+  return focus && typeof focus[1].to === "string" ? focus[1].to : null
+}
+
 function findTarget(root, aria) {
   if (!root || typeof root.querySelectorAll !== "function") return null
   for (const el of Array.from(root.querySelectorAll("[aria-keyshortcuts]"))) {
     const tokens = String(el.getAttribute("aria-keyshortcuts") || "").split(/\s+/)
     if (!tokens.includes(aria)) continue
-    if (!el.hasAttribute("phx-click")) continue
+    if (commandAttribute(el) === null) continue
+    // `aria-disabled` is not `disabled`: the submit button of an invalid
+    // Form stays a target, so the server records the blocked attempt.
     if (isDisabled(el)) continue
     return el
   }
@@ -203,6 +241,20 @@ export function handleKeydown(hook, event) {
   if (message === null) return
   event.preventDefault()
   hook.pushEvent(message.event, message.payload)
+  // The same focus move as a click: a blocked Form submit focuses the
+  // first invalid field (docs/adr/R-028.md, D7).
+  const selector = focusSelector(commandAttribute(el))
+  if (selector !== null) {
+    const doc = el.ownerDocument || globalThis.document
+    let target = null
+    try {
+      target = doc && typeof doc.querySelector === "function" ? doc.querySelector(selector) : null
+    } catch (_error) {
+      // A selector the browser rejects moves no focus; the push is sent.
+      target = null
+    }
+    if (target && typeof target.focus === "function") target.focus()
+  }
 }
 
 /**
@@ -214,7 +266,7 @@ export function handleKeydown(hook, event) {
  */
 export function pushFromAttribute(el, aria) {
   if (!el || typeof el.getAttribute !== "function") return null
-  const click = el.getAttribute("phx-click")
+  const click = commandAttribute(el)
   if (typeof click !== "string" || click === "") return null
   if (!click.trimStart().startsWith("[")) {
     return {

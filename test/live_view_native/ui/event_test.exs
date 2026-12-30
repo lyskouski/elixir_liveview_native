@@ -396,4 +396,60 @@ defmodule LiveViewNative.UI.EventTest do
       end
     end
   end
+
+  describe "decode/3 inside a Form (R-028)" do
+    defp form_tree do
+      Widget.new(
+        "Form",
+        [id: "f", label: "F", submit_label: "Send", events: [on_submit: "save"]],
+        [
+          Widget.new("TextField", id: "email", label: "Email", events: [on_change: "email"]),
+          Widget.new("Slider", id: "vol", label: "Volume", events: [on_change: "vol"])
+        ]
+      )
+    end
+
+    test "lvn_value_name names the form field that holds the value" do
+      extra = %{"lvn_value_name" => "email", "email" => "a@b.c", "vol" => "40"}
+
+      assert Event.decode(form_tree(), Widgets.core(), params("email", "on_change", extra)) ==
+               {:ok, "email",
+                %Event{
+                  event: :on_change,
+                  widget_id: "email",
+                  widget_type: "TextField",
+                  value: "a@b.c"
+                }}
+
+      extra = %{"lvn_value_name" => "vol", "email" => "a@b.c", "vol" => "40"}
+
+      assert {:ok, "vol", %Event{widget_type: "Slider", value: 40}} =
+               Event.decode(form_tree(), Widgets.core(), params("vol", "on_change", extra))
+    end
+
+    test "an explicit \"value\" wins; a missing or non-string named field is :invalid_value" do
+      extra = %{"value" => "explicit", "lvn_value_name" => "email", "email" => "named"}
+
+      assert {:ok, "email", %Event{value: "explicit"}} =
+               Event.decode(form_tree(), Widgets.core(), params("email", "on_change", extra))
+
+      for extra <- [
+            %{"lvn_value_name" => "email"},
+            %{"lvn_value_name" => "email", "email" => ["a"]},
+            %{"lvn_value_name" => 1, "email" => "a"}
+          ] do
+        assert Event.decode(form_tree(), Widgets.core(), params("email", "on_change", extra)) ==
+                 {:error, :invalid_value},
+               inspect(extra)
+      end
+    end
+
+    test "the Form's on_submit has no value and ignores the form fields" do
+      extra = %{"email" => "a@b.c", "vol" => "40"}
+
+      assert Event.decode(form_tree(), Widgets.core(), params("f", "on_submit", extra)) ==
+               {:ok, "save",
+                %Event{event: :on_submit, widget_id: "f", widget_type: "Form", value: nil}}
+    end
+  end
 end

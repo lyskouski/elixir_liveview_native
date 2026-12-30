@@ -427,6 +427,81 @@ defmodule LiveViewNative.UI.TestTest do
     end
   end
 
+  # `UITest.submit_form/2` is called by its full name, because
+  # Phoenix.LiveViewTest, imported above, has its own submit_form/2.
+  describe "submit_form/2 (R-028)" do
+    defp form_view(conn) do
+      {:ok, view, _html} = live_isolated(conn, LiveViewNativeTest.UI.FormAppLive)
+      send(view.pid, {:observe, self()})
+      _ = render(view)
+      view
+    end
+
+    defp refused_submit(fun) do
+      log =
+        capture_log(fn ->
+          error = assert_raise ExUnit.AssertionError, fun
+          send(self(), {:refused, error.message})
+        end)
+
+      assert_received {:refused, message}
+      refute log =~ "ignored a widget event"
+      refute_received {:lvn_event, _, _}
+      message
+    end
+
+    test "fails for an unknown id and for a widget that is not a form, without sending", %{
+      conn: conn
+    } do
+      view = form_view(conn)
+
+      assert refused_submit(fn -> UITest.submit_form(view, "missing") end) ==
+               ~s(submit_form/2: no widget has id "missing")
+
+      assert refused_submit(fn -> UITest.submit_form(view, "email") end) ==
+               ~s(submit_form/2: widget "email" \(TextField\) is not a form)
+
+      # Still nothing recorded: the errors stay hidden.
+      refute render(view) =~ ~s(role="alert")
+    end
+
+    test "submits the rendered <form> and returns the view", %{conn: conn} do
+      view = form_view(conn)
+
+      send(
+        view.pid,
+        {:set_data, %{email: "a@b.c", password: "12345678", terms: true, size: "s"}}
+      )
+
+      assert %Phoenix.LiveViewTest.View{} = UITest.submit_form(view, "signup")
+
+      assert_receive {:lvn_event, "signup",
+                      %Event{event: :on_submit, widget_id: "signup", widget_type: "Form"}}
+    end
+
+    test "raises ArgumentError for a TestRenderer state" do
+      {:ok, state} = TestRenderer.render(renderer_tree(), defs: Widgets.core())
+      assert_raise ArgumentError, ~r/submit_form\/2/, fn -> UITest.submit_form(state, "ok") end
+    end
+
+    test "assert_widget/2 compares description:", %{conn: conn} do
+      view = form_view(conn)
+      assert_widget(view, id: "email", description: nil)
+
+      UITest.submit_form(view, "signup")
+      assert_widget(view, id: "email", description: "can't be blank")
+
+      error =
+        assert_raise ExUnit.AssertionError, fn ->
+          assert_widget(view, id: "email", description: "wrong")
+        end
+
+      assert error.message =~ ~s(widget "email" does not match)
+      assert error.message =~ "description"
+      assert error.message =~ "can't be blank"
+    end
+  end
+
   describe "set_value/3 (R-027)" do
     defp choice_view(conn) do
       {:ok, view, _html} = live_isolated(conn, LiveViewNativeTest.UI.ChoiceInputsAppLive)

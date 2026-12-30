@@ -36,6 +36,7 @@ defmodule LiveViewNative.UI.Event do
   | `"lvn_widget"` | the widget's `id` |
   | `"lvn_event"` | the declared event name as a string, for example `"on_press"` |
   | `"value"` | the value as a string, only for events that declare `:value`; ignored otherwise |
+  | `"lvn_value_name"` | when `"value"` is absent, the name of the param that holds the value as a string. Inputs inside a `LiveViewNative.UI.Widgets.Form` are named by their `id`, because LiveView sends every form field with the input's name (`docs/adr/R-028.md`) |
 
   `LiveViewNative.UI.HTMLRenderer` writes the first two as
   `phx-value-lvn_widget` and `phx-value-lvn_event`. Any other renderer that
@@ -52,7 +53,7 @@ defmodule LiveViewNative.UI.Event do
   | `:unknown_widget` | no widget in the tree has the id in `"lvn_widget"` |
   | `:unbound_event` | the widget does not both declare and bind the event in `"lvn_event"` |
   | `:disabled` | the widget's declared `disabled` accessibility state is `true` |
-  | `:invalid_value` | `"value"` is missing or does not convert to the declared type |
+  | `:invalid_value` | the value is missing or does not convert to the declared type |
 
   A disabled control therefore does nothing on the server either, which
   matches what assistive technology announces for it (WCAG 4.1.2).
@@ -192,11 +193,25 @@ defmodule LiveViewNative.UI.Event do
   defp convert_value(%{value: nil}, _params), do: {:ok, nil}
 
   defp convert_value(%{name: name, value: type}, params) do
-    case Template.__convert_value__(type, Atom.to_string(name), Map.get(params, "value")) do
+    case Template.__convert_value__(type, Atom.to_string(name), raw_value(params)) do
       {:ok, value} -> {:ok, value}
       :error -> {:error, :invalid_value}
     end
   end
+
+  # Inside a `Form` a value-carrying input is named by its id, not
+  # `"value"`, and its push names that field in `"lvn_value_name"`
+  # (`docs/adr/R-028.md`, D4). An explicit `"value"` always wins.
+  defp raw_value(%{"value" => value}), do: value
+
+  defp raw_value(%{"lvn_value_name" => name} = params) when is_binary(name) do
+    case Map.get(params, name) do
+      value when is_binary(value) -> value
+      _other -> nil
+    end
+  end
+
+  defp raw_value(_params), do: nil
 
   defp index_definitions!(widgets) do
     unless is_list(widgets) and proper_list?(widgets) do

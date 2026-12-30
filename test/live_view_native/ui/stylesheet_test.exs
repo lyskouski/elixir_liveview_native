@@ -1393,11 +1393,11 @@ defmodule LiveViewNative.UI.StylesheetTest do
         assert Contrast.ratio(c[fg], c[bg]) >= 3.0, what
       end
 
-      # No new color token.
+      # No new color token, apart from --lvn-color-error (docs/adr/R-028.md).
       assert c |> Map.keys() |> Enum.sort() ==
                Enum.sort(~w(--lvn-color-text --lvn-color-background --lvn-color-primary
                             --lvn-color-on-primary --lvn-color-border --lvn-color-focus
-                            --lvn-color-surface))
+                            --lvn-color-surface --lvn-color-error))
     end
 
     test "sizes are rem, em or %, no px but 2px borders and outlines, no fixed height (1.4.4, 1.4.10)",
@@ -1548,6 +1548,127 @@ defmodule LiveViewNative.UI.StylesheetTest do
         assert {"max-width", "100%"} in decls, selector
         assert {"overflow-wrap", "anywhere"} in decls, selector
       end
+    end
+  end
+
+  describe "forms (R-028)" do
+    alias LiveViewNative.UI.Contrast
+
+    # The rules of the commented forms block (docs/adr/R-028.md, D8).
+    @form_rules ~w(.lvn-form .lvn-form__error .lvn-form__summary .lvn-form__summary-list
+                   .lvn-form__summary-link .lvn-form__summary-link:focus-visible .lvn-form__submit)
+    @invalid_borders ~w(.lvn-text-field__input .lvn-dropdown__select .lvn-date-picker__input)
+    @invalid_outlines ~w(.lvn-checkbox__input .lvn-radio__input .lvn-switch__input
+                         .lvn-slider__input)
+
+    # The CSS text of the forms block, up to the next block comment.
+    defp form_block(css) do
+      [_, rest] = String.split(css, "forms (R-028, docs/adr/R-028.md)", parts: 2)
+      [_comment_end, rest] = String.split(rest, "*/", parts: 2)
+      [block | _] = String.split(rest, "/*", parts: 2)
+      block
+    end
+
+    defp invalid(selector), do: selector <> ~s([aria-invalid="true"])
+
+    test "every rule exists as a top-level rule in the commented forms block", %{css: css} do
+      block = form_block(css)
+
+      selectors =
+        @form_rules ++
+          [~s(.lvn-form__submit[aria-disabled="true"])] ++
+          Enum.map(@invalid_borders ++ @invalid_outlines, &invalid/1) ++
+          Enum.map(@invalid_outlines, &(invalid(&1) <> ":focus-visible"))
+
+      for selector <- selectors do
+        assert rule(css, selector) != nil, selector
+        assert block =~ ~r/(^|\n)#{Regex.escape(selector)}\s*\{/, selector
+      end
+    end
+
+    test "--lvn-color-error is a 6-digit hex token with an internal base copy", %{css: css} do
+      root = rule(css, ":root")
+      assert root =~ ~r/\n\s*--lvn-color-error: #[0-9a-f]{6};/
+      assert {"--lvn-base-error", "var(--lvn-color-error)"} in declarations(root)
+      assert Contrast.colors(css)["--lvn-color-error"] == "#b3261e"
+    end
+
+    test "error text reaches 4.5:1 on background and surface (1.4.3)", %{css: css} do
+      c = Contrast.colors(css)
+
+      for bg <- ["--lvn-color-background", "--lvn-color-surface"] do
+        assert Contrast.ratio(c["--lvn-color-error"], c[bg]) >= 4.5, bg
+      end
+
+      for selector <- [".lvn-form__error", ".lvn-form__summary"] do
+        assert {"color", "var(--lvn-color-error)"} in declarations(rule(css, selector)), selector
+      end
+    end
+
+    test "inside a primary box the error color is on-primary, 4.5:1 against primary (1.4.3)",
+         %{css: css} do
+      c = Contrast.colors(css)
+
+      assert {"--lvn-color-error", "var(--lvn-color-on-primary)"} in declarations(
+               rule(css, ".lvn-container--primary")
+             )
+
+      assert Contrast.ratio(c["--lvn-color-on-primary"], c["--lvn-color-primary"]) >= 4.5
+
+      for selector <- [".lvn-container--background", ".lvn-container--surface"] do
+        assert {"--lvn-color-error", "var(--lvn-base-error)"} in declarations(rule(css, selector)),
+               selector
+      end
+    end
+
+    test "an invalid border reaches 3:1 and changes style and width, not only color (1.4.1, 1.4.11)",
+         %{css: css} do
+      c = Contrast.colors(css)
+      assert Contrast.ratio(c["--lvn-color-error"], c["--lvn-color-background"]) >= 3.0
+      assert Contrast.ratio(c["--lvn-color-error"], c["--lvn-color-surface"]) >= 3.0
+
+      for selector <- @invalid_borders do
+        decls = declarations(rule(css, invalid(selector)))
+        assert {"border-color", "var(--lvn-color-error)"} in decls, selector
+        assert {"border-style", "double"} in decls, selector
+        assert {"border-width", "0.25em"} in decls, selector
+      end
+
+      for selector <- @invalid_outlines do
+        decls = declarations(rule(css, invalid(selector)))
+        assert {"outline", "2px solid var(--lvn-color-error)"} in decls, selector
+
+        focus = declarations(rule(css, invalid(selector) <> ":focus-visible"))
+        assert {"outline-color", "var(--lvn-color-focus)"} in focus, selector
+      end
+
+      assert {"border-style", "dashed"} in declarations(
+               rule(css, ~s(.lvn-form__submit[aria-disabled="true"]))
+             )
+    end
+
+    test "the submit button and the summary links have a 2px focus outline (2.4.7)",
+         %{css: css} do
+      for selector <- [".lvn-button:focus-visible", ".lvn-form__summary-link:focus-visible"] do
+        assert {"outline", "2px solid var(--lvn-color-focus)"} in declarations(
+                 rule(css, selector)
+               ),
+               selector
+      end
+
+      refute rule(css, ".lvn-form__submit") =~ "outline"
+    end
+
+    test "sizes are rem, em or %, no px but 2px borders and outlines, no height (1.4.4, 1.4.10)",
+         %{css: css} do
+      block = strip_comments(form_block(css))
+      without_2px = Regex.replace(~r/\b2px\b/, block, "")
+      refute without_2px =~ ~r/\d\s*px\b/
+      refute block =~ ~r/(^|[\s;{])height\s*:/
+      refute block =~ "opacity"
+
+      assert {"max-width", "100%"} in declarations(rule(css, ".lvn-form"))
+      assert {"overflow-wrap", "anywhere"} in declarations(rule(css, ".lvn-form__error"))
     end
   end
 end
