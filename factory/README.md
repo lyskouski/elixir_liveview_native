@@ -52,12 +52,18 @@ Put these in `~/.config/elixir-factory.env`:
 | `FACTORY_MAX_SESSION` | 80 | Start no request while more than this % of the 5-hour Claude limit is used. 100 = no check |
 | `FACTORY_MAX_PER_HOUR` | 6 | Hard limit, also for manual ticks |
 | `FACTORY_MAX_ATTEMPTS` | 3 | Failures before it halts |
+| `FACTORY_MAX_TURNS` | 200 | Turns per request |
+| `FACTORY_MAX_CONTINUES` | 3 | How often one stage is continued before it counts as failed |
 
 ## Claude limits
 
 Before each stage the factory asks Claude Code how much of the 5-hour session limit is used (`claude -p "/usage"`, which costs no tokens). Your own Claude use counts too. Over 80%, it starts nothing and checks again every 10 minutes, so it continues after the reset. If that answer cannot be read, it uses the figure that its last request reported.
 
-A stage that is already running is not stopped at 80%. If it runs into a limit, 5-hour or weekly, the stage is repeated after the reset and is not counted as a failure.
+A stage that is already running is not stopped at 80%. If it runs into a limit, 5-hour or weekly, it is continued after the reset and is not counted as a failure.
+
+## Long stages
+
+A stage that runs out of turns, time or plan limit, or is cut off by a restart of the computer, is not started again. The factory keeps its files and its Claude session and continues it on the next tick, up to 3 times. Each continuation counts as a request.
 
 ## Safeguards
 
