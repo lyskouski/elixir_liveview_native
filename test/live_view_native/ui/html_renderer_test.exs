@@ -84,7 +84,12 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.Tab,
                Widgets.BottomNavigationBar,
                Widgets.Drawer,
-               Widgets.NavigationItem
+               Widgets.NavigationItem,
+               Widgets.Dialog,
+               Widgets.DialogAction,
+               Widgets.BottomSheet,
+               Widgets.Snackbar,
+               Widgets.Tooltip
              ]
     end
 

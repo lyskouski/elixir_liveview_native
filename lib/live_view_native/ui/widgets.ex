@@ -102,14 +102,28 @@ defmodule LiveViewNative.UI.Widgets do
       destinations, opened by a menu button.
     * `LiveViewNative.UI.Widgets.NavigationItem` (`"NavigationItem"`): one
       destination of a `BottomNavigationBar` or a `Drawer`.
+    * `LiveViewNative.UI.Widgets.Dialog` (`"Dialog"`): a modal dialog with
+      a title, content and the buttons that answer it, opened and closed by
+      the server.
+    * `LiveViewNative.UI.Widgets.DialogAction` (`"DialogAction"`): one
+      answer button of a `Dialog`.
+    * `LiveViewNative.UI.Widgets.BottomSheet` (`"BottomSheet"`): a modal
+      panel at the bottom edge with extra choices and a close button.
+    * `LiveViewNative.UI.Widgets.Snackbar` (`"Snackbar"`): a short status
+      message that is announced without taking focus, with an optional
+      action.
+    * `LiveViewNative.UI.Widgets.Tooltip` (`"Tooltip"`): a short
+      description of one control, shown on hover, focus or long press.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
   renderer that accepts definitions. Later widget items (R-031 to R-034)
-  extend `core/0` and the renderers' mappings. See `docs/adr/R-007.md`,
+  extend `core/0` and the renderers' mappings; R-031 added the overlays
+  above, so R-032 to R-034 remain. See `docs/adr/R-007.md`,
   `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
   `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md`,
   `docs/adr/R-025.md`, `docs/adr/R-026.md`, `docs/adr/R-027.md`,
-  `docs/adr/R-028.md`, `docs/adr/R-029.md` and `docs/adr/R-030.md`.
+  `docs/adr/R-028.md`, `docs/adr/R-029.md`, `docs/adr/R-030.md` and
+  `docs/adr/R-031.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
@@ -118,12 +132,15 @@ defmodule LiveViewNative.UI.Widgets do
     Align,
     AppBar,
     BottomNavigationBar,
+    BottomSheet,
     Button,
     Center,
     Checkbox,
     Column,
     Container,
     DatePicker,
+    Dialog,
+    DialogAction,
     Drawer,
     Dropdown,
     DropdownItem,
@@ -149,6 +166,7 @@ defmodule LiveViewNative.UI.Widgets do
     ScrollView,
     SizedBox,
     Slider,
+    Snackbar,
     Spacer,
     Span,
     Stack,
@@ -159,6 +177,7 @@ defmodule LiveViewNative.UI.Widgets do
     TextButton,
     TextField,
     Theme,
+    Tooltip,
     Wrap
   }
 
@@ -215,7 +234,12 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.Tab,
         LiveViewNative.UI.Widgets.BottomNavigationBar,
         LiveViewNative.UI.Widgets.Drawer,
-        LiveViewNative.UI.Widgets.NavigationItem
+        LiveViewNative.UI.Widgets.NavigationItem,
+        LiveViewNative.UI.Widgets.Dialog,
+        LiveViewNative.UI.Widgets.DialogAction,
+        LiveViewNative.UI.Widgets.BottomSheet,
+        LiveViewNative.UI.Widgets.Snackbar,
+        LiveViewNative.UI.Widgets.Tooltip
       ]
 
   """
@@ -268,6 +292,11 @@ defmodule LiveViewNative.UI.Widgets do
       Tab,
       BottomNavigationBar,
       Drawer,
-      NavigationItem
+      NavigationItem,
+      Dialog,
+      DialogAction,
+      BottomSheet,
+      Snackbar,
+      Tooltip
     ]
 end

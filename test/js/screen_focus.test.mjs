@@ -472,13 +472,16 @@ describe("prefersReducedMotion", () => {
 })
 
 describe("Hooks", () => {
-  test("exports LvnHotkeys and LvnScreen (and LvnEnvironment since R-093, LvnTabs and LvnDrawer since R-030)", () => {
+  test("exports LvnHotkeys and LvnScreen (and LvnEnvironment since R-093, LvnTabs and LvnDrawer since R-030, LvnDialog, LvnSnackbar and LvnTooltip since R-031)", () => {
     assert.deepEqual(Object.keys(Hooks).sort(), [
+      "LvnDialog",
       "LvnDrawer",
       "LvnEnvironment",
       "LvnHotkeys",
       "LvnScreen",
-      "LvnTabs"
+      "LvnSnackbar",
+      "LvnTabs",
+      "LvnTooltip"
     ])
     assert.equal(Hooks.LvnScreen, LvnScreen)
     assert.equal(typeof Hooks.LvnHotkeys.mounted, "function")

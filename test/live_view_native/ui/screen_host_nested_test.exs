@@ -337,10 +337,13 @@ defmodule LiveViewNative.UI.ScreenHostNestedTest do
 
       # The window-level LvnHotkeys handler, plus the two element-level
       # handlers of the app structure hooks LvnTabs and LvnDrawer
-      # (docs/adr/R-030.md, D8). Nested managers add none.
-      assert length(String.split(js, ~s[addEventListener("keydown"])) - 1 == 3
+      # (docs/adr/R-030.md, D8), plus the Escape handler of the overlay hook
+      # LvnSnackbar (docs/adr/R-031.md, D8; LvnDialog uses `cancel` and
+      # LvnTooltip registers through its listener list). Nested managers
+      # add none.
+      assert length(String.split(js, ~s[addEventListener("keydown"])) - 1 == 4
       assert length(String.split(js, ~s[window.addEventListener("keydown"])) - 1 == 1
-      assert length(String.split(js, ~s[this.el.addEventListener("keydown"])) - 1 == 2
+      assert length(String.split(js, ~s[this.el.addEventListener("keydown"])) - 1 == 3
     end
 
     test "the moduledocs describe nested managers" do

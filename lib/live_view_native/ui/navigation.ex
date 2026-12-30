@@ -618,7 +618,8 @@ defmodule LiveViewNative.UI.Navigation do
   # `:unknown_opener` for an `:opener` that is not the id of a widget with
   # role `:button` that declares `:on_press`.
   @spec __opener_errors__(Widget.t(), WidgetDef.structure_context()) :: [WidgetDef.error()]
-  def __opener_errors__(%Widget{props: %{opener: opener}}, ctx) when is_binary(opener) do
+  def __opener_errors__(%Widget{type: type, props: %{opener: opener}}, ctx)
+      when is_binary(opener) do
     found = find_path(ctx.root, opener, [])
 
     ok? =
@@ -642,7 +643,8 @@ defmodule LiveViewNative.UI.Navigation do
           :props,
           :unknown_opener,
           :opener,
-          "a Drawer's :opener must be the id of the button that opens it, but " <>
+          "#{article(type)} #{type}'s :opener must be the id of the button that opens it, " <>
+            "but " <>
             if(found,
               do: "#{inspect(opener)} is not a button with on_press",
               else: "no widget has the id #{inspect(opener)}"
