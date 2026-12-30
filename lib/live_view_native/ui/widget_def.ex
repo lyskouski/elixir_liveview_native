@@ -175,20 +175,51 @@ defmodule LiveViewNative.UI.WidgetDef do
     * `:state` - a keyword list from a state key to its source. State keys
       are `:disabled`, `:checked`, `:selected`, `:expanded`, `:pressed`,
       `:busy`, `:invalid`, `:required` and `:readonly`, each at most once.
+    * `:hidden` - `{:prop, name}` naming a `:boolean` prop. When that prop
+      is `true` on a node, the node and its subtree are hidden, as if the
+      kind were decorative (see "Per-instance hidden" below).
 
   ### Sources
 
   | Option | Allowed source | Prop type |
   |---|---|---|
-  | `:name` | `{:prop, name}` or `:children` | `:string` |
+  | `:name` | `{:prop, name}`, `:children` or `:text_content` | `:string` |
   | `:value` | `{:prop, name}` | `:string`, `:integer`, `:float` or `:number` |
   | `state: [key: ...]` | `{:prop, name}` | `:boolean` |
   | `state: [checked: ...]` | `{:prop, name}` | `:boolean`, or for `role: :checkbox` only `{:one_of, values}` where `values` holds exactly `true`, `false` and `:mixed` |
+  | `:hidden` | `{:prop, name}` | `:boolean` |
 
   `{:prop, name}` must name a prop declared in the same module.
   `:children` means the text of the widget's text children, as for `Text`.
+  `:text_content` means all text in the widget's subtree, in tree order,
+  joined with no separator, as HTML reads a paragraph (used by `RichText`).
   A fixed string such as `name: "Close"` is not allowed, because it could
   not be translated.
+
+  ### Per-instance hidden
+
+  The role of a widget kind is fixed, but whether one instance carries
+  information is the author's choice. An image may be content in one place
+  and decoration in another (WCAG 1.1.1). `hidden: {:prop, name}` names a
+  `:boolean` prop that marks one instance as decorative:
+
+      defmodule MyApp.Widgets.Image do
+        use LiveViewNative.UI.WidgetDef, type: "Image"
+
+        prop :alt, :string
+        prop :decorative, :boolean, default: false
+
+        accessibility role: :image,
+                      name: {:prop, :alt},
+                      hidden: {:prop, :decorative}
+      end
+
+  When the prop is `true` (given, or as its default when absent or `nil`),
+  the node and all its children are hidden from assistive technology, it
+  cannot take focus, and `LiveViewNative.UI.Test.assert_accessible/1` does
+  not ask for its name. `hidden?/2` decides this for one node. The
+  `:hidden` key is in the accessibility map only when it is declared. It
+  cannot be combined with `:decorative`.
 
   ### Rules per role
 
@@ -216,7 +247,9 @@ defmodule LiveViewNative.UI.WidgetDef do
     * a state key is unknown or repeated, or its source is not
       `{:prop, name}`;
     * `{:prop, name}` names a prop that is not declared, or whose type does
-      not fit the option.
+      not fit the option;
+    * `:hidden` is not `{:prop, name}`, or names a prop that is not
+      declared or is not `:boolean`.
 
   Whether a name prop has a non-empty value on a real widget is checked at
   run time, not here.
@@ -290,7 +323,7 @@ defmodule LiveViewNative.UI.WidgetDef do
     :required,
     :readonly
   ]
-  @accessibility_options [:role, :name, :value, :state]
+  @accessibility_options [:role, :name, :value, :state, :hidden]
   @name_prop_types [:string]
   @value_prop_types [:string, :integer, :float, :number]
   @state_prop_types [:boolean]
@@ -391,16 +424,18 @@ defmodule LiveViewNative.UI.WidgetDef do
 
   @typedoc """
   The accessibility declaration of one widget kind, under the
-  `:accessibility` key of `t:definition/0`. All five keys are always present.
-  A decorative widget has `decorative: true`, `role: nil`, `name: nil`,
-  `value: nil` and `state: %{}`.
+  `:accessibility` key of `t:definition/0`. These five keys are always
+  present: `:decorative`, `:role`, `:name`, `:value` and `:state`. `:hidden`
+  is present only when declared. A decorative widget has `decorative: true`,
+  `role: nil`, `name: nil`, `value: nil` and `state: %{}`.
   """
   @type accessibility :: %{
           required(:decorative) => boolean(),
           required(:role) => accessibility_role() | nil,
-          required(:name) => prop_source() | :children | nil,
+          required(:name) => prop_source() | :children | :text_content | nil,
           required(:value) => prop_source() | nil,
-          required(:state) => %{optional(state_key()) => prop_source()}
+          required(:state) => %{optional(state_key()) => prop_source()},
+          optional(:hidden) => prop_source()
         }
 
   @typedoc "The machine-readable cause of a prop or type error."
@@ -442,6 +477,44 @@ defmodule LiveViewNative.UI.WidgetDef do
   """
   @spec name_required_roles() :: [accessibility_role()]
   def name_required_roles, do: @name_required_roles
+
+  @doc """
+  Returns whether `widget` is hidden from assistive technology by its own
+  definition.
+
+  That is `true` when the definition is decorative, or when it declares
+  `hidden: {:prop, name}` and the widget's value for that prop is `true`.
+  An absent or `nil` value uses the prop's default. Ancestors are not
+  looked at; callers that walk a tree combine the results.
+
+      iex> alias LiveViewNative.UI.{Widget, WidgetDef}
+      iex> alias LiveViewNative.UI.Widgets.Image
+      iex> WidgetDef.hidden?(Image.__widget_def__(), Widget.new("Image", decorative: true))
+      true
+      iex> WidgetDef.hidden?(Image.__widget_def__(), Widget.new("Image", alt: "Logo"))
+      false
+  """
+  @spec hidden?(definition(), Widget.t()) :: boolean()
+  def hidden?(%{accessibility: %{decorative: true}}, _widget), do: true
+
+  def hidden?(%{accessibility: %{hidden: {:prop, prop}}} = definition, %Widget{props: props}) do
+    value =
+      case props do
+        %{^prop => value} when not is_nil(value) -> value
+        _ -> prop_default(definition, prop)
+      end
+
+    value == true
+  end
+
+  def hidden?(_definition, _widget), do: false
+
+  defp prop_default(%{props: specs}, prop) do
+    case Enum.find(specs, &(&1.name == prop)) do
+      %{has_default: true, default: default} -> default
+      _ -> nil
+    end
+  end
 
   @doc """
   Makes the calling module a widget definition for one widget type.
@@ -801,6 +874,14 @@ defmodule LiveViewNative.UI.WidgetDef do
           &(&1 in @value_prop_types)
         )
 
+        check_prop_source!(
+          module,
+          props,
+          ":hidden",
+          Map.get(accessibility, :hidden),
+          &(&1 in @state_prop_types)
+        )
+
         tri_state? = accessibility.role in @tri_state_checked_roles
 
         for {key, source} <- Enum.sort(accessibility.state) do
@@ -851,11 +932,22 @@ defmodule LiveViewNative.UI.WidgetDef do
     value = Keyword.get(opts, :value)
     state = check_state!(module, Keyword.get(opts, :state, []))
 
-    unless is_nil(name) or name == :children or prop_source?(name) do
+    unless is_nil(name) or name in [:children, :text_content] or prop_source?(name) do
       accessibility_error!(
         module,
-        ":name must be {:prop, prop_name} naming a :string prop, or :children " <>
-          "for the text of the widget's text children, got: #{inspect(name)}"
+        ":name must be {:prop, prop_name} naming a :string prop, :children " <>
+          "for the text of the widget's text children, or :text_content for " <>
+          "all text in the widget's subtree, got: #{inspect(name)}"
+      )
+    end
+
+    hidden = Keyword.get(opts, :hidden)
+
+    if Keyword.has_key?(opts, :hidden) and not prop_source?(hidden) do
+      accessibility_error!(
+        module,
+        ":hidden must be {:prop, prop_name} naming a :boolean prop that marks " <>
+          "one instance as decorative, got: #{inspect(hidden)}"
       )
     end
 
@@ -907,7 +999,11 @@ defmodule LiveViewNative.UI.WidgetDef do
       )
     end
 
-    %{decorative: false, role: role, name: name, value: value, state: state}
+    accessibility = %{decorative: false, role: role, name: name, value: value, state: state}
+
+    if Keyword.has_key?(opts, :hidden),
+      do: Map.put(accessibility, :hidden, hidden),
+      else: accessibility
   end
 
   defp check_role!(module, opts) do
@@ -997,6 +1093,8 @@ defmodule LiveViewNative.UI.WidgetDef do
     do:
       "state :checked needs a :boolean prop, or for role :checkbox a " <>
         "{:one_of, [true, false, :mixed]} prop"
+
+  defp expected_types(":hidden"), do: ":hidden needs a :boolean prop"
 
   defp expected_types(label), do: "#{label} needs a :boolean prop"
 

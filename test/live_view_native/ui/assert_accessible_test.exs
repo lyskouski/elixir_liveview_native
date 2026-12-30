@@ -630,4 +630,76 @@ defmodule LiveViewNative.UI.AssertAccessibleTest do
       assert_raise ExUnit.AssertionError, fn -> assert_accessible(s) end
     end
   end
+
+  # Text and media (docs/adr/R-024.md). `TestRenderer.render/2` checks only
+  # props, not the HTML renderer's `:missing_alt` rule, so a tree with an
+  # unnamed image can be built here.
+  describe "text and media (R-024)" do
+    test "no problem for a decorative Image or Icon without a name (1.1.1)" do
+      s =
+        state(
+          column([
+            Widget.new("Image", id: "bg", asset: "bg.png", decorative: true),
+            Widget.new("Icon", id: "star", name: "star", decorative: true)
+          ])
+        )
+
+      assert accessibility_problems(s) == []
+      assert assert_accessible(s) === s
+    end
+
+    test ":missing_name for an Image or Icon without a name that is not decorative (4.1.2)" do
+      s =
+        state(
+          column([
+            Widget.new("Image", id: "logo", asset: "logo.png"),
+            Widget.new("Icon", id: "close", name: "close", label: " ")
+          ])
+        )
+
+      assert [
+               %{reason: :missing_name, id: "logo", type: "Image"},
+               %{reason: :missing_name, id: "close", type: "Icon"}
+             ] = accessibility_problems(s)
+
+      assert_raise ExUnit.AssertionError, fn -> assert_accessible(s) end
+    end
+
+    test "no problem for a named Image and Icon" do
+      s =
+        state(
+          column([
+            Widget.new("Image", id: "logo", asset: "logo.png", alt: "Logo"),
+            Widget.new("Icon", id: "close", name: "close", label: "Close")
+          ])
+        )
+
+      assert accessibility_problems(s) == []
+    end
+
+    test ":adjacent_text for a RichText with two text nodes next to each other (1.3.1)" do
+      s = state(Widget.new("RichText", [id: "p"], ["Hello ", "world"]))
+
+      assert [%{reason: :adjacent_text, id: "p", type: "RichText"}] = accessibility_problems(s)
+    end
+
+    test "no problem for a RichText of text and Spans; its name is all of its text" do
+      tree =
+        Widget.new("RichText", [id: "p"], [
+          "Hello ",
+          Widget.new("Span", [weight: :bold], ["bold"]),
+          " world"
+        ])
+
+      s = state(tree)
+      assert accessibility_problems(s) == []
+      assert_widget(s, id: "p", role: :text, name: "Hello bold world")
+    end
+
+    test "styled Text keeps role :text and its name" do
+      s = state(Widget.new("Text", [id: "h", style: :headline, weight: :bold], ["Title"]))
+      assert accessibility_problems(s) == []
+      assert_widget(s, id: "h", role: :text, name: "Title")
+    end
+  end
 end

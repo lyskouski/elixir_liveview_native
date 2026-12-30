@@ -1229,4 +1229,95 @@ defmodule LiveViewNative.UI.WidgetDefTest do
       end
     end
   end
+
+  describe "per-instance hidden and :text_content (docs/adr/R-024.md)" do
+    test "hidden: {:prop, name} naming a :boolean prop compiles and is in the map" do
+      module =
+        compile_widget("HiddenOk", """
+        prop :alt, :string
+        prop :decorative, :boolean, default: false
+        accessibility role: :image, name: {:prop, :alt}, hidden: {:prop, :decorative}
+        """)
+
+      assert module.__widget_def__().accessibility.hidden == {:prop, :decorative}
+    end
+
+    test "a widget without hidden: has no :hidden key" do
+      refute Map.has_key?(Button.__widget_def__().accessibility, :hidden)
+    end
+
+    test "hidden: naming an undeclared prop raises and names the module" do
+      {module, message} =
+        compile_error("HiddenUndeclared", """
+        prop :alt, :string
+        accessibility role: :image, name: {:prop, :alt}, hidden: {:prop, :decorative}
+        """)
+
+      assert message =~ module
+      assert message =~ ":hidden uses prop :decorative, which is not declared"
+    end
+
+    test "hidden: naming a prop that is not :boolean raises and names the module" do
+      {module, message} =
+        compile_error("HiddenString", """
+        prop :alt, :string
+        prop :decorative, :string
+        accessibility role: :image, name: {:prop, :alt}, hidden: {:prop, :decorative}
+        """)
+
+      assert message =~ module
+      assert message =~ ":hidden needs a :boolean prop"
+    end
+
+    test "hidden: that is not {:prop, name} raises" do
+      {module, message} =
+        compile_error("HiddenTrue", """
+        prop :alt, :string
+        accessibility role: :image, name: {:prop, :alt}, hidden: true
+        """)
+
+      assert message =~ module
+      assert message =~ ":hidden must be {:prop, prop_name}"
+    end
+
+    test "hidden: cannot be combined with :decorative" do
+      {module, message} =
+        compile_error("HiddenDecorative", """
+        prop :decorative, :boolean
+        accessibility [:decorative, {:hidden, {:prop, :decorative}}]
+        """)
+
+      assert message =~ module
+      assert message =~ "`:decorative` cannot be combined with other options"
+    end
+
+    test "name: :text_content compiles" do
+      module =
+        compile_widget("TextContent", "accessibility role: :text, name: :text_content")
+
+      assert module.__widget_def__().accessibility.name == :text_content
+    end
+
+    test "hidden?/2 reads the prop, its default, and decorative kinds" do
+      alias LiveViewNative.UI.Widgets.{Image, Spacer, Text}
+
+      image = Image.__widget_def__()
+      assert WidgetDef.hidden?(image, Widget.new("Image", decorative: true))
+      refute WidgetDef.hidden?(image, Widget.new("Image", decorative: false))
+      refute WidgetDef.hidden?(image, Widget.new("Image", []))
+      assert WidgetDef.hidden?(Spacer.__widget_def__(), Widget.new("Spacer", []))
+      refute WidgetDef.hidden?(Text.__widget_def__(), Widget.new("Text", []))
+
+      hidden_by_default =
+        compile_widget("HiddenDefault", """
+        prop :decorative, :boolean, default: true
+        accessibility role: :generic, hidden: {:prop, :decorative}
+        """)
+
+      definition = hidden_by_default.__widget_def__()
+      assert WidgetDef.hidden?(definition, Widget.new("Button", []))
+      assert WidgetDef.hidden?(definition, Widget.new("Button", decorative: nil))
+      refute WidgetDef.hidden?(definition, Widget.new("Button", decorative: false))
+    end
+  end
 end

@@ -46,12 +46,21 @@ defmodule LiveViewNative.UI.Widgets do
       layout of an `Adaptive`, with its conditions.
     * `LiveViewNative.UI.Widgets.SafeArea` (`"SafeArea"`): one child padded
       clear of the notch and system bars.
+    * `LiveViewNative.UI.Widgets.RichText` (`"RichText"`): one paragraph
+      built from runs of text.
+    * `LiveViewNative.UI.Widgets.Span` (`"Span"`): one run of text inside a
+      `RichText`, bold, italic or monospace.
+    * `LiveViewNative.UI.Widgets.Image` (`"Image"`): a picture from the
+      app's static files or an `http(s)` URL, with a text alternative or
+      marked decorative.
+    * `LiveViewNative.UI.Widgets.Icon` (`"Icon"`): one glyph of the bundled
+      icon set, `LiveViewNative.UI.Icons`.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
-  renderer that accepts definitions. Later widget items (R-024 to R-034)
+  renderer that accepts definitions. Later widget items (R-025 to R-034)
   extend `core/0` and the renderers' mappings. See `docs/adr/R-007.md`,
   `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
-  `docs/adr/R-023.md` and `docs/adr/R-093.md`.
+  `docs/adr/R-023.md`, `docs/adr/R-093.md` and `docs/adr/R-024.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
@@ -65,14 +74,18 @@ defmodule LiveViewNative.UI.Widgets do
     Expanded,
     Flexible,
     GridView,
+    Icon,
+    Image,
     ListView,
     Padding,
     Positioned,
+    RichText,
     Row,
     SafeArea,
     ScrollView,
     SizedBox,
     Spacer,
+    Span,
     Stack,
     Text,
     Wrap
@@ -105,7 +118,11 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.GridView,
         LiveViewNative.UI.Widgets.Adaptive,
         LiveViewNative.UI.Widgets.AdaptiveLayout,
-        LiveViewNative.UI.Widgets.SafeArea
+        LiveViewNative.UI.Widgets.SafeArea,
+        LiveViewNative.UI.Widgets.RichText,
+        LiveViewNative.UI.Widgets.Span,
+        LiveViewNative.UI.Widgets.Image,
+        LiveViewNative.UI.Widgets.Icon
       ]
 
   """
@@ -132,6 +149,10 @@ defmodule LiveViewNative.UI.Widgets do
       GridView,
       Adaptive,
       AdaptiveLayout,
-      SafeArea
+      SafeArea,
+      RichText,
+      Span,
+      Image,
+      Icon
     ]
 end

@@ -24,7 +24,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   |---|---|---|
   | `Column` | `<div class="lvn-column">…children…</div>` | `spacing: n` → `style="--lvn-spacing:<n/16>rem"` |
   | `Row` | `<div class="lvn-row">…children…</div>` | `spacing: n` → `style="--lvn-spacing:<n/16>rem"` |
-  | `Text` | `<span class="lvn-text">…children…</span>` | `font_size: n` → `style="font-size:<n/16>rem"` |
+  | `Text` | `<span class="lvn-text">…children…</span>` | `font_size: n` → `style="font-size:<n/16>rem"`; `style` other than `:body` → class `lvn-text--<style>`; `weight` `:medium` or `:bold` → class `lvn-text--<weight>`; `italic: true` → class `lvn-text--italic`; `align: a` → class `lvn-text--align-<a>`; classes in this order |
   | `Button` | `<button class="lvn-button lvn-button--<variant>" type="button">label</button>` | `disabled: true` → `disabled`; `width: n` → `style="width:<n/16>rem"`; `action: "id"` with an effective `:web` hotkey → `aria-keyshortcuts="<aria>"` and `label<kbd class="lvn-hotkey" aria-hidden="true"><hint></kbd>` |
 
   | `Container` | `<div class="lvn-container">…child…</div>` | `color: c` → class `lvn-container--<c>`; `padding`, `padding_x`, `padding_y`, `margin`, `margin_x`, `margin_y`, `width`, `height`, `border`, `radius` → `style="--lvn-<prop with _ as ->:<n/16>rem;…"`, in this order, only when set |
@@ -44,6 +44,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `Adaptive` | `<div id="<id>" class="lvn-adaptive" data-lvn-width="<compact\\|medium\\|expanded>" data-lvn-input="<touch\\|pointer>">…chosen layout only…</div>` | the width class and input of the `environment:` option; layouts that are not chosen are not rendered at all |
   | `AdaptiveLayout` | `<div class="lvn-adaptive-layout">…child…</div>` | none (`min_width` and `input` only choose the layout) |
   | `SafeArea` | `<div class="lvn-safe-area">…child…</div>` | each of `top`, `right`, `bottom`, `left` set to `false` → class `lvn-safe-area--no-<edge>`, in this order; `minimum: n` above `0` → `style="--lvn-safe-minimum:<n/16>rem"` |
+  | `RichText` | `<p class="lvn-rich-text">…children…</p>` | `style` and `align` → the same classes as on `Text` |
+  | `Span` | `<span class="lvn-span">…text…</span>` | `weight` and `italic` → the same classes as on `Text`; `monospace: true` → class `lvn-span--monospace` |
+  | `Image` | `<img class="lvn-image lvn-image--<fit>" src="<src>" alt="<alt>">` | `fit` with `_` replaced by `-`; `asset: p` → `src="/<p>"`; `url: u` → `src="<u>"`; `decorative: true` → `alt=""`; `width`, `height` → `--lvn-width`, `--lvn-height` in `style` |
+  | `Icon` | `<svg class="lvn-icon" viewBox="0 0 24 24" focusable="false" role="img" aria-label="<label>" style="--lvn-icon-size:<n/16>rem">…glyph…</svg>` | `decorative: true` → `aria-hidden="true"` instead of `role` and `aria-label`; `size: n` → `--lvn-icon-size`; the glyph is `LiveViewNative.UI.Icons.svg(name)` |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-hotkey`,
@@ -67,8 +71,16 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-list-view__select`, `lvn-grid-view`, `lvn-grid-view--columns`,
   `lvn-grid-view--extent`, `lvn-grid-view__item`, `lvn-adaptive`,
   `lvn-adaptive-layout`, `lvn-safe-area`, `lvn-safe-area--no-top`,
-  `lvn-safe-area--no-right`, `lvn-safe-area--no-bottom` and
-  `lvn-safe-area--no-left`.
+  `lvn-safe-area--no-right`, `lvn-safe-area--no-bottom`,
+  `lvn-safe-area--no-left`, `lvn-text--display`, `lvn-text--headline`,
+  `lvn-text--title`, `lvn-text--label`, `lvn-text--caption`,
+  `lvn-text--medium`, `lvn-text--bold`, `lvn-text--italic`,
+  `lvn-text--align-start`, `lvn-text--align-center`,
+  `lvn-text--align-end`, `lvn-text--align-justify`, `lvn-rich-text`,
+  `lvn-span`, `lvn-span--monospace`, `lvn-image`, `lvn-image--contain`,
+  `lvn-image--cover`, `lvn-image--fill`, `lvn-image--none`,
+  `lvn-image--scale-down` and `lvn-icon`. Body text has no style class of
+  its own: `.lvn-text` and `.lvn-rich-text` carry the `:body` size.
 
   Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
   `--lvn-padding-y`, `--lvn-margin`, `--lvn-margin-x`, `--lvn-margin-y`,
@@ -78,10 +90,14 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `--lvn-flex`), `--lvn-max-extent` and `--lvn-safe-minimum`, plus the
   color token `--lvn-color-surface`. `ScrollView` and `ListView` reuse
   `--lvn-height` and `--lvn-spacing`; `GridView` reuses `--lvn-spacing` and
-  `--lvn-run-spacing`. The stylesheet's `--lvn-base-text`,
+  `--lvn-run-spacing`. `--lvn-icon-size` sizes an `Icon`; `Image` reuses
+  `--lvn-width` and `--lvn-height`. The type scale is
+  `--lvn-text-<style>-size` and `--lvn-text-<style>-line-height` for each
+  `style`, on `:root`. The stylesheet's `--lvn-base-text`,
   `--lvn-base-focus` and `--lvn-safe-inset-top|right|bottom|left` are
   internal. See `docs/adr/R-020.md`, `docs/adr/R-021.md`,
-  `docs/adr/R-022.md`, `docs/adr/R-023.md` and `docs/adr/R-093.md`.
+  `docs/adr/R-022.md`, `docs/adr/R-023.md`, `docs/adr/R-093.md` and
+  `docs/adr/R-024.md`.
 
   ### Screen transitions
 
@@ -108,7 +124,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   rule under `.lvn-app`, and so turns all of them off with
   `prefers-reduced-motion: reduce`.
 
-    * **Attributes** come in a fixed order, `id`, `class`, `type`, `role`,
+    * **Attributes** come in a fixed order, `id`, `class`, `src`, `alt`,
+      `viewBox`, `focusable`, `type`, `role`,
       `aria-label`, `tabindex`, `value`, `disabled`, `aria-hidden`,
       `style`, `data-lvn-width`, `data-lvn-input`, `aria-keyshortcuts`,
       `phx-update`, `phx-click`,
@@ -120,7 +137,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * **Text nodes** are emitted exactly as given, untrimmed. No whitespace
       is added between tags.
     * **Escaping:** every text node and attribute value goes through
-      `Phoenix.HTML.Engine.html_escape/1`.
+      `Phoenix.HTML.Engine.html_escape/1`. The one exception is an
+      `Icon`'s glyph, trusted markup read from `priv/icons/` at compile
+      time by `LiveViewNative.UI.Icons`.
     * **Sizes:** integer props are CSS pixels at the default text size and
       are written as `n / 16` `rem`, with at most 4 decimals and no trailing
       zeros (`16` → `1rem`, `20` → `1.25rem`, `8` → `0.5rem`), so they follow
@@ -204,7 +223,20 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       stream item is `:adaptive_in_stream_item`, both after
       `:events_in_stream_item`; and the structure rules of
       `LiveViewNative.UI.Adaptive.resolve/2`, checked once every other
-      rule passes.
+      rule passes. `docs/adr/R-024.md` adds, right after
+      `:invalid_grid_layout`: a `Span` must be a direct child of a
+      `RichText` (`:not_in_rich_text`, with `field: :type`) and holds only
+      text (`:children_not_allowed`); a `RichText` holds only `Span`s and
+      text (`:invalid_rich_text_child`, with `field: :children`, once per
+      bad child); an `Image` sets exactly one of a relative `asset` (not
+      absolute, no `..`, no `\\`, no scheme) and an `http` or `https`
+      `url` with a host (`:invalid_image_source`, with `field: :props`); a
+      non-decorative `Image` or `Icon` needs a non-blank `alt` or `label`
+      (`:missing_alt`) and a decorative one must not have one
+      (`:conflicting_alt`), both with `field: :props` and the `prop`. An
+      `Image` or `Icon` has no children (`:children_not_allowed`), its
+      `width` and `height` must be `0` or more and an `Icon`'s `size` `1`
+      or more (`:out_of_range`).
 
   The styles for these classes are in
   `priv/static/live_view_native_ui.css`; `stylesheet_path/0` returns its
@@ -228,8 +260,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     * **(c) Accessibility.** Each widget maps to the native HTML element for
       its declared role (`docs/adr/R-059.md`, "Web"), so the browser exposes
       role, name and state with no ARIA, except the `role` and
-      `aria-label` of `ScrollView`, `ListView` and `GridView`. See
-      "Accessibility" below.
+      `aria-label` of `ScrollView`, `ListView`, `GridView` and a labelled
+      `Icon`, and the `aria-hidden` of `Spacer` and a decorative `Icon`.
+      See "Accessibility" below.
     * **(d) Errors.** The state is a plain struct. On `{:error, _}` the
       caller keeps its old state, whose `html/1` is unchanged.
 
@@ -251,8 +284,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       and the stack layout widgets `Stack`, `Positioned` and `Wrap`, are
       `<div>` with no role of their own, so their children are read as
       without them. No `role` and no `aria-label` attribute is emitted,
-      with exactly three exceptions (`docs/adr/R-022.md`,
-      `docs/adr/R-023.md`): `ListView` is
+      with exactly four exceptions (`docs/adr/R-022.md`,
+      `docs/adr/R-023.md`, `docs/adr/R-024.md`): a labelled `Icon` is an
+      inline `<svg role="img" aria-label="<label>">`, because an `<svg>`
+      has no native text alternative; `ListView` is
       `<ul role="list" aria-label="<label>">` with one `<li>` per item, so
       screen readers announce its name and item count; `role="list"` is
       kept on purpose, because with `list-style: none` Safari and
@@ -270,9 +305,25 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       selectable item is a native `<button>` named by its text; no
       `aria-selected` is emitted, because selecting is a one-off action,
       not a state the list keeps.
-    * **Decorative widgets (1.1.1, 1.3.1).** `Spacer` is the only
-      decorative widget and gets `aria-hidden="true"`. It can have no
-      children, so `aria-hidden` never hides content.
+    * **Decorative widgets (1.1.1, 1.3.1).** `Spacer` always, and `Image`
+      and `Icon` when `decorative: true`. A `Spacer` and a decorative
+      `Icon` get `aria-hidden="true"`; a decorative `Image` gets the native
+      `alt=""` and no ARIA. None of them can have children, so they never
+      hide content.
+    * **Text and media (1.1.1, 1.3.1, 4.1.2; `docs/adr/R-024.md`).**
+      `Text`, `RichText` and `Span` are `<span>` and `<p>` with no `role`
+      or `aria-*`, so screen readers read the paragraph as one run of
+      text; bold, italic and monospace are visual only and every word
+      stays in the text. A labelled `Image` is an `<img>` with its native
+      `alt`. Every `Image` and `Icon` is either named or explicitly
+      decorative: a missing name is `:missing_alt`, and a decorative one
+      with a name is `:conflicting_alt`, so the two never disagree. None
+      of the four is focusable or emits `tabindex` or `phx-*`, and every
+      icon `<svg>` has `focusable="false"`. Text takes its color only
+      from `--lvn-color-text`, icons draw with `currentColor`, sizes are
+      in `rem`, line heights are unitless, long words wrap and nothing is
+      clipped (1.4.3, 1.4.4, 1.4.10, 1.4.11, 1.4.12). `style: :headline`
+      is visual only and is not a heading.
     * **Box colors (1.4.3, 1.4.11, 1.4.1).** A `Container`'s `color` is one
       of three tokens. Each sets the background and redefines
       `--lvn-color-text` and `--lvn-color-focus` for everything inside, so
@@ -403,7 +454,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @behaviour LiveViewNative.UI.Renderer
 
-  alias LiveViewNative.UI.{Adaptive, Diff, Environment, Transition, Widget, WidgetDef, Widgets}
+  alias LiveViewNative.UI.{
+    Adaptive,
+    Diff,
+    Environment,
+    Icons,
+    Transition,
+    Widget,
+    WidgetDef,
+    Widgets
+  }
+
   alias LiveViewNative.UI.Action.Keymap
   alias LiveViewNative.UI.Transition.{FadeTransition, SlideTransition, SwapTransition}
 
@@ -436,8 +497,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         }
 
   @typedoc """
-  Returned for a `Button` or a `Spacer` that has children, and for a
-  `ListView` with `stream` set that has children.
+  Returned for a `Button`, `Spacer`, `Image` or `Icon` that has children,
+  for a `Span` with a widget child, and for a `ListView` with `stream` set
+  that has children.
   """
   @type children_error :: %{
           path: Widget.path(),
@@ -464,7 +526,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   offset or size or `Wrap` spacing, for a negative `ScrollView` or
   `ListView` `height` or `ListView` `spacing`, and for a `GridView`
   `columns` or `max_item_extent` below `1` or a negative `spacing` or
-  `run_spacing`.
+  `run_spacing`, a negative `SafeArea` `minimum`, a negative `Image`
+  `width` or `height`, and an `Icon` `size` below `1`.
   """
   @type range_error :: %{
           path: Widget.path(),
@@ -580,9 +643,61 @@ defmodule LiveViewNative.UI.HTMLRenderer do
           message: String.t()
         }
 
+  @typedoc """
+  Returned for a `Span` that is the root or whose parent is not a
+  `RichText` (`docs/adr/R-024.md`).
+  """
+  @type not_in_rich_text_error :: %{
+          path: Widget.path(),
+          field: :type,
+          reason: :not_in_rich_text,
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned once for each child of a `RichText` that is neither a `Span`
+  nor text. The path is the `RichText`'s.
+  """
+  @type invalid_rich_text_child_error :: %{
+          path: Widget.path(),
+          field: :children,
+          reason: :invalid_rich_text_child,
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for an `Image` that sets both or neither of `asset` and `url`,
+  an `asset` that is blank, absolute, holds `..` or `\\` or has a scheme,
+  or a `url` that is not `http` or `https` with a host. The message never
+  includes the source.
+  """
+  @type invalid_image_source_error :: %{
+          path: Widget.path(),
+          field: :props,
+          reason: :invalid_image_source,
+          message: String.t()
+        }
+
+  @typedoc """
+  Returned for an `Image` (`prop: :alt`) or `Icon` (`prop: :label`) that is
+  not decorative and has no non-blank name (`:missing_alt`), or that is
+  decorative and has one (`:conflicting_alt`).
+  """
+  @type alt_error :: %{
+          path: Widget.path(),
+          field: :props,
+          reason: :missing_alt | :conflicting_alt,
+          prop: :alt | :label,
+          message: String.t()
+        }
+
   @typedoc "A `render/2` error."
   @type render_error ::
-          Widget.error()
+          not_in_rich_text_error()
+          | invalid_rich_text_child_error()
+          | invalid_image_source_error()
+          | alt_error()
+          | Widget.error()
           | WidgetDef.error()
           | Adaptive.error()
           | adaptive_in_stream_item_error()
@@ -645,8 +760,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     "ScrollView" => [height: 0],
     "ListView" => [spacing: 0, height: 0],
     "GridView" => [columns: 1, max_item_extent: 1, spacing: 0, run_spacing: 0],
-    "SafeArea" => [minimum: 0]
+    "SafeArea" => [minimum: 0],
+    "Image" => [width: 0, height: 0],
+    "Icon" => [size: 1]
   }
+
+  # Text and media (docs/adr/R-024.md, D5). The name prop and the noun of
+  # the two widgets whose instances are either named or decorative.
+  @media_name_props %{"Image" => {:alt, "an Image"}, "Icon" => {:label, "an Icon"}}
+  @url_schemes ["http", "https"]
 
   # Scrolling lists (docs/adr/R-022.md). The context of a node while its
   # errors are collected: the parent's type, whether it is an item of a
@@ -751,6 +873,22 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `Adaptive` or `AdaptiveLayout` inside a stream item. `:duplicate_action`
   is checked per layout: the same `action` may be named once in each
   layout of one `Adaptive`.
+
+  Text and media (`docs/adr/R-024.md`) add, right after
+  `:invalid_grid_layout`: `%{path: path, field: :type, reason:
+  :not_in_rich_text, message: message}` for a `Span` that is not a direct
+  child of a `RichText`, then `:children_not_allowed` for a `Span` with a
+  widget child; `%{path: path, field: :children, reason:
+  :invalid_rich_text_child, message: message}` once per child of a
+  `RichText` that is neither a `Span` nor text; `%{path: path, field:
+  :props, reason: :invalid_image_source, message: message}` for an `Image`
+  source that is not exactly one relative `asset` or `http(s)` `url`; then
+  `%{path: path, field: :props, reason: :missing_alt | :conflicting_alt,
+  prop: :alt | :label, message: message}` for an `Image` or `Icon` that is
+  neither named nor decorative, or both. The layout checks add
+  `:out_of_range` for a negative `Image` `width` or `height` and an `Icon`
+  `size` below `1`, and `:children_not_allowed` for an `Image` or `Icon`
+  with any child.
 
   Raises `ArgumentError` for any other `opts`: another key, a repeated key,
   a value that is not a keyword list, a `keymap` that is neither `nil`
@@ -1022,7 +1160,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # the `Button` checks, `:blank_label` of a `ScrollView`, `ListView` or
   # `GridView`, the
   # `action` checks, `:missing_id`, the layout checks,
-  # `:invalid_grid_layout`, `:nested_interactive`, `:events_in_stream_item`,
+  # `:invalid_grid_layout`, the rich text checks, the image and icon checks,
+  # `:nested_interactive`, `:events_in_stream_item`, the adaptive checks,
   # then the children.
   defp node_errors(%Widget{} = widget, path, {acc, seen}, keymap, ctx) do
     acc = button_errors(widget, path, acc)
@@ -1031,6 +1170,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     acc = id_errors(widget, path, ctx, acc)
     acc = box_errors(widget, path, ctx.parent, acc)
     acc = grid_errors(widget, path, acc)
+    acc = rich_text_errors(widget, path, ctx, acc)
+    acc = media_errors(widget, path, acc)
     acc = item_errors(widget, path, ctx, acc)
     acc = adaptive_errors(widget, path, ctx, acc)
     child_ctx = child_ctx(widget, ctx)
@@ -1371,6 +1512,178 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp grid_errors(_widget, _path, acc), do: acc
 
+  # The rich text errors of one node (docs/adr/R-024.md, D5), prepended to
+  # `acc`: for a `Span`, `:not_in_rich_text` and then one
+  # `:children_not_allowed` when it has any widget child; for a `RichText`,
+  # one `:invalid_rich_text_child` per child that is neither a `Span` nor
+  # text.
+  defp rich_text_errors(%Widget{type: "Span", children: children}, path, ctx, acc) do
+    acc =
+      if ctx.parent == "RichText" do
+        acc
+      else
+        error = %{
+          path: path,
+          field: :type,
+          reason: :not_in_rich_text,
+          message:
+            "a Span is one run of text inside a RichText, but it is #{where(ctx.parent)}; " <>
+              "place it directly in a RichText"
+        }
+
+        [error | acc]
+      end
+
+    if Enum.any?(children, &is_struct(&1, Widget)) do
+      error = %{
+        path: path,
+        field: :children,
+        reason: :children_not_allowed,
+        message: "a Span holds only text; move the widget out of the Span"
+      }
+
+      [error | acc]
+    else
+      acc
+    end
+  end
+
+  defp rich_text_errors(%Widget{type: "RichText", children: children}, path, _ctx, acc) do
+    children
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn
+      {%Widget{type: "Span"}, _i}, acc ->
+        acc
+
+      {%Widget{type: type}, i}, acc ->
+        error = %{
+          path: path,
+          field: :children,
+          reason: :invalid_rich_text_child,
+          message:
+            "child #{i} of a RichText is a #{type}; a RichText holds only Span widgets " <>
+              "and text"
+        }
+
+        [error | acc]
+
+      {_text, _i}, acc ->
+        acc
+    end)
+  end
+
+  defp rich_text_errors(_widget, _path, _ctx, acc), do: acc
+
+  # The errors of an `Image` or `Icon` (docs/adr/R-024.md, D5), prepended to
+  # `acc`: `:invalid_image_source` (`Image` only), then `:missing_alt` or
+  # `:conflicting_alt`. Messages never include the rejected source.
+  defp media_errors(%Widget{type: type, props: props}, path, acc)
+       when is_map_key(@media_name_props, type) do
+    acc =
+      case type == "Image" && image_source_problem(props) do
+        problem when is_binary(problem) ->
+          error = %{
+            path: path,
+            field: :props,
+            reason: :invalid_image_source,
+            message:
+              "an Image shows either a relative :asset path from the app's static files " <>
+                "or an http(s) :url, but #{problem}"
+          }
+
+          [error | acc]
+
+        _valid ->
+          acc
+      end
+
+    {prop, noun} = Map.fetch!(@media_name_props, type)
+    blank? = blank?(props[prop])
+
+    cond do
+      props.decorative and not blank? ->
+        error = %{
+          path: path,
+          field: :props,
+          reason: :conflicting_alt,
+          prop: prop,
+          message:
+            "a decorative #{String.replace_prefix(noun, "an ", "")} is hidden from screen " <>
+              "readers, so its #{inspect(prop)} would never be read; remove #{inspect(prop)} " <>
+              "or set decorative: false"
+        }
+
+        [error | acc]
+
+      not props.decorative and blank? ->
+        error = %{
+          path: path,
+          field: :props,
+          reason: :missing_alt,
+          prop: prop,
+          message:
+            "#{noun} needs #{inspect(prop)}, the text a screen reader reads instead of it; " <>
+              "set #{inspect(prop)}, or set decorative: true when it adds no information"
+        }
+
+        [error | acc]
+
+      true ->
+        acc
+    end
+  end
+
+  defp media_errors(_widget, _path, acc), do: acc
+
+  defp blank?(nil), do: true
+  defp blank?(text) when is_binary(text), do: String.trim(text) == ""
+
+  # Why the `Image` source is invalid, or `nil` when it is valid. A blank
+  # string counts as set, so it fails the asset or URL rule.
+  defp image_source_problem(props) do
+    case {props[:asset], props[:url]} do
+      {nil, nil} -> "neither is set; set one of them"
+      {asset, nil} -> asset_problem(asset)
+      {nil, url} -> url_problem(url)
+      {_asset, _url} -> "both are set; remove one of them"
+    end
+  end
+
+  defp asset_problem(asset) do
+    cond do
+      String.trim(asset) == "" ->
+        ":asset is blank; give a path such as \"images/logo.png\""
+
+      String.starts_with?(asset, ["/", "\\"]) ->
+        ":asset is absolute; give a path relative to the static root"
+
+      String.contains?(asset, "\\") ->
+        ":asset contains a backslash; use / between folders"
+
+      String.contains?(asset, "..") ->
+        ":asset contains \"..\"; give a path inside the static root"
+
+      Regex.match?(~r/^[A-Za-z][A-Za-z0-9+.\-]*:/, asset) ->
+        ":asset has a URL scheme; use :url for a network image"
+
+      true ->
+        nil
+    end
+  end
+
+  defp url_problem(url) do
+    case URI.new(url) do
+      {:ok, %URI{scheme: scheme, host: host}}
+      when is_binary(scheme) and is_binary(host) and host != "" ->
+        if String.downcase(scheme) in @url_schemes,
+          do: nil,
+          else: ":url must use http or https"
+
+      _invalid ->
+        ":url must be an absolute http or https URL with a host"
+    end
+  end
+
   defp where(nil), do: "the root"
   defp where(parent), do: "inside a #{parent}"
 
@@ -1396,6 +1709,23 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       message:
         "a Spacer is empty space and is hidden from screen readers, so it cannot hold " <>
           "content; move the children out of the Spacer"
+    }
+
+    [error | acc]
+  end
+
+  # An `<img>` is a void element and an icon's content is its glyph, so
+  # children would be dropped silently (docs/adr/R-024.md, D5).
+  defp child_count_errors(type, [_ | _], path, acc) when type in ["Image", "Icon"] do
+    noun = if type == "Image", do: "an Image", else: "an Icon"
+
+    error = %{
+      path: path,
+      field: :children,
+      reason: :children_not_allowed,
+      message:
+        "#{noun} has no children; its text alternative is a prop, so move the children " <>
+          "out of it"
     }
 
     [error | acc]
@@ -1642,8 +1972,56 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     container("div", widget, "lvn-row", style("--lvn-spacing", widget.props[:spacing]), keymap)
   end
 
-  defp render_node(%Widget{type: "Text"} = widget, keymap) do
-    container("span", widget, "lvn-text", style("font-size", widget.props[:font_size]), keymap)
+  defp render_node(%Widget{type: "Text", props: props} = widget, keymap) do
+    container(
+      "span",
+      widget,
+      text_class("lvn-text", props),
+      style("font-size", props[:font_size]),
+      keymap
+    )
+  end
+
+  # Text and media (docs/adr/R-024.md, D6).
+  defp render_node(%Widget{type: "RichText", props: props} = widget, keymap) do
+    container("p", widget, text_class("lvn-rich-text", props), nil, keymap)
+  end
+
+  defp render_node(%Widget{type: "Span", props: props} = widget, keymap) do
+    container("span", widget, text_class("lvn-span", props), nil, keymap)
+  end
+
+  defp render_node(%Widget{type: "Image", props: props} = widget, _keymap) do
+    src = if props[:asset], do: "/" <> props.asset, else: props.url
+
+    attrs = [
+      id: widget.id,
+      class: "lvn-image lvn-image--#{css_name(props.fit)}",
+      src: src,
+      alt: if(props.decorative, do: "", else: props.alt),
+      style: join_style(size_pairs(props, [:width, :height]))
+    ]
+
+    ["<img", attrs(attrs), ">"]
+  end
+
+  defp render_node(%Widget{type: "Icon", props: props} = widget, _keymap) do
+    {role, label, hidden} =
+      if props.decorative, do: {nil, nil, "true"}, else: {"img", props.label, nil}
+
+    attrs = [
+      id: widget.id,
+      class: "lvn-icon",
+      viewBox: "0 0 24 24",
+      focusable: "false",
+      role: role,
+      "aria-label": label,
+      "aria-hidden": hidden,
+      style: "--lvn-icon-size:#{__rem__(props.size)}rem"
+    ]
+
+    # Trusted markup read from priv/icons at compile time, not escaped.
+    ["<svg", attrs(attrs), ">", Icons.svg(props.name), "</svg>"]
   end
 
   defp render_node(%Widget{type: "Button", props: props} = widget, keymap) do
@@ -1907,6 +2285,22 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp flex_pairs(props), do: [{"--lvn-flex", Integer.to_string(props.flex)}]
 
   defp css_name(atom), do: atom |> Atom.to_string() |> String.replace("_", "-")
+
+  # The class of a `Text`, `RichText` or `Span`: the base class, then the
+  # style (not for `:body`), the weight (not for `:regular`), italic, the
+  # alignment and monospace, each only when it applies to the widget.
+  defp text_class(base, props) do
+    [
+      base,
+      if(props[:style] not in [nil, :body], do: "lvn-text--#{props[:style]}"),
+      if(props[:weight] in [:medium, :bold], do: "lvn-text--#{props[:weight]}"),
+      if(props[:italic] == true, do: "lvn-text--italic"),
+      if(props[:align], do: "lvn-text--align-#{props[:align]}"),
+      if(props[:monospace] == true, do: "lvn-span--monospace")
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" ")
+  end
 
   # `{aria_keyshortcuts, hint_iodata}` for a `Button`'s `action`, or
   # `{nil, []}` when there is no effective `:web` hotkey. Both values come

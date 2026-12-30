@@ -163,7 +163,7 @@ defmodule LiveViewNative.UI.Widgets.ScrollingListTest do
 
     test "come right after Wrap in core/0, in the order ScrollView, ListView" do
       core = Widgets.core()
-      assert length(core) == 21
+      assert length(core) == 25
       assert Enum.slice(core, 14, 3) == [Widgets.Wrap | @modules]
     end
 

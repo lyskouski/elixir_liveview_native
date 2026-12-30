@@ -21,6 +21,14 @@ defmodule LiveViewNative.UI.TestWidgets do
     @moduledoc false
     use LiveViewNative.UI.WidgetDef, type: "Text"
     prop(:font_size, :integer)
+
+    prop(:style, {:one_of, [:display, :headline, :title, :body, :label, :caption]},
+      default: :body
+    )
+
+    prop(:weight, {:one_of, [:regular, :medium, :bold]}, default: :regular)
+    prop(:italic, :boolean, default: false)
+    prop(:align, {:one_of, [:start, :center, :end, :justify]})
     accessibility(role: :text, name: :children)
   end
 

@@ -97,8 +97,10 @@ defmodule LiveViewNative.UI.Test do
     * a **control** is a widget node that binds at least one event, or
       whose role is interactive: `:button`, `:link`, `:checkbox`, `:radio`,
       `:switch`, `:slider`, `:textbox`, `:combobox`, `:tab` or `:menuitem`;
-    * a node is **hidden** when its definition is decorative or an
-      ancestor's definition is;
+    * a node is **hidden** when its definition is decorative, its
+      `hidden:` prop is `true` (for example an `Image` with
+      `decorative: true`, see `LiveViewNative.UI.WidgetDef.hidden?/2`), or
+      an ancestor is hidden;
     * role, name and state come from
       `LiveViewNative.UI.TestRenderer.accessibility/1`, with prop defaults
       applied, so they match `assert_widget/2`.
@@ -110,7 +112,7 @@ defmodule LiveViewNative.UI.Test do
   |---|---|---|
   | `:missing_role` | 1.3.1, 4.1.2 | no definition covers the node's type, or the node binds an event that the keyboard-operable table does not list for its role, and its role is not interactive (for example `:text` or `:generic`) |
   | `:missing_name` | 4.1.2 | the node is not hidden, its role is in `LiveViewNative.UI.WidgetDef.name_required_roles/0`, or is `:list` or `:group` and its definition declares a name source, and its name is `nil` or blank after `String.trim/1` |
-  | `:adjacent_text` | 1.3.1, 2.5.3 | the node is not hidden, takes its name from `:children`, and has two text children next to each other |
+  | `:adjacent_text` | 1.3.1, 2.5.3 | the node is not hidden, takes its name from `:children` or `:text_content`, and has two text children next to each other |
   | `:unreachable` | 2.1.1, 2.4.3 | the node is a control, is hidden (so `LiveViewNative.UI.TestRenderer.focus/2` returns `{:error, :not_focusable}`) and is not disabled |
   | `:pointer_only` | 2.1.1, 2.5.1 | one problem per bound event that no keyboard can trigger for the node's role (table below) |
   | `:hotkey_conflict` | 2.1.4, 2.1.1 | see "Hotkeys" below; checked only when there is a keymap |
@@ -910,7 +912,7 @@ defmodule LiveViewNative.UI.Test do
   # Pre-order walk; problems are accumulated in reverse.
   defp walk(%Widget{} = node, path, hidden?, index, defs, acc) do
     definition = Map.get(index, node.type)
-    hidden? = hidden? or decorative?(definition)
+    hidden? = hidden? or (definition != nil and WidgetDef.hidden?(definition, node))
     acc = Enum.reverse(node_problems(node, path, definition, hidden?, defs), acc)
 
     node.children
@@ -957,7 +959,7 @@ defmodule LiveViewNative.UI.Test do
 
     adjacent_text =
       with false <- hidden?,
-           :children <- definition.accessibility.name,
+           true <- definition.accessibility.name in [:children, :text_content],
            [first, second] <- adjacent_texts(node.children) do
         [
           problem(
@@ -985,15 +987,39 @@ defmodule LiveViewNative.UI.Test do
   # Role, name and state of one node from `TestRenderer.accessibility/1`,
   # on a state that holds only this node and its text children. Unlike the
   # full snapshot it gives the declared role and state of a node inside a
-  # decorative widget.
+  # decorative widget. A `:text_content` name is read from the node's whole
+  # subtree, which this copy does not hold, so it is computed here the same
+  # way: every descendant text in pre-order, joined with no separator.
   defp node_info(node, defs) do
     texts = Enum.filter(node.children, &is_binary/1)
 
     [info] =
       TestRenderer.accessibility(%TestRenderer{tree: %{node | children: texts}, defs: defs})
 
-    info
+    case {info, definition_name(node, defs)} do
+      {%{hidden: false}, :text_content} -> %{info | name: text_content(node)}
+      _other -> info
+    end
   end
+
+  defp definition_name(%Widget{type: type}, defs) do
+    Enum.find_value(defs, fn module ->
+      definition = module.__widget_def__()
+      if definition.type == type, do: definition.accessibility.name
+    end)
+  end
+
+  defp text_content(node) do
+    case node |> collect_texts([]) |> Enum.reverse() do
+      [] -> nil
+      texts -> Enum.join(texts)
+    end
+  end
+
+  defp collect_texts(text, acc) when is_binary(text), do: [text | acc]
+
+  defp collect_texts(%Widget{children: children}, acc),
+    do: Enum.reduce(children, acc, &collect_texts/2)
 
   defp name_checked?(definition, role) do
     role in WidgetDef.name_required_roles() or
@@ -1045,6 +1071,9 @@ defmodule LiveViewNative.UI.Test do
 
   defp name_text(%{accessibility: %{name: :children}}, _role),
     do: "add text children; they are the accessible name"
+
+  defp name_text(%{accessibility: %{name: :text_content}}, _role),
+    do: "add text; it is the accessible name"
 
   defp name_text(_definition, role),
     do: "declare an accessible name; role #{inspect(role)} requires one"

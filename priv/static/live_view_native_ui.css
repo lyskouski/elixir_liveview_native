@@ -22,6 +22,22 @@
    */
   --lvn-base-text: var(--lvn-color-text);
   --lvn-base-focus: var(--lvn-color-focus);
+  /*
+   * The type scale (docs/adr/R-024.md): a size in rem and a unitless line
+   * height for each Text style. Themes (R-029) may redefine them anywhere.
+   */
+  --lvn-text-display-size: 2.25rem;
+  --lvn-text-display-line-height: 1.2;
+  --lvn-text-headline-size: 1.75rem;
+  --lvn-text-headline-line-height: 1.25;
+  --lvn-text-title-size: 1.375rem;
+  --lvn-text-title-line-height: 1.3;
+  --lvn-text-body-size: 1rem;
+  --lvn-text-body-line-height: 1.5;
+  --lvn-text-label-size: 0.875rem;
+  --lvn-text-label-line-height: 1.4;
+  --lvn-text-caption-size: 0.75rem;
+  --lvn-text-caption-line-height: 1.4;
 }
 
 .lvn-column {
@@ -39,6 +55,9 @@
 
 .lvn-text {
   color: var(--lvn-color-text);
+  font-size: var(--lvn-text-body-size);
+  line-height: var(--lvn-text-body-line-height);
+  overflow-wrap: anywhere;
 }
 
 .lvn-button {
@@ -627,6 +646,130 @@
 
 .lvn-safe-area:not(.lvn-safe-area--no-left) > * {
   --lvn-safe-inset-left: 0px;
+}
+
+/*
+ * Text and media (R-024, docs/adr/R-024.md). Text takes its color only from
+ * --lvn-color-text or by inheritance, with no opacity. Sizes are rem, line
+ * heights unitless, and no rule clips or truncates text. Body text has no
+ * class of its own: .lvn-text and .lvn-rich-text carry the body size.
+ */
+.lvn-rich-text {
+  margin: 0;
+  color: var(--lvn-color-text);
+  font-size: var(--lvn-text-body-size);
+  line-height: var(--lvn-text-body-line-height);
+  overflow-wrap: anywhere;
+}
+
+.lvn-text--display {
+  font-size: var(--lvn-text-display-size);
+  line-height: var(--lvn-text-display-line-height);
+}
+
+.lvn-text--headline {
+  font-size: var(--lvn-text-headline-size);
+  line-height: var(--lvn-text-headline-line-height);
+}
+
+.lvn-text--title {
+  font-size: var(--lvn-text-title-size);
+  line-height: var(--lvn-text-title-line-height);
+}
+
+.lvn-text--label {
+  font-size: var(--lvn-text-label-size);
+  line-height: var(--lvn-text-label-line-height);
+}
+
+.lvn-text--caption {
+  font-size: var(--lvn-text-caption-size);
+  line-height: var(--lvn-text-caption-line-height);
+}
+
+.lvn-text--medium {
+  font-weight: 500;
+}
+
+.lvn-text--bold {
+  font-weight: 700;
+}
+
+.lvn-text--italic {
+  font-style: italic;
+}
+
+/* text-align needs a block box; inside a Column or Row the span is one already. */
+.lvn-text--align-start {
+  display: block;
+  text-align: start;
+}
+
+.lvn-text--align-center {
+  display: block;
+  text-align: center;
+}
+
+.lvn-text--align-end {
+  display: block;
+  text-align: end;
+}
+
+.lvn-text--align-justify {
+  display: block;
+  text-align: justify;
+}
+
+.lvn-span--monospace {
+  font-family: ui-monospace, monospace;
+}
+
+/*
+ * The resets stop --lvn-width and --lvn-height of an enclosing SizedBox or
+ * Container from leaking in; the element's own inline style still wins.
+ */
+.lvn-image {
+  --lvn-width: initial;
+  --lvn-height: initial;
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  width: var(--lvn-width, auto);
+  height: var(--lvn-height, auto);
+}
+
+.lvn-image--contain {
+  object-fit: contain;
+}
+
+.lvn-image--cover {
+  object-fit: cover;
+}
+
+.lvn-image--fill {
+  object-fit: fill;
+}
+
+.lvn-image--none {
+  object-fit: none;
+}
+
+.lvn-image--scale-down {
+  object-fit: scale-down;
+}
+
+/* Lucide glyphs are outlines, so they are stroked with the text color. */
+.lvn-icon {
+  --lvn-icon-size: initial;
+  width: var(--lvn-icon-size, 1.5rem);
+  height: var(--lvn-icon-size, 1.5rem);
+  flex-shrink: 0;
+  vertical-align: middle;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /*

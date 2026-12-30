@@ -36,7 +36,7 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
   defp html!(tree), do: tree |> render!() |> HTMLRenderer.html()
 
   describe "core widgets" do
-    test "core/0 returns the twenty-one definitions in order" do
+    test "core/0 returns the twenty-five definitions in order" do
       assert Widgets.core() == [
                Widgets.Column,
                Widgets.Row,
@@ -58,7 +58,11 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.GridView,
                Widgets.Adaptive,
                Widgets.AdaptiveLayout,
-               Widgets.SafeArea
+               Widgets.SafeArea,
+               Widgets.RichText,
+               Widgets.Span,
+               Widgets.Image,
+               Widgets.Icon
              ]
     end
 
@@ -2898,7 +2902,8 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
       end
 
       assert moduledoc =~ "| `GridView` |"
-      assert moduledoc =~ "three exceptions"
+      # R-024 adds the labelled `Icon` as a fourth exception.
+      assert moduledoc =~ "four exceptions"
     end
   end
 

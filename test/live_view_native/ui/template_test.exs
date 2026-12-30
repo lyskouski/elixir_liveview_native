@@ -17,6 +17,9 @@ defmodule LiveViewNative.UI.TemplateTest do
 
   @widgets TestWidgets.all()
 
+  # The defaults validation fills in on every `Text` (docs/adr/R-024.md).
+  @text_defaults [style: :body, weight: :regular, italic: false]
+
   defp convert(template), do: Template.to_widget(template, widgets: @widgets)
 
   defp markup(rendered), do: rendered |> Phoenix.HTML.Safe.to_iodata() |> IO.iodata_to_binary()
@@ -136,10 +139,10 @@ defmodule LiveViewNative.UI.TemplateTest do
       expected =
         Widget.new("Column", [], [
           Widget.new("Row", [spacing: 2], [
-            Widget.new("Text", [], ["A"]),
+            Widget.new("Text", @text_defaults, ["A"]),
             Widget.new("Button", [label: "Go", disabled: false, variant: :filled], [])
           ]),
-          Widget.new("Text", [], ["B"])
+          Widget.new("Text", @text_defaults, ["B"])
         ])
 
       assert convert(rendered) == {:ok, expected}
@@ -449,8 +452,11 @@ defmodule LiveViewNative.UI.TemplateTest do
 
       expected =
         Widget.new("Column", [], [
-          Widget.new("Row", [], [Widget.new("Text", [], ["a"]), Widget.new("Text", [], ["b"])]),
-          Widget.new("Row", [], [Widget.new("Text", [], ["c"])])
+          Widget.new("Row", [], [
+            Widget.new("Text", @text_defaults, ["a"]),
+            Widget.new("Text", @text_defaults, ["b"])
+          ]),
+          Widget.new("Row", [], [Widget.new("Text", @text_defaults, ["c"])])
         ])
 
       assert tree == expected
@@ -522,8 +528,8 @@ defmodule LiveViewNative.UI.TemplateTest do
 
       expected =
         Widget.new("Column", [], [
-          Widget.new("Row", [spacing: 4], [Widget.new("Text", [], ["One"])]),
-          Widget.new("Row", [spacing: 4], [Widget.new("Text", [], ["Two"])])
+          Widget.new("Row", [spacing: 4], [Widget.new("Text", @text_defaults, ["One"])]),
+          Widget.new("Row", [spacing: 4], [Widget.new("Text", @text_defaults, ["Two"])])
         ])
 
       assert tree == expected
