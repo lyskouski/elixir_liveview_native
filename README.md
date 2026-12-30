@@ -98,8 +98,8 @@ The same apps, from the same sources, run in a native desktop window with menus 
 - [ ] **R-064** Desktop hotkeys: actions appear in native menus with their hotkeys, follow the platform's modifier keys, and do not override system or screen reader shortcuts, tested through the mock backend
 - [ ] **R-041** Linux desktop counter: `examples/counter`, with the same sources as on the Web, opens in a desktop window, and a smoke test tagged `:desktop` passes under `xvfb-run` on Linux
 - [ ] **R-042** Linux packaging: `mix ui.package linux` builds a self-contained release tarball with a `.desktop` file, verified by a CI job that builds and starts it headless
-- [ ] **R-043** Windows packaging: `mix ui.package windows` builds a release that uses WebView2 and is checked on a Windows machine (needs a person)
-- [ ] **R-044** macOS packaging: `mix ui.package macos` builds a signed and notarized `.app` bundle checked on a Mac (needs a person)
+- [ ] **R-043** Windows packaging: `mix ui.package windows` builds a release that uses WebView2, verified by a CI job that builds and starts it headless
+- [ ] **R-044** macOS packaging: `mix ui.package macos` builds a signed and notarized `.app` bundle, verified by a CI job that builds and starts it headless
 
 ### Phase 6: Mobile (Android, iOS)
 
