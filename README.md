@@ -88,7 +88,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-032** Display widgets: `Card`, `ListTile`, `Divider`, `Chip`, `Badge`, `Avatar`, `LinearProgress` and `CircularProgress`, with HTML renderer tests
 - [ ] **R-033** Implicit animations: `AnimatedContainer`, `AnimatedOpacity` and `AnimatedSwitcher` with duration and curve props, rendered as CSS transitions and checked by tests
 - [ ] **R-034** Gestures: `GestureDetector` with tap, double tap, long press and swipe events delivered through a LiveView JS hook, with server-side event tests
 - [ ] **R-035** Accessibility audit of the library: a test runs `assert_accessible/1` on every widget in every state and checks theme color contrast against WCAG 2.1 AA, all gaps found are fixed, and `docs/accessibility.md` lists how each criterion is met
