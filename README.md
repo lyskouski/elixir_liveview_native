@@ -88,7 +88,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-029** Theming: a `Theme` with color, typography and spacing tokens, light and dark variants, and inheritance down the tree, emitted as CSS variables by the HTML renderer, with tests
 - [ ] **R-030** App structure widgets: `Scaffold`, `AppBar`, `BottomNavigationBar`, `Drawer` and `TabBar` that drive a ScreenManager, with navigation tests
 - [ ] **R-031** Overlays: `Dialog`, `BottomSheet`, `Snackbar` and `Tooltip` opened and closed from server code, with tests for open, dismiss and result events
 - [ ] **R-032** Display widgets: `Card`, `ListTile`, `Divider`, `Chip`, `Badge`, `Avatar`, `LinearProgress` and `CircularProgress`, with HTML renderer tests

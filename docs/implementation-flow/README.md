@@ -27,6 +27,7 @@
 - [R-026: `TextField`, `Checkbox`, `Switch` and `Radio` input widgets with event tests](R-026.md)
 - [R-027: `Slider`, `Dropdown` and `DatePicker` choice inputs with event tests](R-027.md)
 - [R-028: `Form` with changeset field errors, an error summary and a blocked submit while invalid](R-028.md)
+- [R-029: `Theme` tokens with light and dark variants, subtree overrides and CSS variable output](R-029.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
 - [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)
