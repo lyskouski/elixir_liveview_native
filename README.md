@@ -88,7 +88,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-030** App structure widgets: `Scaffold`, `AppBar`, `BottomNavigationBar`, `Drawer` and `TabBar` that drive a ScreenManager, with navigation tests
 - [ ] **R-031** Overlays: `Dialog`, `BottomSheet`, `Snackbar` and `Tooltip` opened and closed from server code, with tests for open, dismiss and result events
 - [ ] **R-032** Display widgets: `Card`, `ListTile`, `Divider`, `Chip`, `Badge`, `Avatar`, `LinearProgress` and `CircularProgress`, with HTML renderer tests
 - [ ] **R-033** Implicit animations: `AnimatedContainer`, `AnimatedOpacity` and `AnimatedSwitcher` with duration and curve props, rendered as CSS transitions and checked by tests
@@ -254,7 +253,7 @@ To let `SafeArea` see a phone's notch and system bars, add `viewport-fit=cover` 
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 ```
 
-Register the browser hooks in `assets/js/app.js`. They handle hotkeys, move the focus when screens switch, and report the window size so that a layout can adapt. Add the import, and add `hooks` to the existing `LiveSocket` options:
+Register the browser hooks in `assets/js/app.js`. They handle hotkeys, move the focus when screens switch, add arrow key navigation to tabs and focus handling to the drawer, and report the window size so that a layout can adapt. Add the import, and add `hooks` to the existing `LiveSocket` options:
 
 ```javascript
 import {Hooks as LvnUiHooks} from "../../deps/live_view_native/priv/static/live_view_native_ui.js"
@@ -324,6 +323,7 @@ Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one"
 | Buttons | `Button`, `ElevatedButton`, `TextButton`, `OutlinedButton`, `IconButton`, `FloatingActionButton` |
 | Inputs | `TextField`, `Checkbox`, `Switch`, `Radio`, `Slider`, `Dropdown` with `DropdownItem`, `DatePicker` |
 | Forms | `Form`, which shows field errors and blocks submitting while they remain |
+| App structure | `Scaffold`, `AppBar`, `TabBar` with `Tab`, `BottomNavigationBar` and `Drawer` with `NavigationItem`, which switch screens of a `ScreenManager` |
 
 ### Next steps
 
