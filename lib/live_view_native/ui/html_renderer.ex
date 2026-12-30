@@ -229,9 +229,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       text (`:children_not_allowed`); a `RichText` holds only `Span`s and
       text (`:invalid_rich_text_child`, with `field: :children`, once per
       bad child); an `Image` sets exactly one of a relative `asset` (not
-      absolute, no `..`, no `\\`, no scheme) and an `http` or `https`
-      `url` with a host (`:invalid_image_source`, with `field: :props`); a
-      non-decorative `Image` or `Icon` needs a non-blank `alt` or `label`
+      absolute, no `..`, no `\\`, no control character, no scheme) and an
+      `http` or `https` `url` with a host (`:invalid_image_source`, with
+      `field: :props`); a non-decorative `Image` or `Icon` needs a non-blank `alt` or `label`
       (`:missing_alt`) and a decorative one must not have one
       (`:conflicting_alt`), both with `field: :props` and the `prop`. An
       `Image` or `Icon` has no children (`:children_not_allowed`), its
@@ -667,7 +667,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   @typedoc """
   Returned for an `Image` that sets both or neither of `asset` and `url`,
-  an `asset` that is blank, absolute, holds `..` or `\\` or has a scheme,
+  an `asset` that is blank, absolute, holds `..`, `\\` or a control
+  character, or has a scheme,
   or a `url` that is not `http` or `https` with a host. The message never
   includes the source.
   """
@@ -1653,6 +1654,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     cond do
       String.trim(asset) == "" ->
         ":asset is blank; give a path such as \"images/logo.png\""
+
+      # Browsers drop tabs and newlines from URLs, so "\n/host/x.png" would
+      # become the external "//host/x.png" after the renderer adds "/".
+      Regex.match?(~r/[\x00-\x1F\x7F]/, asset) ->
+        ":asset contains a control character; give a plain relative path"
 
       String.starts_with?(asset, ["/", "\\"]) ->
         ":asset is absolute; give a path relative to the static root"

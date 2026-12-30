@@ -21,9 +21,9 @@ defmodule LiveViewNative.UI.Widgets.Image do
       the height follows the aspect ratio.
 
   Exactly one of `:asset` and `:url` must be set. `:asset` must be
-  relative, without `..` and without a scheme; `:url` must be `http` or
-  `https` with a host. Anything else, including `javascript:`, `data:` and
-  `file:`, is `:invalid_image_source`. An `Image` has no children.
+  relative, without `..`, `\\`, control characters or a scheme; `:url`
+  must be `http` or `https` with a host. Anything else, including
+  `javascript:`, `data:` and `file:`, is `:invalid_image_source`. An `Image` has no children.
 
   `LiveViewNative.UI.HTMLRenderer` renders it as
   `<img class="lvn-image lvn-image--<fit>" src="<src>" alt="<alt>">`, where
