@@ -144,12 +144,18 @@
   padding-inline: 1.25em;
 }
 
+/*
+ * The dashed border of a disabled text or icon button is
+ * `--lvn-color-border` on the page, and on-primary inside a :primary
+ * container (through `--lvn-button-quiet`), where `--lvn-color-border` on
+ * the primary fill would be only about 1.4:1 and the cue would vanish.
+ */
 .lvn-button--text:disabled {
-  border-color: var(--lvn-color-border);
+  border-color: var(--lvn-button-quiet, var(--lvn-color-border));
 }
 
 .lvn-button--icon:disabled {
-  border-color: var(--lvn-color-border);
+  border-color: var(--lvn-button-quiet, var(--lvn-color-border));
 }
 
 .lvn-button--elevated:disabled {

@@ -1180,9 +1180,12 @@ defmodule LiveViewNative.UI.StylesheetTest do
 
     test "disabled text and icon buttons get a visible dashed border, not color alone (1.4.1)",
          %{css: css} do
+      # `--lvn-color-border` on the page; on-primary inside a :primary box,
+      # where `--lvn-button-quiet` is set, so the dashes stay visible there.
+      dashes = {"border-color", "var(--lvn-button-quiet, var(--lvn-color-border))"}
+
       for selector <- [".lvn-button--text:disabled", ".lvn-button--icon:disabled"] do
-        assert {"border-color", "var(--lvn-color-border)"} in declarations(rule(css, selector)),
-               selector
+        assert dashes in declarations(rule(css, selector)), selector
       end
 
       # Disabled filled kinds drop the fill and the shadow, so the dashes show.
@@ -1197,6 +1200,8 @@ defmodule LiveViewNative.UI.StylesheetTest do
 
       c = Contrast.colors(css)
       assert Contrast.ratio(c["--lvn-color-border"], c["--lvn-color-background"]) >= 3.0
+      assert Contrast.ratio(c["--lvn-color-border"], c["--lvn-color-surface"]) >= 3.0
+      assert Contrast.ratio(c["--lvn-color-on-primary"], c["--lvn-color-primary"]) >= 3.0
       assert Contrast.ratio(c["--lvn-color-text"], c["--lvn-color-background"]) >= 4.5
     end
 
