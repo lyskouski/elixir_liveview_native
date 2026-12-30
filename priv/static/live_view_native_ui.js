@@ -1384,10 +1384,17 @@ export function gestureRecognizer(el, clock, hook) {
     },
     pointerDown(event) {
       if (!event) return
-      // One pointer at a time: a second pointer cancels the sequence.
-      if (state.down !== null || event.isPrimary === false) {
+      // One pointer at a time: a second pointer cancels the sequence. A new
+      // press of the same pointer means its `pointerup` was lost (for
+      // example released outside the window), so the stale sequence is
+      // dropped and this press starts a new one.
+      if (event.isPrimary === false || (state.down !== null && event.pointerId !== state.down.id)) {
         cancel()
         return
+      }
+      if (state.down !== null) {
+        clearLong()
+        state.down = null
       }
       if (typeof event.button === "number" && event.button !== 0) return
       state.watched = true

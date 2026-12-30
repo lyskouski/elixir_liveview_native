@@ -262,6 +262,18 @@ describe("tap", () => {
     env.r.pointerUp(pointer(10, 10, {pointerId: 1}))
     assert.deepEqual(events(env), [])
   })
+
+  test("a lost pointerup does not swallow the next tap of the same pointer", () => {
+    const env = setup({events: ["on_tap", "on_long_press"]})
+    env.r.pointerDown(pointer(10, 10, {pointerId: 1}))
+    // The pointerup never arrives; the same pointer presses again.
+    env.clock.tick(100)
+    env.r.pointerDown(pointer(10, 10, {pointerId: 1}))
+    env.clock.tick(50)
+    env.r.pointerUp(pointer(10, 10, {pointerId: 1}))
+    assert.deepEqual(events(env), ["on_tap"])
+    assert.equal(env.r.pending(), 0, "the stale long press timer is cleared")
+  })
 })
 
 describe("double tap", () => {
