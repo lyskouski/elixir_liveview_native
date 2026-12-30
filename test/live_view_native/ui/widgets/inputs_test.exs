@@ -1016,6 +1016,36 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
       assert_receive {:lvn_event, "terms", ^clicked}
     end
 
+    test "the hotkey message read from the rendered phx-click equals a click (2.1.4)", %{
+      view: view
+    } do
+      # The same steps as `pushFromAttribute/2` in live_view_native_ui.js:
+      # the first `push` command of the input's `phx-click` gives the event
+      # and the payload, plus `lvn_hotkey`. This ties the hook to the markup.
+      %{aria_keyshortcuts: aria} = Keymap.describe(InputsAppLive.default_keymap(), :terms, :web)
+
+      push = fn ->
+        assert [{"input", attrs, _}] = Floki.find(doc(view), "#terms")
+        {"phx-click", click} = List.keyfind(attrs, "phx-click", 0)
+        [["push", %{"event" => event, "value" => value}] | _] = Jason.decode!(click)
+        render_hook(view, event, Map.put(value, "lvn_hotkey", aria))
+      end
+
+      push.()
+      assert_receive {:lvn_event, "terms", %Event{event: :on_change, value: true} = first}
+
+      toggle(view, "terms")
+      assert_receive {:lvn_event, "terms", %Event{value: false}}
+
+      send(view.pid, {:set, :terms, false})
+      toggle(view, "terms")
+      assert_receive {:lvn_event, "terms", ^first}
+
+      send(view.pid, {:set, :terms, true})
+      push.()
+      assert_receive {:lvn_event, "terms", %Event{event: :on_change, value: false}}
+    end
+
     test "an action with enabled: false disables the input and rejects its hotkey", %{view: view} do
       send(view.pid, {:set_enabled, :terms, false})
 

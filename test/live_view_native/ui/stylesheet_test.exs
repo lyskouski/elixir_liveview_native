@@ -1360,6 +1360,20 @@ defmodule LiveViewNative.UI.StylesheetTest do
       # Entered text and placeholder sit on the field's own background fill.
       assert Contrast.ratio(c["--lvn-color-text"], c["--lvn-color-background"]) >= 4.5
       assert Contrast.ratio(c["--lvn-color-border"], c["--lvn-color-background"]) >= 4.5
+
+      # On a surface (or any color container) the field keeps its own
+      # --lvn-color-background fill, because no container redefines that
+      # token, so the placeholder and the entered text never sit on the
+      # surface color itself.
+      for container <- ~w(.lvn-container--background .lvn-container--surface
+                          .lvn-container--primary) do
+        refute Enum.any?(
+                 declarations(rule(css, container)),
+                 &match?({"--lvn-color-background", _}, &1)
+               ),
+               container
+      end
+
       # Labels inside a :primary box.
       assert Contrast.ratio(c["--lvn-color-on-primary"], c["--lvn-color-primary"]) >= 4.5
     end
