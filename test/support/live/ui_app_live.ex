@@ -619,6 +619,50 @@ defmodule LiveViewNativeTest.UI.NestedRoutedHostLive do
   def keymap(assigns), do: assigns.keymap
 end
 
+defmodule LiveViewNativeTest.UI.ShellHostLive do
+  @moduledoc false
+  # Routed at /ui/shell (R-030). Hosts `LiveViewNativeTest.UI.ShellScreens.Shell`,
+  # whose tab "Security" carries the action :security, bound to Alt+2 on
+  # the web. The handle_info clauses change the keymap the way an app
+  # would. See docs/adr/R-030.md.
+  use Phoenix.LiveView
+
+  use LiveViewNative.UI.ScreenHost, screens: [LiveViewNativeTest.UI.ShellScreens.Shell]
+
+  alias LiveViewNative.UI.Action
+  alias LiveViewNative.UI.Action.Keymap
+
+  @impl Phoenix.LiveView
+  def mount(_params, _session, socket), do: {:ok, assign(socket, keymap: default_keymap())}
+
+  @doc false
+  def default_keymap do
+    {:ok, keymap} =
+      Keymap.new([Action.new!(id: :security, label: "Security", hotkeys: %{web: "Alt+2"})])
+
+    keymap
+  end
+
+  @impl LiveViewNative.UI.App
+  def keymap(assigns), do: assigns.keymap
+
+  @impl Phoenix.LiveView
+  def handle_info({:remap, id, hotkey}, socket) do
+    {:ok, keymap} = Keymap.remap(socket.assigns.keymap, id, :web, hotkey)
+    {:noreply, assign(socket, :keymap, keymap)}
+  end
+
+  def handle_info({:disable_hotkey, id}, socket) do
+    {:ok, keymap} = Keymap.disable(socket.assigns.keymap, id, :web)
+    {:noreply, assign(socket, :keymap, keymap)}
+  end
+
+  def handle_info({:set_enabled, id, enabled}, socket) do
+    {:ok, keymap} = Keymap.set_enabled(socket.assigns.keymap, id, enabled)
+    {:noreply, assign(socket, :keymap, keymap)}
+  end
+end
+
 defmodule LiveViewNativeTest.UI.Layouts do
   @moduledoc false
   # A root layout with a <title>, because the shared test router sets none.

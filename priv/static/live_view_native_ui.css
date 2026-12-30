@@ -1570,6 +1570,174 @@
 }
 
 /*
+ * App structure (R-030, docs/adr/R-030.md): Scaffold, AppBar, TabBar,
+ * BottomNavigationBar and Drawer. Colors come only from --lvn-color-*, so a
+ * Theme reaches them and the contrast checked by R-029 holds. Sizes are in
+ * rem and em, bars wrap instead of clipping at 200% text size or 320 CSS
+ * pixels (1.4.4, 1.4.10), and no text container has a fixed height. The
+ * selected tab and the current item are shown by a 3px indicator and bold
+ * text, never by color alone (1.4.1).
+ */
+.lvn-scaffold {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100%;
+  background-color: var(--lvn-color-background);
+  color: var(--lvn-color-text);
+}
+
+.lvn-scaffold__body {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.lvn-scaffold__fab {
+  position: sticky;
+  inset-block-end: 1rem;
+  display: flex;
+  justify-content: flex-end;
+  padding-inline: 1rem;
+  pointer-events: none;
+}
+
+.lvn-scaffold__fab > * {
+  pointer-events: auto;
+}
+
+.lvn-app-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 1rem;
+  background-color: var(--lvn-color-surface);
+  color: var(--lvn-color-text);
+  border-block-end: 1px solid var(--lvn-color-border);
+}
+
+.lvn-app-bar__title {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: var(--lvn-text-title-size);
+  line-height: var(--lvn-text-title-line-height);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.lvn-app-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.lvn-tab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border-block-end: 1px solid var(--lvn-color-border);
+}
+
+.lvn-tab,
+.lvn-nav-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  min-block-size: 2.75rem;
+  min-inline-size: 2.75rem;
+  padding: 0.5em 1em;
+  font: inherit;
+  color: var(--lvn-color-text);
+  background: transparent;
+  border: 0;
+  border-block-end: 3px solid transparent;
+  cursor: pointer;
+}
+
+.lvn-tab__label,
+.lvn-nav-item__label {
+  overflow-wrap: anywhere;
+}
+
+.lvn-tab--selected {
+  font-weight: 700;
+  border-block-end-color: var(--lvn-color-primary);
+}
+
+.lvn-tab:focus-visible,
+.lvn-nav-item:focus-visible,
+.lvn-drawer__close:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: -2px;
+}
+
+.lvn-tab:disabled,
+.lvn-nav-item:disabled {
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+
+.lvn-bottom-nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-around;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  background-color: var(--lvn-color-surface);
+  color: var(--lvn-color-text);
+  border-block-start: 1px solid var(--lvn-color-border);
+}
+
+.lvn-bottom-nav .lvn-nav-item {
+  flex-direction: column;
+  flex: 1 1 5rem;
+}
+
+.lvn-nav-item--current {
+  font-weight: 700;
+  border-block-end-color: var(--lvn-color-primary);
+}
+
+/*
+ * The pill around the icon of the current item. It is outlined, not
+ * filled, because an icon keeps the text color (R-024); the primary
+ * outline reaches 3:1 on the background and the surface (1.4.11).
+ */
+.lvn-nav-item--current .lvn-icon {
+  padding: 0.125em 0.5em;
+  border: 0.1875rem solid var(--lvn-color-primary);
+  border-radius: 1em;
+}
+
+.lvn-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  inline-size: min(20rem, 100%);
+  padding: 0.5rem;
+  background-color: var(--lvn-color-surface);
+  color: var(--lvn-color-text);
+  border-inline-end: 1px solid var(--lvn-color-border);
+}
+
+.lvn-drawer .lvn-nav-item {
+  justify-content: flex-start;
+  text-align: start;
+}
+
+.lvn-drawer__close {
+  align-self: flex-end;
+  min-block-size: 2.75rem;
+  padding: 0.5em 1em;
+  font: inherit;
+  color: var(--lvn-color-text);
+  background: transparent;
+  border: 1px solid var(--lvn-color-border);
+  border-radius: 0.25rem;
+  cursor: pointer;
+}
+
+/*
  * Reduced motion: no animation or transition anywhere in an App. Screen
  * transitions are styled under `.lvn-app`, so this rule turns them off.
  */

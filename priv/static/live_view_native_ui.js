@@ -1,8 +1,9 @@
 // Browser hooks for LiveViewNative.UI.App: web hotkeys (`LvnHotkeys`,
 // docs/adr/R-061.md), focus on screen switches (`LvnScreen`,
 // docs/adr/R-063.md), which also replays screen transitions
-// (docs/adr/R-016.md), and the screen size report for adaptive layouts
-// (`LvnEnvironment`, docs/adr/R-093.md).
+// (docs/adr/R-016.md), the screen size report for adaptive layouts
+// (`LvnEnvironment`, docs/adr/R-093.md), and keyboard support for the app
+// structure widgets (`LvnTabs` and `LvnDrawer`, docs/adr/R-030.md).
 //
 // An ES module with no imports and no dependencies. Register all hooks in
 // your LiveSocket:
@@ -262,21 +263,25 @@ export function handleKeydown(hook, event) {
  * `lvn_hotkey: aria`, or `null` when it can't be read. A `phx-click` that
  * starts with `[` is a LiveView JS command (checkboxes, switches and radios,
  * docs/adr/R-026.md): its first `push` gives the event and the payload. Any
- * other `phx-click` is a button's handler, sent with `on_press`.
+ * other `phx-click` is a handler, sent with the element's
+ * `phx-value-lvn_event` (`on_press` when it has none) and, when the element
+ * has a `value` attribute (a Tab or a NavigationItem, docs/adr/R-030.md),
+ * that `value`.
  */
 export function pushFromAttribute(el, aria) {
   if (!el || typeof el.getAttribute !== "function") return null
   const click = commandAttribute(el)
   if (typeof click !== "string" || click === "") return null
   if (!click.trimStart().startsWith("[")) {
-    return {
-      event: click,
-      payload: {
-        lvn_widget: el.getAttribute("phx-value-lvn_widget"),
-        lvn_event: "on_press",
-        lvn_hotkey: aria
-      }
+    const payload = {
+      lvn_widget: el.getAttribute("phx-value-lvn_widget"),
+      lvn_event: el.getAttribute("phx-value-lvn_event") || "on_press",
+      lvn_hotkey: aria
     }
+    if (typeof el.hasAttribute === "function" && el.hasAttribute("value")) {
+      payload.value = el.getAttribute("value")
+    }
+    return {event: click, payload}
   }
   let commands
   try {
@@ -529,4 +534,181 @@ export const LvnEnvironment = {
   }
 }
 
-export const Hooks = {LvnHotkeys, LvnScreen, LvnEnvironment}
+// LvnTabs (docs/adr/R-030.md, D8): on the `role="tablist"` element of a
+// TabBar. The server writes `tabindex="0"` on every enabled tab, so with JS
+// off each tab is a Tab stop. The hook keeps one Tab stop (the selected tab)
+// and moves focus with the arrow keys, Home and End (WAI-ARIA tabs pattern,
+// manual activation). It never pushes: Enter and Space click the native
+// `<button>`, which selects the tab.
+
+function tabsOf(el) {
+  if (!el || typeof el.querySelectorAll !== "function") return []
+  return Array.from(el.querySelectorAll('[role="tab"]'))
+}
+
+/**
+ * Returns the tab that `key` moves focus to from `current`, or `null` when
+ * the key is not handled or no enabled tab exists. `ArrowRight` and
+ * `ArrowLeft` move to the next and previous enabled tab and wrap; with
+ * `rtl` true the two are swapped. `Home` and `End` go to the first and last
+ * enabled tab. Disabled tabs are skipped.
+ */
+export function tabsKeyTarget(tabs, current, key, rtl) {
+  const enabled = Array.from(tabs || []).filter((t) => !isDisabled(t))
+  if (enabled.length === 0) return null
+  if (key === "Home") return enabled[0]
+  if (key === "End") return enabled[enabled.length - 1]
+  if (key !== "ArrowRight" && key !== "ArrowLeft") return null
+  const forward = (key === "ArrowRight") !== !!rtl
+  const index = enabled.indexOf(current)
+  if (index === -1) return forward ? enabled[0] : enabled[enabled.length - 1]
+  const step = forward ? 1 : -1
+  return enabled[(index + step + enabled.length) % enabled.length]
+}
+
+/**
+ * Gives one enabled tab of the tablist `el` `tabindex="0"` and every other
+ * tab `tabindex="-1"`. The kept tab is `focused` when it is an enabled tab
+ * of `el`, else the focused tab of the document, else the selected enabled
+ * tab, else the first enabled tab. Returns the kept tab, or `null`.
+ */
+export function applyRovingTabindex(el, focused) {
+  const tabs = tabsOf(el)
+  const enabled = tabs.filter((t) => !isDisabled(t))
+  const doc = el && (el.ownerDocument || globalThis.document)
+  const active = focused !== undefined ? focused : doc ? doc.activeElement : null
+  const keep =
+    (enabled.includes(active) && active) ||
+    enabled.find((t) => t.getAttribute("aria-selected") === "true") ||
+    enabled[0] ||
+    null
+  for (const tab of tabs) {
+    if (tab === keep) tab.setAttribute("tabindex", "0")
+    else if (isDisabled(tab)) tab.removeAttribute("tabindex")
+    else tab.setAttribute("tabindex", "-1")
+  }
+  return keep
+}
+
+function isRtl(el) {
+  const win = globalThis.window
+  if (!win || typeof win.getComputedStyle !== "function") return false
+  return win.getComputedStyle(el).direction === "rtl"
+}
+
+/**
+ * Handles one `keydown` on the tablist of `hook` (an object with `el`).
+ * Moves focus and the roving tabindex and calls `preventDefault()` for the
+ * arrow keys, Home and End with no modifier; ignores every other key.
+ * Pushes nothing.
+ */
+export function handleTabsKeydown(hook, event) {
+  if (!event || event.defaultPrevented || event.isComposing) return
+  if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+  const tabs = tabsOf(hook.el)
+  const current = tabs.find((t) => t === event.target) || null
+  if (current === null) return
+  const target = tabsKeyTarget(tabs, current, event.key, isRtl(hook.el))
+  if (target === null) return
+  event.preventDefault()
+  applyRovingTabindex(hook.el, target)
+  target.focus()
+}
+
+export const LvnTabs = {
+  mounted() {
+    this.onKeydown = (event) => handleTabsKeydown(this, event)
+    this.el.addEventListener("keydown", this.onKeydown)
+    applyRovingTabindex(this.el)
+  },
+  updated() {
+    // A server patch writes `tabindex="0"` on every enabled tab again.
+    applyRovingTabindex(this.el)
+  },
+  destroyed() {
+    this.el.removeEventListener("keydown", this.onKeydown)
+  }
+}
+
+// LvnDrawer (docs/adr/R-030.md, D8): on the `<nav class="lvn-drawer">` of an
+// open Drawer. The server renders the drawer only while it is open, so
+// `mounted()` means "opened" and `destroyed()` means "closed". On open it
+// focuses the current item, else the first enabled item. Escape sends the
+// close button's message. On close it puts focus back on the opener named
+// by `data-lvn-opener`, but only when focus was lost. There is no focus
+// trap: Tab and Shift+Tab are never handled.
+
+/**
+ * Returns the item of the drawer `el` to focus when it opens: the enabled
+ * item with `aria-current="page"`, else the first enabled item, else `null`.
+ */
+export function drawerFocusTarget(el) {
+  if (!el || typeof el.querySelectorAll !== "function") return null
+  const items = Array.from(el.querySelectorAll(".lvn-nav-item")).filter((i) => !isDisabled(i))
+  return items.find((i) => i.getAttribute("aria-current") === "page") || items[0] || null
+}
+
+/**
+ * Returns `{event, payload}`, the message of the close button of the drawer
+ * `el` with `lvn_event: "on_close"`, or `null` when it has no `phx-click`.
+ */
+export function drawerCloseMessage(el) {
+  const close =
+    el && typeof el.querySelector === "function" ? el.querySelector(".lvn-drawer__close") : null
+  if (!close) return null
+  const click = close.getAttribute("phx-click")
+  if (typeof click !== "string" || click === "" || click.trimStart().startsWith("[")) return null
+  return {
+    event: click,
+    payload: {lvn_widget: close.getAttribute("phx-value-lvn_widget"), lvn_event: "on_close"}
+  }
+}
+
+/**
+ * Handles one `keydown` inside the drawer of `hook` (an object with `el` and
+ * `pushEvent`). Escape calls `preventDefault()` and pushes the close
+ * message; every other key, Tab included, is left alone.
+ */
+export function handleDrawerKeydown(hook, event) {
+  if (!event || event.defaultPrevented || event.isComposing || event.key !== "Escape") return
+  const message = drawerCloseMessage(hook.el)
+  if (message === null) return
+  event.preventDefault()
+  hook.pushEvent(message.event, message.payload)
+}
+
+/**
+ * Focuses the element with id `openerId` after the drawer closed, when focus
+ * was lost (`activeElement` is missing, `<body>` or no longer in the page)
+ * and the opener exists and is enabled. Returns the focused element, or
+ * `null` when focus was left where it was.
+ */
+export function restoreOpenerFocus(doc, openerId) {
+  if (!doc || !openerId) return null
+  const active = doc.activeElement
+  const lost = !active || active === doc.body || active.isConnected === false
+  if (!lost) return null
+  const opener = doc.getElementById(openerId)
+  if (!opener || typeof opener.focus !== "function" || isDisabled(opener)) return null
+  opener.focus()
+  return opener
+}
+
+export const LvnDrawer = {
+  mounted() {
+    this.opener = this.el.getAttribute("data-lvn-opener")
+    this.onKeydown = (event) => handleDrawerKeydown(this, event)
+    this.el.addEventListener("keydown", this.onKeydown)
+    const target = drawerFocusTarget(this.el)
+    if (target) target.focus()
+  },
+  updated() {
+    this.opener = this.el.getAttribute("data-lvn-opener")
+  },
+  destroyed() {
+    // The element is gone, so its listener goes with it.
+    restoreOpenerFocus(globalThis.document, this.opener)
+  }
+}
+
+export const Hooks = {LvnHotkeys, LvnScreen, LvnEnvironment, LvnTabs, LvnDrawer}

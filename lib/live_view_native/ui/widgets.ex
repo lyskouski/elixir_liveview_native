@@ -87,26 +87,44 @@ defmodule LiveViewNative.UI.Widgets do
       submit while invalid.
     * `LiveViewNative.UI.Widgets.Theme` (`"Theme"`): overrides theme
       tokens or the brightness for its subtree.
+    * `LiveViewNative.UI.Widgets.Scaffold` (`"Scaffold"`): the shell of a
+      page, with slots for an app bar, a drawer, the body, a bottom
+      navigation bar and a floating action button.
+    * `LiveViewNative.UI.Widgets.AppBar` (`"AppBar"`): the top bar with the
+      page title as its heading and the page's actions.
+    * `LiveViewNative.UI.Widgets.TabBar` (`"TabBar"`): a row of tabs over
+      a panel, one tab selected.
+    * `LiveViewNative.UI.Widgets.Tab` (`"Tab"`): one tab of a `TabBar`.
+    * `LiveViewNative.UI.Widgets.BottomNavigationBar`
+      (`"BottomNavigationBar"`): 2 to 5 top destinations at the bottom of a
+      page.
+    * `LiveViewNative.UI.Widgets.Drawer` (`"Drawer"`): a side panel of
+      destinations, opened by a menu button.
+    * `LiveViewNative.UI.Widgets.NavigationItem` (`"NavigationItem"`): one
+      destination of a `BottomNavigationBar` or a `Drawer`.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
-  renderer that accepts definitions. Later widget items (R-030 to R-034)
+  renderer that accepts definitions. Later widget items (R-031 to R-034)
   extend `core/0` and the renderers' mappings. See `docs/adr/R-007.md`,
   `docs/adr/R-020.md`, `docs/adr/R-021.md`, `docs/adr/R-022.md`,
   `docs/adr/R-023.md`, `docs/adr/R-093.md`, `docs/adr/R-024.md`,
   `docs/adr/R-025.md`, `docs/adr/R-026.md`, `docs/adr/R-027.md`,
-  `docs/adr/R-028.md` and `docs/adr/R-029.md`.
+  `docs/adr/R-028.md`, `docs/adr/R-029.md` and `docs/adr/R-030.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
     Adaptive,
     AdaptiveLayout,
     Align,
+    AppBar,
+    BottomNavigationBar,
     Button,
     Center,
     Checkbox,
     Column,
     Container,
     DatePicker,
+    Drawer,
     Dropdown,
     DropdownItem,
     ElevatedButton,
@@ -119,6 +137,7 @@ defmodule LiveViewNative.UI.Widgets do
     IconButton,
     Image,
     ListView,
+    NavigationItem,
     OutlinedButton,
     Padding,
     Positioned,
@@ -126,6 +145,7 @@ defmodule LiveViewNative.UI.Widgets do
     RichText,
     Row,
     SafeArea,
+    Scaffold,
     ScrollView,
     SizedBox,
     Slider,
@@ -133,6 +153,8 @@ defmodule LiveViewNative.UI.Widgets do
     Span,
     Stack,
     Switch,
+    Tab,
+    TabBar,
     Text,
     TextButton,
     TextField,
@@ -186,7 +208,14 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.DropdownItem,
         LiveViewNative.UI.Widgets.DatePicker,
         LiveViewNative.UI.Widgets.Form,
-        LiveViewNative.UI.Widgets.Theme
+        LiveViewNative.UI.Widgets.Theme,
+        LiveViewNative.UI.Widgets.Scaffold,
+        LiveViewNative.UI.Widgets.AppBar,
+        LiveViewNative.UI.Widgets.TabBar,
+        LiveViewNative.UI.Widgets.Tab,
+        LiveViewNative.UI.Widgets.BottomNavigationBar,
+        LiveViewNative.UI.Widgets.Drawer,
+        LiveViewNative.UI.Widgets.NavigationItem
       ]
 
   """
@@ -232,6 +261,13 @@ defmodule LiveViewNative.UI.Widgets do
       DropdownItem,
       DatePicker,
       Form,
-      Theme
+      Theme,
+      Scaffold,
+      AppBar,
+      TabBar,
+      Tab,
+      BottomNavigationBar,
+      Drawer,
+      NavigationItem
     ]
 end

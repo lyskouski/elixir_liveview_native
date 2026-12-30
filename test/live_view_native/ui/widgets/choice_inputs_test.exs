@@ -211,21 +211,23 @@ defmodule LiveViewNative.UI.Widgets.ChoiceInputsTest do
       end
     end
 
-    test "core/0 has 40 modules, with Radio and the four new widgets before Form" do
+    test "core/0 has 47 modules, with Radio and the four new widgets before Form" do
       core = Widgets.core()
-      assert length(core) == 40
-      assert Enum.take(core, -7) == [Widgets.Radio | @modules] ++ [Widgets.Form, Widgets.Theme]
+      assert length(core) == 47
+
+      assert Enum.slice(core, 33, 7) ==
+               [Widgets.Radio | @modules] ++ [Widgets.Form, Widgets.Theme]
 
       assert Enum.map(@modules, & &1.__widget_def__().type) ==
                ~w(Slider Dropdown DropdownItem DatePicker)
     end
 
-    test "Widgets moduledoc lists each, points at the ADR and names R-030 to R-034" do
+    test "Widgets moduledoc lists each, points at the ADR and names R-031 to R-034" do
       {:docs_v1, _, _, _, %{"en" => doc}, _, _} = Code.fetch_docs(Widgets)
 
       for module <- @modules, do: assert(doc =~ inspect(module))
       assert doc =~ "docs/adr/R-027.md"
-      assert doc =~ "R-030 to R-034"
+      assert doc =~ "R-031 to R-034"
       refute doc =~ "R-027 to R-034"
       refute doc =~ "R-028 to R-034"
     end

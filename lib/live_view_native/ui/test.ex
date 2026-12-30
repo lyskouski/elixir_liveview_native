@@ -125,7 +125,7 @@ defmodule LiveViewNative.UI.Test do
   | reason | WCAG | reported when |
   |---|---|---|
   | `:missing_role` | 1.3.1, 4.1.2 | no definition covers the node's type, or the node binds an event that the keyboard-operable table does not list for its role, and its role is not interactive (for example `:text` or `:generic`) |
-  | `:missing_name` | 4.1.2 | the node is not hidden, its role is in `LiveViewNative.UI.WidgetDef.name_required_roles/0`, or is `:list` or `:group` and its definition declares a name source, and its name is `nil` or blank after `String.trim/1` |
+  | `:missing_name` | 4.1.2 | the node is not hidden, its role is in `LiveViewNative.UI.WidgetDef.name_required_roles/0`, or is `:list`, `:group`, `:tablist`, `:navigation` or `:banner` and its definition declares a name source, and its name is `nil` or blank after `String.trim/1` |
   | `:adjacent_text` | 1.3.1, 2.5.3 | the node is not hidden, takes its name from `:children` or `:text_content`, and has two text children next to each other |
   | `:unreachable` | 2.1.1, 2.4.3 | the node is a control, is hidden (so `LiveViewNative.UI.TestRenderer.focus/2` returns `{:error, :not_focusable}`) and is not disabled |
   | `:pointer_only` | 2.1.1, 2.5.1 | one problem per bound event that no keyboard can trigger for the node's role (table below) |
@@ -151,7 +151,13 @@ defmodule LiveViewNative.UI.Test do
   | `:on_press` | `:button`, `:link`, `:menuitem`, `:tab`, `:checkbox`, `:radio`, `:switch` |
   | `:on_change` | `:checkbox`, `:radio`, `:switch`, `:slider`, `:textbox`, `:combobox` |
   | `:on_submit` | `:textbox`, `:combobox`, `:form` |
-  | `:on_select` | `:list` |
+  | `:on_select` | `:list`, `:tablist`, `:navigation` |
+  | `:on_close` | `:navigation` |
+
+  `:on_select` on a `:tablist` or a `:navigation` passes because each
+  `Tab` and `NavigationItem` is a native button, and `:on_close` on a
+  `:navigation` (a `Drawer`) because its close button is one and Escape
+  sends it (`docs/adr/R-030.md`).
 
   Any other pair is reported, for example `:on_long_press` on a `:button`.
   `:on_select` on a `:list` passes because each item of a `ListView` is a
@@ -191,7 +197,16 @@ defmodule LiveViewNative.UI.Test do
   See `docs/adr/R-062.md`.
   """
 
-  alias LiveViewNative.UI.{Action, App, HTMLRenderer, TestRenderer, Widget, WidgetDef}
+  alias LiveViewNative.UI.{
+    Action,
+    App,
+    HTMLRenderer,
+    Navigation,
+    TestRenderer,
+    Widget,
+    WidgetDef
+  }
+
   alias LiveViewNative.UI.Action.{Hotkey, Keymap}
 
   @typedoc "What a helper acts on. See \"Targets\" in the module documentation."
@@ -250,13 +265,16 @@ defmodule LiveViewNative.UI.Test do
     on_press: [:button, :link, :menuitem, :tab, :checkbox, :radio, :switch],
     on_change: [:checkbox, :radio, :switch, :slider, :textbox, :combobox],
     on_submit: [:textbox, :combobox, :form],
-    on_select: [:list]
+    on_select: [:list, :tablist, :navigation],
+    on_close: [:navigation]
   }
 
   # Roles whose accessible name is checked when the definition declares a
   # name source, in addition to `WidgetDef.name_required_roles/0`
   # (docs/adr/R-022.md, D9).
-  @declared_name_roles [:list, :group]
+  # `:tablist`, `:navigation` and `:banner` name the app structure bars
+  # and landmarks (docs/adr/R-030.md).
+  @declared_name_roles [:list, :group, :tablist, :navigation, :banner]
 
   @text_input_roles [:textbox, :combobox]
 
@@ -375,8 +393,14 @@ defmodule LiveViewNative.UI.Test do
   Selects the item `item_id` of the `ListView` `list_id`, the way a
   pointer, Enter or Space on the item would.
 
+  `list_id` may also name a `TabBar`, a `BottomNavigationBar` or a
+  `Drawer` (`docs/adr/R-030.md`); then `item_id` is the `:value` of one of
+  its `Tab`s or `NavigationItem`s, and the bar's `on_select` receives it.
+  The item is looked up in the tree first: an unknown value or a disabled
+  item fails without sending anything.
+
   Raises `ExUnit.AssertionError`, without sending anything, when no widget
-  has `list_id`, when it is not a `ListView`, when it does not bind
+  has `list_id`, when it is not one of these types, when it does not bind
   `:on_select`, or when the rendered list has no item `item_id`. A stream
   item exists only in the rendered page, so the item is looked up there.
 
@@ -405,13 +429,37 @@ defmodule LiveViewNative.UI.Test do
     end
 
     widget = fetch_widget!(tree, list_id, "select_item/3")
+    bar? = widget.type in Navigation.bar_types()
 
-    unless widget.type == "ListView" do
-      fail!("select_item/3: widget #{inspect(list_id)} is a #{widget.type}, not a ListView")
+    unless widget.type == "ListView" or bar? do
+      fail!(
+        "select_item/3: widget #{inspect(list_id)} is a #{widget.type}, not a ListView, " <>
+          "TabBar, BottomNavigationBar or Drawer"
+      )
     end
 
     unless bound?(widget, definition(module, widget.type), :on_select) do
-      fail!("select_item/3: ListView #{inspect(list_id)} has no bound on_select")
+      fail!("select_item/3: #{widget.type} #{inspect(list_id)} has no bound on_select")
+    end
+
+    # A bar's items are in the tree, so they are checked there before
+    # anything is sent (docs/adr/R-030.md, D9).
+    if bar? do
+      case Navigation.check_selection(widget, item_id) do
+        :ok ->
+          :ok
+
+        {:error, :disabled} ->
+          fail!(
+            "select_item/3: item #{inspect(item_id)} of #{widget.type} #{inspect(list_id)} " <>
+              "is disabled"
+          )
+
+        {:error, :invalid_value} ->
+          fail!(
+            "select_item/3: #{widget.type} #{inspect(list_id)} has no item #{inspect(item_id)}"
+          )
+      end
     end
 
     selector =
@@ -419,7 +467,7 @@ defmodule LiveViewNative.UI.Test do
         ~s([value="#{escape(item_id)}"])
 
     unless Phoenix.LiveViewTest.has_element?(view, selector) do
-      fail!("select_item/3: ListView #{inspect(list_id)} has no item #{inspect(item_id)}")
+      fail!("select_item/3: #{widget.type} #{inspect(list_id)} has no item #{inspect(item_id)}")
     end
 
     view

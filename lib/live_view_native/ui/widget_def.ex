@@ -127,6 +127,18 @@ defmodule LiveViewNative.UI.WidgetDef do
   then invalid values in declaration order, then missing required props in
   declaration order, then unknown events in sorted key order.
 
+  ## Structure rules
+
+  A definition module may also implement the optional callback
+  `c:structure_errors/2` for rules that one node's props cannot express:
+  where the node may sit, which children it takes, and which other nodes
+  it names by id. `validate_tree/2` runs it as a second pass, only when
+  every node passed the prop and event checks, so the node it gets has its
+  defaults filled. The errors have the shape below and may carry a
+  `:first_path` (the earlier node of a duplicate). The app structure
+  widgets of `docs/adr/R-030.md` use it; definitions without it are not
+  affected.
+
   ## Accessibility
 
   Every widget module must call `accessibility/1` exactly once, before or
@@ -168,14 +180,18 @@ defmodule LiveViewNative.UI.WidgetDef do
       `:switch`, `:slider`, `:textbox`, `:combobox`, `:option`, `:tab`,
       `:tablist`, `:tabpanel`, `:menu`, `:menuitem`, `:list`, `:listitem`,
       `:image`, `:heading`, `:text`, `:progressbar`, `:status`, `:alert`,
-      `:dialog`, `:form`, `:toolbar`, `:navigation`, `:group`, `:generic`. The
-      names follow WAI-ARIA 1.2; `:image` stands for ARIA `img`, and `:text`
-      for static text.
+      `:dialog`, `:form`, `:toolbar`, `:navigation`, `:group`, `:generic`,
+      `:banner`, `:main`. The names follow WAI-ARIA 1.2; `:image` stands for
+      ARIA `img`, and `:text` for static text. `:banner` and `:main` are the
+      page landmarks of an app shell (`docs/adr/R-030.md`).
     * `:name` - where the accessible name comes from.
     * `:value` - where the current value comes from.
     * `:state` - a keyword list from a state key to its source. State keys
       are `:disabled`, `:checked`, `:selected`, `:expanded`, `:pressed`,
-      `:busy`, `:invalid`, `:required` and `:readonly`, each at most once.
+      `:busy`, `:invalid`, `:required`, `:readonly` and `:current`, each at
+      most once. `:current` marks the item for the screen being shown, for
+      example in a navigation bar; the HTML renderer writes it as
+      `aria-current="page"` (`docs/adr/R-030.md`).
     * `:hidden` - `{:prop, name}` naming a `:boolean` prop. When that prop
       is `true` on a node, the node and its subtree are hidden, as if the
       kind were decorative (see "Per-instance hidden" below).
@@ -302,7 +318,9 @@ defmodule LiveViewNative.UI.WidgetDef do
     :toolbar,
     :navigation,
     :group,
-    :generic
+    :generic,
+    :banner,
+    :main
   ]
   @name_required_roles [
     :button,
@@ -335,7 +353,8 @@ defmodule LiveViewNative.UI.WidgetDef do
     :busy,
     :invalid,
     :required,
-    :readonly
+    :readonly,
+    :current
   ]
   @accessibility_options [:role, :name, :value, :state, :hidden, :description]
   @name_prop_types [:string]
@@ -425,6 +444,8 @@ defmodule LiveViewNative.UI.WidgetDef do
           | :navigation
           | :group
           | :generic
+          | :banner
+          | :main
 
   @typedoc "A state a widget can expose to assistive technology."
   @type state_key ::
@@ -437,6 +458,7 @@ defmodule LiveViewNative.UI.WidgetDef do
           | :invalid
           | :required
           | :readonly
+          | :current
 
   @typedoc "A declared prop that holds the name, the value, a state or the description."
   @type prop_source :: {:prop, atom()}
@@ -474,6 +496,7 @@ defmodule LiveViewNative.UI.WidgetDef do
           | :invalid_props
           | :not_a_widget
           | :unknown_event
+          | LiveViewNative.UI.Navigation.structure_reason()
 
   @typedoc """
   A validation error. `message` is for people; code should match on
@@ -486,8 +509,34 @@ defmodule LiveViewNative.UI.WidgetDef do
           required(:reason) => reason(),
           required(:prop) => atom() | nil,
           required(:message) => String.t(),
-          optional(:event) => atom()
+          optional(:event) => atom(),
+          optional(:first_path) => Widget.path()
         }
+
+  @typedoc """
+  What `c:structure_errors/2` gets besides the node: its path, its parent
+  (`nil` for the root), the types of its ancestors from the root down to
+  the parent, the whole default-filled root, and the definitions passed to
+  `validate_tree/2`, by type.
+  """
+  @type structure_context :: %{
+          path: Widget.path(),
+          parent: Widget.t() | nil,
+          ancestors: [String.t()],
+          root: Widget.t(),
+          definitions: %{optional(String.t()) => definition()}
+        }
+
+  @doc """
+  Returns the structural errors of one default-filled node: rules that look
+  at its parent, its children or other nodes of the tree, such as "a `Tab`
+  only inside a `TabBar`". Optional. `validate_tree/2` calls it once per
+  node whose definition module exports it, in pre-order, after every prop
+  check passed. See "Structure rules" in the module documentation.
+  """
+  @callback structure_errors(widget :: Widget.t(), context :: structure_context()) :: [error()]
+
+  @optional_callbacks structure_errors: 2
 
   @doc """
   Returns the roles whose declaration must set `:name`.
@@ -556,6 +605,8 @@ defmodule LiveViewNative.UI.WidgetDef do
   defmacro __using__(opts) do
     quote do
       LiveViewNative.UI.WidgetDef.__init__(__MODULE__, unquote(opts))
+
+      @behaviour LiveViewNative.UI.WidgetDef
 
       import LiveViewNative.UI.WidgetDef,
         only: [prop: 2, prop: 3, event: 1, event: 2, accessibility: 1]
@@ -1279,6 +1330,10 @@ defmodule LiveViewNative.UI.WidgetDef do
   Returns `{:ok, tree}` with defaults filled in on every node, or
   `{:error, errors}` with every error in depth-first pre-order.
 
+  When every node passes, a second pass calls `c:structure_errors/2` of
+  each definition module that exports it, in pre-order, with the filled
+  tree; its errors are returned in that order (see "Structure rules").
+
   Raises `ArgumentError` if `defs` is not a list of widget definition
   modules, or if two of them declare the same type.
 
@@ -1301,11 +1356,55 @@ defmodule LiveViewNative.UI.WidgetDef do
 
       {:ok, widget} ->
         case walk_tree(widget, [], index, []) do
-          {tree, []} -> {:ok, tree}
+          {tree, []} -> structure_pass(tree, index)
           {_tree, acc} -> {:error, Enum.reverse(acc)}
         end
     end
   end
+
+  # The second pass (docs/adr/R-030.md, D2): `structure_errors/2` of every
+  # node whose definition module exports it, in pre-order.
+  defp structure_pass(tree, index) do
+    checkers =
+      for {type, {module, _definition}} <- index,
+          function_exported?(module, :structure_errors, 2),
+          into: %{},
+          do: {type, module}
+
+    if map_size(checkers) == 0 do
+      {:ok, tree}
+    else
+      definitions = Map.new(index, fn {type, {_module, definition}} -> {type, definition} end)
+      base = %{root: tree, definitions: definitions}
+
+      case tree |> structure_walk([], nil, [], {base, checkers}, []) |> Enum.reverse() do
+        [] -> {:ok, tree}
+        errors -> {:error, errors}
+      end
+    end
+  end
+
+  defp structure_walk(%Widget{} = widget, path, parent, ancestors, {base, checkers} = env, acc) do
+    acc =
+      case Map.fetch(checkers, widget.type) do
+        {:ok, module} ->
+          context = Map.merge(base, %{path: path, parent: parent, ancestors: ancestors})
+          Enum.reverse(module.structure_errors(widget, context), acc)
+
+        :error ->
+          acc
+      end
+
+    child_ancestors = ancestors ++ [widget.type]
+
+    widget.children
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn {child, i}, acc ->
+      structure_walk(child, path ++ [i], widget, child_ancestors, env, acc)
+    end)
+  end
+
+  defp structure_walk(_text, _path, _parent, _ancestors, _env, acc), do: acc
 
   @doc false
   @spec __validate_props__(definition(), term(), Widget.path()) ::

@@ -442,6 +442,13 @@ defmodule LiveViewNative.UI.App do
       1.4.4, 1.4.10).** `stylesheet/1` links the `HTMLRenderer` stylesheet
       unchanged. The wrapper has no `style` attribute and this module adds no
       CSS.
+    * **App structure widgets (4.1.2, 2.1.4, `docs/adr/R-030.md`).** An
+      `:on_select` of a `TabBar`, `BottomNavigationBar` or `Drawer` whose
+      value is not the `:value` of an enabled item is rejected
+      (`:invalid_value` or `:disabled`, logged like any rejected event)
+      before the handler runs. An item's `:action` hotkey sends its bar's
+      `:on_select` with the item's `:value`, and the claimed hotkey is
+      checked against that item's action.
 
   Not applicable here, or left to later items:
 
@@ -462,7 +469,9 @@ defmodule LiveViewNative.UI.App do
       `assert_accessible/1`
       (`LiveViewNative.UI.Test`) checks role, name, reach and hotkeys in
       tests.
-      Landmarks and the page `lang` in `Scaffold` and app layouts: R-030.
+      Page landmarks (`banner`, `main`, named `navigation`) come from
+      `LiveViewNative.UI.Widgets.Scaffold` and its bars (R-030). The page
+      `lang` stays the app's root layout (`<html lang>`).
     * Real screen reader output in browsers and desktop WebViews is not
       verified by `mix test`: R-043 and R-044.
   """
@@ -477,6 +486,7 @@ defmodule LiveViewNative.UI.App do
     Event,
     FormErrors,
     HTMLRenderer,
+    Navigation,
     Template,
     Theme,
     Widget,
@@ -672,7 +682,13 @@ defmodule LiveViewNative.UI.App do
 
     case Event.decode(tree, widgets, params) do
       {:ok, ^event, %Event{} = payload} ->
+        selection = check_selection(tree, payload)
+
         cond do
+          selection != :ok ->
+            {:error, reason} = selection
+            reject(module, reason, event, params, socket)
+
           not hotkey_ok?(params, tree, keymap, payload.widget_id) ->
             reject(module, :stale_hotkey, event, params, socket)
 
@@ -723,9 +739,9 @@ defmodule LiveViewNative.UI.App do
   # A disabled action fails too. For buttons and toggles that changes
   # nothing, because a disabled action already disables them and decoding
   # rejects first; a `Form` has no disabled state (docs/adr/R-028.md, D6).
-  defp hotkey_ok?(%{"lvn_hotkey" => claimed}, tree, %Keymap{} = keymap, widget_id)
+  defp hotkey_ok?(%{"lvn_hotkey" => claimed} = params, tree, %Keymap{} = keymap, widget_id)
        when is_binary(claimed) do
-    with %Widget{props: %{action: action}} <- find_widget(tree, widget_id),
+    with %Widget{props: %{action: action}} <- action_widget(tree, widget_id, params),
          {:ok, id} <- HTMLRenderer.__resolve_action__(keymap, action),
          {:ok, %{enabled: true}} <- Keymap.action(keymap, id),
          %Hotkey{} = hotkey <- Keymap.hotkey(keymap, id, :web) do
@@ -736,6 +752,43 @@ defmodule LiveViewNative.UI.App do
   end
 
   defp hotkey_ok?(_params, _tree, _keymap, _widget_id), do: false
+
+  # The widget whose `action` a hotkey message claims: the widget itself,
+  # or for a `TabBar`, `BottomNavigationBar` or `Drawer` the item whose
+  # `value` the message carries (docs/adr/R-030.md, D7).
+  defp action_widget(tree, widget_id, params) do
+    case find_widget(tree, widget_id) do
+      %Widget{type: type} = bar when is_binary(type) ->
+        if type in Navigation.bar_types() do
+          case Navigation.item(bar, params["value"]) do
+            {:ok, item} -> item
+            :error -> nil
+          end
+        else
+          bar
+        end
+
+      other ->
+        other
+    end
+  end
+
+  # An `on_select` of a bar must carry the `value` of one of its enabled
+  # items; anything else is rejected like a forged event, before the
+  # hotkey check (docs/adr/R-030.md, D7).
+  defp check_selection(tree, %Event{event: :on_select, widget_type: type} = payload)
+       when is_binary(type) do
+    if type in Navigation.bar_types() do
+      case find_widget(tree, payload.widget_id) do
+        %Widget{} = bar -> Navigation.check_selection(bar, payload.value)
+        nil -> {:error, :invalid_value}
+      end
+    else
+      :ok
+    end
+  end
+
+  defp check_selection(_tree, _payload), do: :ok
 
   # A submit of a `Form` (docs/adr/R-028.md, D6). While the changeset is
   # invalid the app's handler never runs, whether the submit came from a
@@ -1029,7 +1082,7 @@ defmodule LiveViewNative.UI.App do
     {tree, keymap} = current_tree!(module, assigns)
 
     case Adaptive.resolve(tree, environment(assigns)) do
-      {:ok, resolved} -> {FormErrors.resolve(resolved), keymap}
+      {:ok, resolved} -> {resolved |> FormErrors.resolve() |> Navigation.resolve(), keymap}
       {:error, errors} -> raise RenderError, module: module, errors: errors
     end
   end

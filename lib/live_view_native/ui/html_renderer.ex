@@ -63,6 +63,12 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `DatePicker` | `<label class="lvn-date-picker"><span class="lvn-date-picker__label">label</span><input id="<id>" class="lvn-date-picker__input" type="date" value="<value>"></label>` | `min`, `max` → `min="<min>"`, `max="<max>"` before `value`; `disabled: true` → `disabled`; bound `on_change` → as `Slider`, with `lvn-date-picker__form` |
   | `Form` | `<form id="<id>" class="lvn-form" aria-label="<label>" phx-submit="…">children<button class="lvn-button lvn-button--filled lvn-form__submit" type="submit">submit_label</button></form>` | errors shown → `<div class="lvn-form__summary" role="alert"><ul class="lvn-form__summary-list"><li><a class="lvn-form__summary-link" href="#<input id>">Label: message</a></li>…</ul></div>` before the button; changeset invalid → `aria-disabled="true"` on the button and a JS `focus` to the first invalid input in `phx-submit`; `action: "id"` with an enabled action and an effective `:web` hotkey → `aria-keyshortcuts` and the `lvn-hotkey` hint on the button |
   | `Theme` | `<div class="lvn-theme">…child…</div>` | each token set in `overrides` → its custom property in `style`, with the names and order of `theme_attrs/1`; the effective brightness after the widget, when `:light` or `:dark` → `data-lvn-brightness="<light\\|dark>"`; `id` → `id` |
+  | `Scaffold` | `<div class="lvn-scaffold">[AppBar][Drawer]<main class="lvn-scaffold__body">…body…</main>[BottomNavigationBar]<div class="lvn-scaffold__fab">[FloatingActionButton]</div></div>` | the slots of `LiveViewNative.UI.Navigation.slots/1`, always in this order; an empty slot writes nothing |
+  | `AppBar` | `<header class="lvn-app-bar"><h1 class="lvn-app-bar__title">title</h1><div class="lvn-app-bar__actions">…children…</div></header>` | no children → no actions `<div>` |
+  | `TabBar` | `<div id="<id>" class="lvn-tab-bar" role="tablist" aria-label="<label>" phx-hook="LvnTabs">` and per `Tab` `<button class="lvn-tab" type="button" role="tab" tabindex="0" value="<value>" aria-selected="<true\\|false>" aria-controls="<panel>">[icon]<span class="lvn-tab__label">label</span></button>` | selected tab → class `lvn-tab lvn-tab--selected`, `aria-selected="true"`; `disabled: true` → `disabled`, no `tabindex`, no `phx-*`; bound `on_select` → `phx-click="<handler>" phx-value-lvn_widget="<bar id>" phx-value-lvn_event="on_select"` on each enabled tab; `icon` → the `aria-hidden` glyph before the label; `action` as `Button`; the widget whose id is `panel` gets `role="tabpanel"`, `aria-labelledby="<selected tab id>"` (or `aria-label="<label>"`) and `tabindex="0"` |
+  | `BottomNavigationBar` | `<nav class="lvn-bottom-nav" aria-label="<label>">` and per `NavigationItem` `<button class="lvn-nav-item" type="button" value="<value>">[icon]<span class="lvn-nav-item__label">label</span></button>` | current item → class `lvn-nav-item lvn-nav-item--current` and `aria-current="page"`; `disabled`, `on_select`, `icon` and `action` as on `TabBar` |
+  | `Drawer` | `open: true` → `<nav id="<id>" class="lvn-drawer" aria-label="<label>" data-lvn-opener="<opener>" phx-hook="LvnDrawer"><button class="lvn-drawer__close" type="button" phx-click="<on_close handler>" phx-value-lvn_widget="<id>" phx-value-lvn_event="on_close">close_label</button>…items as BottomNavigationBar…</nav>`; `open: false` → nothing | the widget whose id is `opener` gets `aria-expanded="<true\\|false>"`, and `aria-controls="<drawer id>"` while open |
+  | `Tab`, `NavigationItem` | only inside their bars, see above | |
 
   Class names: `lvn-column`, `lvn-row`, `lvn-text`, `lvn-button`,
   `lvn-button--filled`, `lvn-button--outlined`, `lvn-button--elevated`,
@@ -105,7 +111,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   `lvn-dropdown__select`, `lvn-date-picker`, `lvn-date-picker__form`,
   `lvn-date-picker__label`, `lvn-date-picker__input`, `lvn-form`,
   `lvn-form__error`, `lvn-form__summary`, `lvn-form__summary-list`,
-  `lvn-form__summary-link`, `lvn-form__submit` and `lvn-theme`. Body text has no style class of
+  `lvn-form__summary-link`, `lvn-form__submit`, `lvn-theme`,
+  `lvn-scaffold`, `lvn-scaffold__body`, `lvn-scaffold__fab`,
+  `lvn-app-bar`, `lvn-app-bar__title`, `lvn-app-bar__actions`,
+  `lvn-tab-bar`, `lvn-tab`, `lvn-tab--selected`, `lvn-tab__label`,
+  `lvn-bottom-nav`, `lvn-nav-item`, `lvn-nav-item--current`,
+  `lvn-nav-item__label`, `lvn-drawer` and `lvn-drawer__close`
+  (`docs/adr/R-030.md`). Body text has no style class of
   its own: `.lvn-text` and `.lvn-rich-text` carry the `:body` size.
 
   Custom properties: `--lvn-spacing`, `--lvn-padding`, `--lvn-padding-x`,
@@ -172,7 +184,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       present (`docs/adr/R-027.md` adds `min`, `max`, `step`, `selected`
       and `aria-valuetext`; `docs/adr/R-028.md` adds `href`,
       `aria-invalid`, `aria-describedby` and `aria-disabled`;
-      `docs/adr/R-029.md` adds `data-lvn-brightness`). The placeholder `<option>` of a `Dropdown` is
+      `docs/adr/R-029.md` adds `data-lvn-brightness`;
+      `docs/adr/R-030.md` adds `aria-labelledby` before `tabindex`,
+      `aria-selected`, `aria-controls`, `aria-current` and `aria-expanded`
+      after `aria-disabled`, `data-lvn-opener` after
+      `data-lvn-brightness`, and `phx-hook` after `aria-keyshortcuts`). The placeholder `<option>` of a `Dropdown` is
       written `<option value="" disabled selected>`. Values are
       double-quoted. `checked`, `selected` and `disabled` are written as
       the bare word.
@@ -673,6 +689,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     Environment,
     FormErrors,
     Icons,
+    Navigation,
     Theme,
     Transition,
     Widget,
@@ -1120,7 +1137,12 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # Every widget type that may set `action`: its hotkey triggers the
   # widget's one event (`on_press` for buttons, `on_change` for toggles,
   # `on_submit` for a `Form`, docs/adr/R-028.md, D5).
-  @action_types @button_types ++ @toggle_types ++ ["Form"]
+  @action_types @button_types ++ @toggle_types ++ ["Form", "Tab", "NavigationItem"]
+
+  # The bars of the app structure widgets (docs/adr/R-030.md). Each item is
+  # a native button whose click and hotkey send the bar's `on_select` with
+  # the item's `value`.
+  @bar_types ~w(TabBar BottomNavigationBar Drawer)
 
   # The inputs that carry a typed or chosen value in a form field. Inside a
   # `Form` a bound one is named by its `id` (docs/adr/R-028.md, D3).
@@ -1138,6 +1160,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
                 |> Map.put({"Dropdown", :on_change}, :"phx-change")
                 |> Map.put({"DatePicker", :on_change}, :"phx-change")
                 |> Map.merge(Map.new(@toggle_types, &{{&1, :on_change}, :"phx-click"}))
+                |> Map.merge(Map.new(@bar_types, &{{&1, :on_select}, :"phx-click"}))
+                |> Map.put({"Drawer", :on_close}, :"phx-click")
 
   # The buttons that show only a glyph, named by `aria-label`.
   @icon_button_types ~w(IconButton FloatingActionButton)
@@ -1361,6 +1385,21 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   pair that the overrides merged with the inherited theme fail; see
   "Themes" in the module documentation.
 
+  App structure widgets (`docs/adr/R-030.md`) add, right after the theme
+  checks: `%{path: path, field: :events, reason: :drawer_without_on_close,
+  message: message}` for a `Drawer` that does not bind `on_close`, then
+  `%{path: item_path, field: :props, reason: :action_without_on_select,
+  prop: :action, message: message}` for each `Tab` or `NavigationItem`
+  with an `action` whose bar does not bind `on_select`; their `action`
+  also gets `:unknown_action` and `:duplicate_action`. A `TabBar` or a
+  `Drawer` without an `id` is `:missing_id` (`field: :id`). The structure
+  rules (`:misplaced_item`, `:duplicate_slot`, `:unknown_panel` and the
+  others) come from `LiveViewNative.UI.WidgetDef.validate_tree/2`; after
+  `LiveViewNative.UI.Adaptive.resolve/2`, a `TabBar` panel that is only in
+  a layout that was not chosen is reported as `:unknown_panel` again.
+  Before rendering, `LiveViewNative.UI.Navigation.resolve/1` sets the
+  selected tab and the current item from each bar's `selected`.
+
   Raises `ArgumentError` for any other `opts`: another key, a repeated key,
   a value that is not a keyword list, a `keymap` that is neither `nil`
   nor a `%LiveViewNative.UI.Action.Keymap{}`, an `environment` that is
@@ -1373,11 +1412,12 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     {keymap, environment, theme} = check_opts!(opts)
 
     with {:ok, filled} <- validate(tree, keymap, theme),
-         {:ok, resolved} <- Adaptive.resolve(filled, environment) do
+         {:ok, resolved} <- Adaptive.resolve(filled, environment),
+         :ok <- check_panels(resolved) do
       {:ok,
        %__MODULE__{
          tree: tree,
-         html: to_html(FormErrors.resolve(resolved), keymap, environment, theme),
+         html: to_html(resolve_items(resolved), keymap, environment, theme),
          keymap: keymap,
          environment: environment,
          theme: theme
@@ -1445,8 +1485,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
     with {:ok, new_tree} <- Diff.patch(tree, ops) do
       with {:ok, filled} <- validate(new_tree, keymap, theme),
-           {:ok, resolved} <- Adaptive.resolve(filled, environment) do
-        html = to_html(FormErrors.resolve(resolved), keymap, environment, theme)
+           {:ok, resolved} <- Adaptive.resolve(filled, environment),
+           :ok <- check_panels(resolved) do
+        html = to_html(resolve_items(resolved), keymap, environment, theme)
         {:ok, %{state | tree: new_tree, html: html}}
       else
         {:error, errors} -> {:error, invalid_tree(errors)}
@@ -1532,10 +1573,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       {:ok, resolved} = Adaptive.resolve(filled, state.environment)
 
       resolved
-      |> FormErrors.resolve()
+      |> resolve_items()
       |> mark_adaptive(state.environment)
       |> mark_forms()
       |> mark_themes(theme)
+      |> mark_navigation()
       |> render_node(keymap)
       |> segments()
     else
@@ -1686,6 +1728,19 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     end
   end
 
+  # The shown form errors and the selected or current state of every bar
+  # item, copied into the children (docs/adr/R-028.md, docs/adr/R-030.md).
+  defp resolve_items(tree), do: tree |> FormErrors.resolve() |> Navigation.resolve()
+
+  # A `TabBar` panel checked on the validated tree may sit in an `Adaptive`
+  # layout that was not chosen (docs/adr/R-030.md, D3).
+  defp check_panels(resolved) do
+    case Navigation.__missing_panels__(resolved) do
+      [] -> :ok
+      errors -> {:error, errors}
+    end
+  end
+
   # The `render/2` rules for a validated, default-filled tree whose root
   # sits in `ctx`.
   defp check(filled, keymap, ctx) do
@@ -1714,6 +1769,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     acc = choice_errors(widget, path, ctx, acc)
     acc = form_errors(widget, path, ctx, acc)
     acc = theme_errors(widget, path, ctx, acc)
+    acc = nav_errors(widget, path, acc)
     acc = label_errors(widget, path, acc)
     {acc, seen} = action_errors(widget, path, {acc, seen}, keymap)
     {acc, seen} = radio_errors(widget, path, {acc, seen})
@@ -1775,6 +1831,57 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   end
 
   defp theme_errors(_widget, _path, _ctx, acc), do: acc
+
+  # The render errors of a bar (docs/adr/R-030.md, D5), prepended to `acc`:
+  # `:drawer_without_on_close` for a `Drawer` whose close button would do
+  # nothing, then `:action_without_on_select` per item with an `action` in
+  # a bar that does not bind `on_select`, at the item's path. The other
+  # action checks of an item are those of `action_errors/4`.
+  defp nav_errors(%Widget{type: type, events: events, children: children}, path, acc)
+       when type in @bar_types do
+    acc =
+      if type == "Drawer" and not Map.has_key?(events, :on_close) do
+        error = %{
+          path: path,
+          field: :events,
+          reason: :drawer_without_on_close,
+          message:
+            "a Drawer must bind :on_close, which its close button and Escape send; add " <>
+              "events: [on_close: \"handler\"] and set :open to false in it"
+        }
+
+        [error | acc]
+      else
+        acc
+      end
+
+    if Map.has_key?(events, :on_select) do
+      acc
+    else
+      children
+      |> Enum.with_index()
+      |> Enum.reduce(acc, fn
+        {%Widget{type: item_type, props: %{action: action}}, i}, acc when is_binary(action) ->
+          error = %{
+            path: path ++ [i],
+            field: :props,
+            reason: :action_without_on_select,
+            prop: :action,
+            message:
+              "a #{item_type} with :action #{inspect(action)} sends its #{type}'s on_select, " <>
+                "but the #{type} does not bind it; add events: [on_select: \"handler\"] to " <>
+                "the #{type} or remove :action"
+          }
+
+          [error | acc]
+
+        _other, acc ->
+          acc
+      end)
+    end
+  end
+
+  defp nav_errors(_widget, _path, acc), do: acc
 
   defp child_ctx(%Widget{type: "ListView", props: props, events: events}, ctx) do
     %{
@@ -1946,6 +2053,20 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       message:
         "a Form must have an id: its submit names it, and a blocked submit is " <>
           "remembered under it; set :id"
+    }
+
+    [error | acc]
+  end
+
+  # A `TabBar` and a `Drawer` carry a LiveView hook, which needs an id
+  # (docs/adr/R-030.md, D5).
+  defp id_errors(%Widget{id: nil, type: type}, path, _ctx, acc)
+       when type in ["TabBar", "Drawer"] do
+    error = %{
+      path: path,
+      field: :id,
+      reason: :missing_id,
+      message: "a #{type} must have an id: its keyboard hook and its events name it; set :id"
     }
 
     [error | acc]
@@ -2478,6 +2599,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp noun("Dropdown"), do: "a Dropdown"
   defp noun("DatePicker"), do: "a DatePicker"
   defp noun("Form"), do: "a Form"
+  defp noun("Tab"), do: "a Tab"
+  defp noun("NavigationItem"), do: "a NavigationItem"
   defp noun(type), do: button_noun(type)
 
   # The errors of a `Form`, and of a `TextField` that binds `on_submit`
@@ -3001,6 +3124,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       |> mark_adaptive(environment)
       |> mark_forms()
       |> mark_themes(theme)
+      |> mark_navigation()
       |> render_node(keymap)
 
     if stream_list?(tree) do
@@ -3026,6 +3150,66 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   end
 
   defp mark_themes(text, _theme), do: text
+
+  # Gives the widgets the bars name by id their extra attributes
+  # (docs/adr/R-030.md, D5), under internal prop keys: the panel of a
+  # `TabBar` gets `__lvn_panel__`, the opener of a `Drawer` (a button)
+  # `__lvn_opener__`. Only the first widget with an id is marked.
+  defp mark_navigation(tree) do
+    refs = Navigation.references(tree)
+
+    if map_size(refs.panels) == 0 and map_size(refs.openers) == 0 do
+      tree
+    else
+      {tree, _done} = do_mark_navigation(tree, refs, MapSet.new())
+      tree
+    end
+  end
+
+  defp do_mark_navigation(%Widget{id: id, type: type, props: props} = widget, refs, done) do
+    button? = type in @button_types
+
+    {props, done} =
+      if is_binary(id) and not MapSet.member?(done, id) do
+        props =
+          case refs.panels do
+            %{^id => panel} -> Map.put(props, :__lvn_panel__, panel)
+            _ -> props
+          end
+
+        props =
+          case refs.openers do
+            %{^id => opener} when button? ->
+              Map.put(props, :__lvn_opener__, opener)
+
+            _ ->
+              props
+          end
+
+        {props, MapSet.put(done, id)}
+      else
+        {props, done}
+      end
+
+    {children, done} =
+      Enum.map_reduce(widget.children, done, &do_mark_navigation(&1, refs, &2))
+
+    {%{widget | props: props, children: children}, done}
+  end
+
+  defp do_mark_navigation(text, _refs, done), do: {text, done}
+
+  # The attributes of a `TabBar` panel, in the documented order, or none.
+  # It is named by the selected tab, or by the bar's label when no tab is
+  # selected or the selected tab has no id.
+  defp panel_attrs(%Widget{props: %{__lvn_panel__: panel}}) do
+    {labelledby, label} =
+      if is_binary(panel.tab_id), do: {panel.tab_id, nil}, else: {nil, panel.label}
+
+    [role: "tabpanel", "aria-labelledby": labelledby, "aria-label": label, tabindex: "0"]
+  end
+
+  defp panel_attrs(_widget), do: []
 
   # Gives every `Adaptive` of a resolved tree the environment's width class
   # and input, under internal prop keys that no widget definition declares,
@@ -3196,7 +3380,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   # docs/adr/R-029.md, D3: only the tokens the widget's `overrides` set, with
   # the values of the merged theme, and the effective brightness.
-  defp render_node(%Widget{type: "Theme", id: id, props: props, children: children}, keymap) do
+  defp render_node(
+         %Widget{type: "Theme", id: id, props: props, children: children} = widget,
+         keymap
+       ) do
     theme =
       case props do
         %{__lvn_theme__: %Theme{} = theme} ->
@@ -3212,10 +3399,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     [
       "<div",
       attrs(
-        id: id,
-        class: "lvn-theme",
-        style: style,
-        "data-lvn-brightness": brightness_value(theme.brightness)
+        [id: id, class: "lvn-theme"] ++
+          panel_attrs(widget) ++
+          [style: style, "data-lvn-brightness": brightness_value(theme.brightness)]
       ),
       ">",
       Enum.map(children, &render_node(&1, keymap)),
@@ -3605,12 +3791,13 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # Adaptive layouts and safe areas (docs/adr/R-093.md, D6). The tree is
   # already resolved, so an `Adaptive` holds only the chosen layout.
   defp render_node(%Widget{type: "Adaptive", props: props} = widget, keymap) do
-    attrs = [
-      id: widget.id,
-      class: "lvn-adaptive",
-      "data-lvn-width": Atom.to_string(props.__lvn_width__),
-      "data-lvn-input": Atom.to_string(props.__lvn_input__)
-    ]
+    attrs =
+      [id: widget.id, class: "lvn-adaptive"] ++
+        panel_attrs(widget) ++
+        [
+          "data-lvn-width": Atom.to_string(props.__lvn_width__),
+          "data-lvn-input": Atom.to_string(props.__lvn_input__)
+        ]
 
     ["<div", attrs(attrs), ">", Enum.map(widget.children, &render_node(&1, keymap)), "</div>"]
   end
@@ -3687,6 +3874,112 @@ defmodule LiveViewNative.UI.HTMLRenderer do
     ["<ul", attrs(attrs), ">", items, "</ul>"]
   end
 
+  # The slots of a `Scaffold`, always in this DOM order (2.4.3): app bar,
+  # drawer, body in `<main>`, bottom bar, floating action button.
+  defp render_node(%Widget{type: "Scaffold"} = widget, keymap) do
+    slots = Navigation.slots(widget)
+    slot = fn node -> if node, do: render_node(node, keymap), else: [] end
+
+    fab =
+      case slots.fab do
+        nil -> []
+        fab -> [~s(<div class="lvn-scaffold__fab">), render_node(fab, keymap), "</div>"]
+      end
+
+    [
+      "<div",
+      attrs([id: widget.id, class: "lvn-scaffold"] ++ panel_attrs(widget)),
+      ">",
+      slot.(slots.app_bar),
+      slot.(slots.drawer),
+      ~s(<main class="lvn-scaffold__body">),
+      Enum.map(slots.body, &render_node(&1, keymap)),
+      "</main>",
+      slot.(slots.bottom_bar),
+      fab,
+      "</div>"
+    ]
+  end
+
+  defp render_node(%Widget{type: "AppBar", props: props, children: children} = widget, keymap) do
+    actions =
+      case children do
+        [] ->
+          []
+
+        _actions ->
+          [
+            ~s(<div class="lvn-app-bar__actions">),
+            Enum.map(children, &render_node(&1, keymap)),
+            "</div>"
+          ]
+      end
+
+    [
+      "<header",
+      attrs(id: widget.id, class: "lvn-app-bar"),
+      ~s(><h1 class="lvn-app-bar__title">),
+      escape(props.title),
+      "</h1>",
+      actions,
+      "</header>"
+    ]
+  end
+
+  defp render_node(%Widget{type: "TabBar", props: props} = widget, keymap) do
+    attrs = [
+      id: widget.id,
+      class: "lvn-tab-bar",
+      role: "tablist",
+      "aria-label": props.label,
+      "phx-hook": "LvnTabs"
+    ]
+
+    tabs = for %Widget{type: "Tab"} = tab <- widget.children, do: nav_item(widget, tab, keymap)
+    ["<div", attrs(attrs), ">", tabs, "</div>"]
+  end
+
+  defp render_node(%Widget{type: "BottomNavigationBar", props: props} = widget, keymap) do
+    items =
+      for %Widget{type: "NavigationItem"} = item <- widget.children,
+          do: nav_item(widget, item, keymap)
+
+    ["<nav", attrs(id: widget.id, class: "lvn-bottom-nav", "aria-label": props.label), ">"] ++
+      [items, "</nav>"]
+  end
+
+  # A closed drawer writes nothing at all, like a screen that is not shown.
+  defp render_node(%Widget{type: "Drawer", props: %{open: false}}, _keymap), do: []
+
+  defp render_node(%Widget{type: "Drawer", props: props} = widget, keymap) do
+    attrs = [
+      id: widget.id,
+      class: "lvn-drawer",
+      "aria-label": props.label,
+      "data-lvn-opener": props[:opener],
+      "phx-hook": "LvnDrawer"
+    ]
+
+    close =
+      [class: "lvn-drawer__close", type: "button"] ++ event_attrs(widget, :on_close, false)
+
+    items =
+      for %Widget{type: "NavigationItem"} = item <- widget.children,
+          do: nav_item(widget, item, keymap)
+
+    [
+      "<nav",
+      attrs(attrs),
+      "><button",
+      attrs(close),
+      ">",
+      escape(props.close_label),
+      "</button>",
+      items,
+      "</nav>"
+    ]
+  end
+
   # One `<li>` of a static `ListView` or a `GridView`, with the item
   # class `class`. The `<li>` carries the item's `id`, and the item's own
   # element is rendered without it, so no `id` appears twice
@@ -3732,11 +4025,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   defp drop_root_id(iodata), do: iodata
 
-  defp container(tag, %Widget{id: id, children: children}, class, style, keymap) do
+  defp container(tag, %Widget{id: id, children: children} = widget, class, style, keymap) do
     [
       "<",
       tag,
-      attrs(id: id, class: class, style: style),
+      attrs([id: id, class: class] ++ panel_attrs(widget) ++ [style: style]),
       ">",
       Enum.map(children, &render_node(&1, keymap)),
       "</",
@@ -3749,10 +4042,10 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # strings, `nil` values dropped, joined with `;`; no pairs left means no
   # `style`. `extra` is `[]` or `["aria-hidden": "true"]`, which goes
   # before `style`, as in the exact `Spacer` output of docs/adr/R-020.md.
-  defp box(%Widget{id: id, children: children}, class, pairs, extra, keymap) do
+  defp box(%Widget{id: id, children: children} = widget, class, pairs, extra, keymap) do
     [
       "<div",
-      attrs([id: id, class: class] ++ extra ++ [style: join_style(pairs)]),
+      attrs([id: id, class: class] ++ panel_attrs(widget) ++ extra ++ [style: join_style(pairs)]),
       ">",
       Enum.map(children, &render_node(&1, keymap)),
       "</div>"
@@ -3895,12 +4188,80 @@ defmodule LiveViewNative.UI.HTMLRenderer do
         class: class,
         type: "button",
         "aria-label": aria_label,
-        disabled: props.disabled,
-        style: style("width", props[:width]),
-        "aria-keyshortcuts": aria
-      ] ++ event_attrs(widget, :on_press, props.disabled)
+        disabled: props.disabled
+      ] ++
+        opener_attrs(props) ++
+        [style: style("width", props[:width]), "aria-keyshortcuts": aria] ++
+        event_attrs(widget, :on_press, props.disabled)
 
     ["<button", attrs(attrs), ">", content, hint, "</button>"]
+  end
+
+  # `aria-expanded` of the button that opens a `Drawer`, and
+  # `aria-controls` only while the drawer is open, because a closed drawer
+  # is not in the DOM (docs/adr/R-030.md, D5).
+  defp opener_attrs(%{__lvn_opener__: %{open: open, drawer_id: drawer_id}}) do
+    ["aria-expanded": to_string(open), "aria-controls": if(open, do: drawer_id)]
+  end
+
+  defp opener_attrs(_props), do: []
+
+  # App structure widgets (docs/adr/R-030.md, D5)
+
+  # One `Tab` of a `TabBar` (`bar`), already resolved, so `selected` is
+  # the bar's choice. A disabled tab has no `tabindex` and no `phx-*`.
+  defp nav_item(%Widget{type: "TabBar"} = bar, %Widget{props: props} = tab, keymap) do
+    {aria, hint} = hotkey_attrs(keymap, props[:action])
+    class = if props.selected, do: "lvn-tab lvn-tab--selected", else: "lvn-tab"
+
+    attrs =
+      [
+        id: tab.id,
+        class: class,
+        type: "button",
+        role: "tab",
+        tabindex: if(props.disabled, do: nil, else: "0"),
+        value: props.value,
+        disabled: props.disabled,
+        "aria-selected": to_string(props.selected),
+        "aria-controls": bar.props.panel,
+        "aria-keyshortcuts": aria
+      ] ++ event_attrs(bar, :on_select, props.disabled)
+
+    ["<button", attrs(attrs), ">", nav_item_content(props, "lvn-tab__label"), hint, "</button>"]
+  end
+
+  # One `NavigationItem` of a `BottomNavigationBar` or a `Drawer`.
+  defp nav_item(bar, %Widget{props: props} = item, keymap) do
+    {aria, hint} = hotkey_attrs(keymap, props[:action])
+    class = if props.current, do: "lvn-nav-item lvn-nav-item--current", else: "lvn-nav-item"
+
+    attrs =
+      [
+        id: item.id,
+        class: class,
+        type: "button",
+        value: props.value,
+        disabled: props.disabled,
+        "aria-current": if(props.current, do: "page"),
+        "aria-keyshortcuts": aria
+      ] ++ event_attrs(bar, :on_select, props.disabled)
+
+    [
+      "<button",
+      attrs(attrs),
+      ">",
+      nav_item_content(props, "lvn-nav-item__label"),
+      hint,
+      "</button>"
+    ]
+  end
+
+  # The decorative icon and the visible label of an item. The label is
+  # always text, so it is the accessible name.
+  defp nav_item_content(props, label_class) do
+    icon = if props[:icon], do: glyph(props.icon), else: []
+    [icon, "<span", attrs(class: label_class), ">", escape(props.label), "</span>"]
   end
 
   # The decorative glyph of an icon button. No inline size: `.lvn-icon`

@@ -77,7 +77,14 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.DropdownItem,
                Widgets.DatePicker,
                Widgets.Form,
-               Widgets.Theme
+               Widgets.Theme,
+               Widgets.Scaffold,
+               Widgets.AppBar,
+               Widgets.TabBar,
+               Widgets.Tab,
+               Widgets.BottomNavigationBar,
+               Widgets.Drawer,
+               Widgets.NavigationItem
              ]
     end
 
