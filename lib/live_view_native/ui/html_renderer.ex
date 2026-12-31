@@ -1751,6 +1751,92 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   def stylesheet_path, do: Application.app_dir(:live_view_native, @stylesheet)
 
   @doc """
+  Returns the HTML of the hot reload compile error panel
+  (`docs/adr/R-095.md`, D8).
+
+  `error` is the `error` of a `LiveViewNative.UI.HotReload.Status`. The
+  panel is a non-modal `<section role="alert">` named by its "Compile
+  error" heading. It holds a native "Hide" button (named "Hide compile
+  error"), the file and line, and the compiler message in a `<pre>`
+  inside a focusable region that scrolls by itself. Every value is
+  escaped.
+
+  ## Options
+
+    * `:hotkey` - `{aria_keyshortcuts, hint_text}` of the Hide action, or
+      `nil` for no hotkey. Defaults to `nil`.
+
+        iex> html = LiveViewNative.UI.HTMLRenderer.hot_reload_overlay(
+        ...>   %{file: "lib/a.ex", line: 3, message: "oops <b>"}, hotkey: {"Escape", "Esc"})
+        iex> html =~ ~s(role="alert")
+        true
+        iex> html =~ "oops &lt;b&gt;"
+        true
+  """
+  @spec hot_reload_overlay(map(), keyword()) :: String.t()
+  def hot_reload_overlay(%{message: message} = error, opts \\ []) do
+    {shortcut, hint} =
+      case Keyword.get(opts, :hotkey) do
+        {aria, text} when is_binary(aria) ->
+          {[~s( aria-keyshortcuts="), escape(aria), ~s(")],
+           [~s(<kbd class="lvn-hotkey" aria-hidden="true">), escape(text), "</kbd>"]}
+
+        nil ->
+          {[], []}
+      end
+
+    where =
+      case error do
+        %{file: file, line: line} when is_binary(file) and is_integer(line) ->
+          [escape(file), ", line ", Integer.to_string(line)]
+
+        %{file: file} when is_binary(file) ->
+          escape(file)
+
+        _unknown ->
+          "Unknown file"
+      end
+
+    IO.iodata_to_binary([
+      ~s(<section class="lvn-hot-reload" id="lvn-hot-reload" role="alert" ),
+      ~s(aria-labelledby="lvn-hot-reload-title">),
+      ~s(<h2 class="lvn-hot-reload__title" id="lvn-hot-reload-title">Compile error</h2>),
+      ~s(<button class="lvn-button lvn-button--text lvn-hot-reload__hide" type="button" ),
+      ~s(id="lvn-hot-reload-hide" phx-click="lvn:hot_reload_hide" ),
+      ~s(phx-value-lvn_widget="lvn-hot-reload-hide" aria-label="Hide compile error"),
+      shortcut,
+      ">Hide",
+      hint,
+      "</button>",
+      ~s(<p class="lvn-hot-reload__where">),
+      where,
+      "</p>",
+      ~s(<div class="lvn-hot-reload__message" tabindex="0" role="region" ),
+      ~s(aria-label="Compiler message"><pre>),
+      escape(to_string(message)),
+      "</pre></div></section>"
+    ])
+  end
+
+  @doc """
+  Returns the polite live region `#lvn-announcer` with `text`, the same
+  markup `LiveViewNative.UI.ScreenHost` renders. Used for hot reload
+  notices in an app without screens (`docs/adr/R-095.md`, D6).
+
+      iex> LiveViewNative.UI.HTMLRenderer.announcer("Compile error fixed")
+      ~s(<div class="lvn-visually-hidden" id="lvn-announcer" role="status" aria-live="polite" aria-atomic="true">Compile error fixed</div>)
+  """
+  @spec announcer(String.t()) :: String.t()
+  def announcer(text) when is_binary(text) do
+    IO.iodata_to_binary([
+      ~s(<div class="lvn-visually-hidden" id="lvn-announcer" role="status" ),
+      ~s(aria-live="polite" aria-atomic="true">),
+      escape(text),
+      "</div>"
+    ])
+  end
+
+  @doc """
   Returns the CSS class names for a screen transition, in order.
 
       iex> alias LiveViewNative.UI.HTMLRenderer

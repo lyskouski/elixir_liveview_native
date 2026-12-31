@@ -42,3 +42,4 @@
 - [R-062: `assert_accessible/1`, one accessibility check for a whole screen](R-062.md)
 - [R-063: focus, title announcement and return focus when screens switch, plus reduced motion](R-063.md)
 - [R-092: one project for all targets, the `ui:` manifest, `mix ui.run`, `mix ui.package` and `LiveViewNative.UI.Target`](R-092.md)
+- [R-095: hot reload for `mix ui.run` on the Web, keeping screen state, with `r` and `R` keys](R-095.md)

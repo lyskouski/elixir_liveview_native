@@ -126,6 +126,30 @@ defmodule Mix.Tasks.UiTasksTest do
       assert Mix.Tasks.Ui.Run.parse_args(["ios"]) == {:ios, [halt: false]}
     end
 
+    test "parse_args/1 accepts --no-hot-reload; an unknown option still prints the usage (R-095)" do
+      assert {:web, opts} = Mix.Tasks.Ui.Run.parse_args(["--no-hot-reload"])
+      assert Enum.sort(opts) == [halt: false, hot_reload: false]
+
+      assert {:web, opts} = Mix.Tasks.Ui.Run.parse_args(["web", "--no-hot-reload", "--halt"])
+      assert Enum.sort(opts) == [halt: true, hot_reload: false]
+
+      assert raise_message("ui.run", ["--no-hot-reload", "--bogus"]) =~ "usage: mix ui.run"
+    end
+
+    test "the moduledoc documents the keys and --no-hot-reload (R-095)" do
+      {:docs_v1, _, _, _, %{"en" => doc}, _, _} = Code.fetch_docs(Mix.Tasks.Ui.Run)
+
+      for text <- [
+            "--no-hot-reload",
+            "`r` - reload",
+            "`R` - restart",
+            "`h` - print",
+            "`q` - stop"
+          ] do
+        assert doc =~ text
+      end
+    end
+
     test "an invalid manifest is reported one line per field" do
       # The root project of this repository declares no ui:.
       error = assert_raise Mix.Error, fn -> Mix.Tasks.Ui.Run.load_project!() end

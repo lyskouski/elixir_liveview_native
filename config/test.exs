@@ -61,7 +61,11 @@ config :live_view_native_test_endpoint,
     %{path: "/screens", module: ScreensWeb.ScreensLive},
     %{path: "/screens/:screen", module: ScreensWeb.ScreensLive},
     %{path: "/gallery", module: GalleryWeb.GalleryLive},
-    %{path: "/gallery/:screen", module: GalleryWeb.GalleryLive}
+    %{path: "/gallery/:screen", module: GalleryWeb.GalleryLive},
+    # R-095: the hot reload fixture (test/fixtures/hot_reload_app), which
+    # the hot reload tests compile at run time.
+    %{path: "/hot_reload", module: HotReloadFixture.HostLive},
+    %{path: "/hot_reload/plain", module: HotReloadFixture.PlainLive}
   ]
 
 config :phoenix, :plug_init_mode, :runtime

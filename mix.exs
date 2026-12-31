@@ -46,6 +46,9 @@ defmodule LiveViewNative.MixProject do
       {:phoenix_view, "~> 2.0"},
       {:phoenix_live_view, "~> 1.0.18"},
       {:phoenix_live_reload, "~> 1.4", only: :test},
+      # Native file events for hot reload (docs/adr/R-095.md, D2); without
+      # it LiveViewNative.UI.HotReload polls.
+      {:file_system, "~> 1.0", optional: true},
       {:phoenix_template, "~> 1.0.4"},
       {:phoenix_html, "~> 3.3 or ~> 4.0 or ~> 4.1"},
       {:decimal, "~> 2.3", only: :test},
