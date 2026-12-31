@@ -317,14 +317,21 @@ defmodule LiveViewNative.UI.Display do
 
   def gesture_events(_widget), do: []
 
-  # `:double_tap_label` for `(:on_double_tap, "label")`, and so on. Only
-  # called with the declared gesture events, so the atoms exist.
-  defp gesture_prop(:on_tap, _suffix), do: nil
+  # `:double_tap_label` for `(:on_double_tap, "label")`, and so on. The
+  # atoms are built at compile time, so the result does not depend on
+  # which other modules happen to be loaded when this runs.
+  @gesture_props for event <- @gesture_parts,
+                     suffix <- ["label", "disabled"],
+                     into: %{},
+                     do:
+                       {{event, suffix},
+                        String.to_atom(
+                          String.replace_prefix(Atom.to_string(event), "on_", "") <>
+                            "_" <> suffix
+                        )}
 
-  defp gesture_prop(event, suffix) do
-    "on_" <> gesture = Atom.to_string(event)
-    String.to_existing_atom(gesture <> "_" <> suffix)
-  end
+  defp gesture_prop(:on_tap, _suffix), do: nil
+  defp gesture_prop(event, suffix), do: Map.fetch!(@gesture_props, {event, suffix})
 
   # Structure rules (docs/adr/R-032.md, D3)
 
