@@ -52,7 +52,7 @@ defmodule LiveViewNative.UI.Widgets.ThemeTest do
       assert def.accessibility.decorative == false
       # R-030 appends the app structure widgets right after Theme, and
       # R-031 the overlays after them, R-032 the display widgets and R-033
-      # the implicit animations.
+      # the implicit animations and R-034 the GestureDetector.
       assert Enum.drop_while(Widgets.core(), &(&1 != Widgets.Theme)) == [
                Widgets.Theme,
                Widgets.Scaffold,
@@ -77,7 +77,8 @@ defmodule LiveViewNative.UI.Widgets.ThemeTest do
                Widgets.CircularProgress,
                Widgets.AnimatedContainer,
                Widgets.AnimatedOpacity,
-               Widgets.AnimatedSwitcher
+               Widgets.AnimatedSwitcher,
+               Widgets.GestureDetector
              ]
     end
 

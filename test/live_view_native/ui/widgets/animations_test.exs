@@ -87,8 +87,10 @@ defmodule LiveViewNative.UI.Widgets.AnimationsTest do
   end
 
   describe "definitions" do
-    test "Widgets.core/0 ends with AnimatedContainer, AnimatedOpacity, AnimatedSwitcher" do
-      assert Enum.take(Widgets.core(), -4) == [Widgets.CircularProgress | @modules]
+    test "Widgets.core/0 ends with AnimatedContainer, AnimatedOpacity, AnimatedSwitcher and R-034's GestureDetector" do
+      assert Enum.take(Widgets.core(), -5) ==
+               [Widgets.CircularProgress | @modules] ++ [Widgets.GestureDetector]
+
       assert Enum.map(@modules, & &1.__widget_def__().type) == @types
     end
 
@@ -170,7 +172,7 @@ defmodule LiveViewNative.UI.Widgets.AnimationsTest do
       doc = moduledoc(Widgets)
       for module <- @modules, do: assert(doc =~ inspect(module))
       assert doc =~ "docs/adr/R-033.md"
-      assert doc =~ "R-034 remains"
+      assert doc =~ "all widget items through R-034 are in place"
     end
   end
 

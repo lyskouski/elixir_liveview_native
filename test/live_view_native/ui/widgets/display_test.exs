@@ -119,9 +119,14 @@ defmodule LiveViewNative.UI.Widgets.DisplayTest do
 
   describe "definitions" do
     test "Widgets.core/0 has Tooltip and the eight display widgets, in the ticket's order, before the R-033 animations" do
-      assert Enum.take(Widgets.core(), -12) ==
+      assert Enum.take(Widgets.core(), -13) ==
                [Widgets.Tooltip | @modules] ++
-                 [Widgets.AnimatedContainer, Widgets.AnimatedOpacity, Widgets.AnimatedSwitcher]
+                 [
+                   Widgets.AnimatedContainer,
+                   Widgets.AnimatedOpacity,
+                   Widgets.AnimatedSwitcher,
+                   Widgets.GestureDetector
+                 ]
     end
 
     test "types, roles and conditional roles follow the ADR" do
@@ -193,8 +198,8 @@ defmodule LiveViewNative.UI.Widgets.DisplayTest do
       doc = moduledoc(Widgets)
       for module <- @modules, do: assert(doc =~ inspect(module))
       assert doc =~ "docs/adr/R-032.md"
-      # R-033 added the implicit animations, so only R-034 remains.
-      assert doc =~ "R-034 remains"
+      # R-034 added the GestureDetector, the last widget item.
+      assert doc =~ "all widget items through R-034 are in place"
       refute doc =~ "R-032 to R-034"
     end
 

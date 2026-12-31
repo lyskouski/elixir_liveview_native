@@ -137,18 +137,22 @@ defmodule LiveViewNative.UI.Widgets do
       child that fades in or out.
     * `LiveViewNative.UI.Widgets.AnimatedSwitcher` (`"AnimatedSwitcher"`):
       one child that fades in when it is replaced by one with another `id`.
+    * `LiveViewNative.UI.Widgets.GestureDetector` (`"GestureDetector"`): one
+      child that reacts to tap, double tap, long press and swipes, with a
+      visible button for every gesture other than tap.
 
   Pass `core/0` to `LiveViewNative.UI.WidgetDef.validate_tree/2` or to a
-  renderer that accepts definitions. Later widget items (R-031 to R-034)
-  extend `core/0` and the renderers' mappings; R-031 added the overlays,
-  R-032 the display widgets and R-033 the implicit animations above, so
-  R-034 remains. See
+  renderer that accepts definitions. The widget items R-031 to R-034
+  extended `core/0` and the renderers' mappings: R-031 added the overlays,
+  R-032 the display widgets, R-033 the implicit animations and R-034 the
+  `GestureDetector` above, so all widget items through R-034 are in place.
+  See
   `docs/adr/R-007.md`, `docs/adr/R-020.md`, `docs/adr/R-021.md`,
   `docs/adr/R-022.md`, `docs/adr/R-023.md`, `docs/adr/R-093.md`,
   `docs/adr/R-024.md`, `docs/adr/R-025.md`, `docs/adr/R-026.md`,
   `docs/adr/R-027.md`, `docs/adr/R-028.md`, `docs/adr/R-029.md`,
-  `docs/adr/R-030.md`, `docs/adr/R-031.md`, `docs/adr/R-032.md` and
-  `docs/adr/R-033.md`.
+  `docs/adr/R-030.md`, `docs/adr/R-031.md`, `docs/adr/R-032.md`,
+  `docs/adr/R-033.md` and `docs/adr/R-034.md`.
   """
 
   alias LiveViewNative.UI.Widgets.{
@@ -183,6 +187,7 @@ defmodule LiveViewNative.UI.Widgets do
     Flexible,
     FloatingActionButton,
     Form,
+    GestureDetector,
     GridView,
     Icon,
     IconButton,
@@ -286,7 +291,8 @@ defmodule LiveViewNative.UI.Widgets do
         LiveViewNative.UI.Widgets.CircularProgress,
         LiveViewNative.UI.Widgets.AnimatedContainer,
         LiveViewNative.UI.Widgets.AnimatedOpacity,
-        LiveViewNative.UI.Widgets.AnimatedSwitcher
+        LiveViewNative.UI.Widgets.AnimatedSwitcher,
+        LiveViewNative.UI.Widgets.GestureDetector
       ]
 
   """
@@ -355,6 +361,7 @@ defmodule LiveViewNative.UI.Widgets do
       CircularProgress,
       AnimatedContainer,
       AnimatedOpacity,
-      AnimatedSwitcher
+      AnimatedSwitcher,
+      GestureDetector
     ]
 end

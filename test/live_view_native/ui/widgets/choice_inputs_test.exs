@@ -213,7 +213,7 @@ defmodule LiveViewNative.UI.Widgets.ChoiceInputsTest do
 
     test "core/0 has 47 modules, with Radio and the four new widgets before Form" do
       core = Widgets.core()
-      assert length(core) == 63
+      assert length(core) == 64
 
       assert Enum.slice(core, 33, 7) ==
                [Widgets.Radio | @modules] ++ [Widgets.Form, Widgets.Theme]

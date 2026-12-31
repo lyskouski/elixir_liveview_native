@@ -100,7 +100,8 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
                Widgets.CircularProgress,
                Widgets.AnimatedContainer,
                Widgets.AnimatedOpacity,
-               Widgets.AnimatedSwitcher
+               Widgets.AnimatedSwitcher,
+               Widgets.GestureDetector
              ]
     end
 

@@ -88,7 +88,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-034** Gestures: `GestureDetector` with tap, double tap, long press and swipe events delivered through a LiveView JS hook, with server-side event tests
 - [ ] **R-035** Accessibility audit of the library: a test runs `assert_accessible/1` on every widget in every state and checks theme color contrast against WCAG 2.1 AA, all gaps found are fixed, and `docs/accessibility.md` lists how each criterion is met
 - [ ] **R-036** Custom composite widgets: users build new widgets from existing ones with validated props via `WidgetDef`, documented with a tested example
 - [ ] **R-037** Gallery example: `examples/gallery` shows every widget on its own screen, and a test renders every gallery screen without errors
@@ -250,7 +249,7 @@ To let `SafeArea` see a phone's notch and system bars, add `viewport-fit=cover` 
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 ```
 
-Register the browser hooks in `assets/js/app.js`. They handle hotkeys, move the focus when screens switch, add arrow key navigation to tabs and focus handling to the drawer, keep the focus when an `AnimatedSwitcher` replaces its child, and report the window size so that a layout can adapt. Add the import, and add `hooks` to the existing `LiveSocket` options:
+Register the browser hooks in `assets/js/app.js`. They handle hotkeys, move the focus when screens switch, add arrow key navigation to tabs and focus handling to the drawer, keep the focus when an `AnimatedSwitcher` replaces its child, recognize tap, double tap, long press and swipes on a `GestureDetector`, and report the window size so that a layout can adapt. Add the import, and add `hooks` to the existing `LiveSocket` options:
 
 ```javascript
 import {Hooks as LvnUiHooks} from "../../deps/live_view_native/priv/static/live_view_native_ui.js"
@@ -324,6 +323,7 @@ Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one"
 | Overlays | `Dialog` with `DialogAction`, `BottomSheet`, `Snackbar`, `Tooltip` |
 | Display | `Card`, `ListTile`, `Divider`, `Chip`, `Badge`, `Avatar`, `LinearProgress`, `CircularProgress` |
 | Animations | `AnimatedContainer`, `AnimatedOpacity`, `AnimatedSwitcher` |
+| Gestures | `GestureDetector`, with tap, double tap, long press and swipes, and a visible button for every gesture other than tap |
 
 ### Next steps
 

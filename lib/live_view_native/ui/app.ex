@@ -519,6 +519,10 @@ defmodule LiveViewNative.UI.App do
 
   @default_href "/live_view_native_ui/live_view_native_ui.css"
 
+  # The core widget types with part actions and their parts
+  # (docs/adr/R-034.md, D6).
+  @part_action_types HTMLRenderer.__part_types__()
+
   @doc """
   Returns the widget tree to render for `assigns`.
 
@@ -1250,19 +1254,28 @@ defmodule LiveViewNative.UI.App do
     end
   end
 
-  # A `Chip` has two actions (docs/adr/R-032.md, D6): a disabled `action`
-  # disables the whole chip, and a disabled `delete_action` only its remove
-  # button, through `delete_disabled`. A chip has no children.
-  defp apply_disabled_actions(%Widget{type: "Chip", props: props} = widget, keymap) do
+  # A widget whose definition declares part events with an action, such as
+  # a `Chip` (docs/adr/R-032.md, D6) or a `GestureDetector`
+  # (docs/adr/R-034.md, D6): a disabled `action` disables the whole widget,
+  # and a disabled part action only its part button, through the part's
+  # disabled prop. The children are visited too, because a
+  # `GestureDetector` has one.
+  defp apply_disabled_actions(%Widget{type: type, props: props} = widget, keymap)
+       when is_map_key(@part_action_types, type) do
+    flags =
+      [action: :disabled] ++
+        for {_event, action, disabled} <- Map.fetch!(@part_action_types, type),
+            action != nil and disabled != nil,
+            do: {action, disabled}
+
     props =
-      Enum.reduce([action: :disabled, delete_action: :delete_disabled], props, fn
-        {action_key, flag}, props ->
-          if action_disabled?(keymap, Map.get(props, action_key)),
-            do: Map.put(props, flag, true),
-            else: props
+      Enum.reduce(flags, props, fn {action_key, flag}, props ->
+        if action_disabled?(keymap, Map.get(props, action_key)),
+          do: Map.put(props, flag, true),
+          else: props
       end)
 
-    %{widget | props: props}
+    recurse_disabled_actions(%{widget | props: props}, keymap)
   end
 
   # Any widget that may bind an action (`HTMLRenderer.__action_types__/0`:

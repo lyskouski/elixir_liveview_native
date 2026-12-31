@@ -1647,7 +1647,7 @@ defmodule LiveViewNative.UI.WidgetDefTest do
          ":else_role needs :role_if"},
         {"ElseRole",
          "accessibility role: :button, name: {:prop, :l}, role_if: {:bound, :on_press}, else_role: :button",
-         ":else_role must be one of [:text, :generic]"},
+         ":else_role must be one of [:text, :generic, :group]"},
         {"RoleIfShape",
          "accessibility role: :button, name: {:prop, :l}, role_if: :on_press, else_role: :text",
          ":role_if must be {:bound, event} or {:present, prop_name}"},
