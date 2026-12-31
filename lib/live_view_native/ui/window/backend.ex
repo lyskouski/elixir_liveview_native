@@ -18,9 +18,12 @@ defmodule LiveViewNative.UI.Window.Backend do
       already closed.
     * A backend never logs `config.url` and never returns it in an error,
       because it holds the desktop launch token.
-    * A backend adds no keyboard shortcuts, accelerator tables or menus of its
-      own, so it cannot override app, system or screen reader shortcuts.
-      Desktop hotkeys belong to R-064.
+    * A backend adds no keyboard shortcuts or accelerator tables of its own,
+      so it cannot override app, system or screen reader shortcuts. It
+      registers no menu bar or tray icon unless one is requested through
+      `LiveViewNative.UI.Services` (`docs/adr/R-040.md`), and then through
+      `LiveViewNative.UI.Desktop.Services.Backend`. Desktop hotkeys belong
+      to R-064.
   """
 
   @typedoc """

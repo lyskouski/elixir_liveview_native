@@ -17,8 +17,15 @@ defmodule LiveViewNative.UI.Window.WxBackend do
     * sends `{:lvn_window_backend, pid, :closed}` to the owner when the user
       closes the frame, then destroys it and exits normally.
 
-  It registers no accelerator table, menu bar or hotkey, never shows or logs
-  the URL, and does not copy the page `<title>` into the frame title.
+  It registers no accelerator table or hotkey, and no menu bar or tray icon
+  unless one is requested through `LiveViewNative.UI.Services`. It never
+  shows or logs the URL, and does not copy the page `<title>` into the
+  frame title.
+
+  The same process runs the desktop services of `docs/adr/R-040.md`: it
+  passes `{:services, op, args}` requests and every wx event it does not
+  handle itself to `LiveViewNative.UI.Desktop.Services.WxBackend`, because
+  wx calls must run in the process that owns the frame.
 
   All `:wx` modules are called only at run time, so the project compiles on
   an OTP build without `:wx`; `LiveViewNative.UI.Window.available?/0` tells
@@ -28,6 +35,8 @@ defmodule LiveViewNative.UI.Window.WxBackend do
   @behaviour LiveViewNative.UI.Window.Backend
 
   import Bitwise
+
+  alias LiveViewNative.UI.Desktop.Services.WxBackend, as: Services
 
   # Values of wx.hrl (wxWidgets 3.x). They are plain integers there, not
   # run-time constants, so they are copied here.
@@ -156,7 +165,15 @@ defmodule LiveViewNative.UI.Window.WxBackend do
     case create(config) do
       {:ok, state} ->
         :proc_lib.init_ack({:ok, self()})
-        loop(Map.merge(state, %{owner: config.owner, owner_ref: owner_ref, focused: false}))
+
+        loop(
+          Map.merge(state, %{
+            owner: config.owner,
+            owner_ref: owner_ref,
+            focused: false,
+            services: Services.initial_state()
+          })
+        )
 
       {:error, reason} ->
         :proc_lib.init_ack({:error, reason})
@@ -224,16 +241,51 @@ defmodule LiveViewNative.UI.Window.WxBackend do
         reply(from, %{env: state.env, frame: state.frame, webview: state.webview})
         loop(state)
 
+      # Desktop services run here, because wx objects belong to the process
+      # that owns the frame (docs/adr/R-040.md, D6).
+      {:lvn_wx, from, {:services, op, args}} ->
+        {result, services} =
+          try do
+            Services.in_frame(op, args, services_ctx(state), state.services)
+          catch
+            kind, reason -> {{:error, {kind, error_tag(reason)}}, state.services}
+          end
+
+        reply(from, result)
+        loop(%{state | services: services})
+
+      {:lvn_wx_services, message} ->
+        loop(%{state | services: services_step(:handle_message, message, state)})
+
       {:DOWN, ref, :process, _, _} when ref == state.owner_ref ->
         destroy(state)
         exit(:normal)
+
+      {:wx, _id, _obj, _data, _event} = event ->
+        loop(%{state | services: services_step(:handle_event, event, state)})
 
       _ ->
         loop(state)
     end
   end
 
+  defp services_ctx(state), do: %{frame: state.frame, webview: state.webview}
+
+  # A services failure never stops the window.
+  defp services_step(fun, message, state) do
+    apply(Services, fun, [message, services_ctx(state), state.services])
+  catch
+    _, _ -> state.services
+  end
+
   defp destroy(state) do
+    # The tray icon is not a child of the frame, so it goes first.
+    try do
+      Services.destroy(Map.get(state, :services))
+    catch
+      _, _ -> :ok
+    end
+
     try do
       :wxFrame.destroy(state.frame)
     catch

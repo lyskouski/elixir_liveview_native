@@ -425,6 +425,95 @@ defmodule LiveViewNative.UI.ScreenManager do
     end)
   end
 
+  @doc false
+  # Takes the commands every screen has queued with `Screen.command/2`, in
+  # the manager's add order, depth first into the child managers under
+  # each screen's `children:` keys (docs/adr/R-040.md, D2 and D3). Returns
+  # the manager with every queue cleared, and `{path, command}` pairs,
+  # where `path` names the screens from this manager down to the one that
+  # queued the command.
+  @spec __take_commands__(t()) :: {t(), [{[atom(), ...], LiveViewNative.UI.Command.t()}]}
+  def __take_commands__(%__MODULE__{} = manager) do
+    {screens, taken} =
+      Enum.reduce(manager.order, {manager.screens, []}, fn name, {screens, taken} ->
+        {screen, commands} = take_screen_commands(Map.fetch!(screens, name))
+        {Map.put(screens, name, screen), taken ++ commands}
+      end)
+
+    {%{manager | screens: screens}, taken}
+  end
+
+  defp take_screen_commands(%Screen{name: name, commands: own} = screen) do
+    {assigns, nested} =
+      Enum.reduce(children(screen), {screen.assigns, []}, fn key, {assigns, nested} ->
+        case Map.get(assigns, key) do
+          %__MODULE__{} = child ->
+            {child, commands} = __take_commands__(child)
+            {Map.put(assigns, key, child), nested ++ commands}
+
+          _other ->
+            {assigns, nested}
+        end
+      end)
+
+    commands =
+      Enum.map(own, &{[name], &1}) ++ Enum.map(nested, fn {path, c} -> {[name | path], c} end)
+
+    {%{screen | assigns: assigns, commands: []}, commands}
+  end
+
+  @doc false
+  # Lets the screen at `path` handle `event` with `handler`, when `path`
+  # follows the active chain from this manager (docs/adr/R-040.md, D3).
+  # Uses the same storing, navigation and nested counting as
+  # `dispatch_event/3`. Returns `{:error, :not_active, manager}` when the
+  # screen is not on the active chain.
+  @spec __dispatch_to__(t(), [atom(), ...], String.t(), Event.t()) ::
+          {:ok, t()} | {:error, :empty_history | :not_active, t()}
+  def __dispatch_to__(%__MODULE__{current: name} = manager, [name], handler, event)
+      when not is_nil(name) do
+    current = current(manager)
+
+    if children(current) == [] do
+      {_screen, result} = dispatch_own(manager, handler, event)
+      result
+    else
+      dispatch_parent(manager, current, handler, event)
+    end
+  end
+
+  def __dispatch_to__(%__MODULE__{current: name} = manager, [name | rest], handler, event)
+      when not is_nil(name) do
+    current = current(manager)
+
+    case find_active_child(current) do
+      {key, child} ->
+        case __dispatch_to__(%{child | widgets: manager.widgets}, rest, handler, event) do
+          {:error, :not_active, _child} ->
+            {:error, :not_active, manager}
+
+          {:ok, new_child} ->
+            store_child(manager, current, key, child, new_child, event)
+
+          {:error, :empty_history, new_child} ->
+            store_child(manager, current, key, child, new_child, event)
+        end
+
+      nil ->
+        {:error, :not_active, manager}
+    end
+  end
+
+  def __dispatch_to__(%__MODULE__{} = manager, _path, _handler, _event),
+    do: {:error, :not_active, manager}
+
+  defp store_child(manager, current, key, child, new_child, event) do
+    new_child = %{new_child | widgets: child.widgets}
+    new = store(manager, %{current | assigns: Map.put(current.assigns, key, new_child)})
+    delta = max(total(new_child) - total(child), 0)
+    {:ok, count_nested(manager, new, delta, event)}
+  end
+
   @doc """
   Returns an empty manager: no screens, no current screen, no history.
 

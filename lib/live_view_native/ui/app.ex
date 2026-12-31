@@ -350,6 +350,23 @@ defmodule LiveViewNative.UI.App do
   reads `aria-keyshortcuts` from the page on every key press, so a remap
   applies as soon as LiveView patches the page.
 
+  ## Services
+
+  An App asks for a native menu bar, a tray icon, a file dialog or a
+  notification by queuing a `LiveViewNative.UI.Command` with `command/2`
+  (screens of a `LiveViewNative.UI.ScreenHost` use
+  `LiveViewNative.UI.Screen.command/2`). On a connected view, `on_mount`
+  attaches a `:handle_info` hook (id `:lvn_services`) that runs the queue
+  in order once the current callback has returned, through
+  `LiveViewNative.UI.Services`, and turns each result into a call of
+  `handle_event/3` with the command's `reply` name and a
+  `%LiveViewNative.UI.Event{event: :on_result | :on_select}`. Every other
+  message still reaches your `handle_info/2`. See `docs/adr/R-040.md`.
+
+  Commands are built only by server code: no client message can create
+  one, so a web page cannot open a dialog or post a notification. On the
+  Web and on mobile every command answers `{:error, :unsupported}`.
+
   ## Hot reload
 
   While `mix ui.run` runs `LiveViewNative.UI.HotReload` (only in
@@ -569,6 +586,7 @@ defmodule LiveViewNative.UI.App do
     HTMLRenderer,
     Navigation,
     Overlay,
+    Services,
     Template,
     Theme,
     Widget,
@@ -726,6 +744,20 @@ defmodule LiveViewNative.UI.App do
         &LiveViewNative.UI.App.__handle_event__/3
       )
 
+    # Runs queued commands and turns service results into events
+    # (docs/adr/R-040.md, D2). Commands never run before the view connects.
+    socket =
+      if Phoenix.LiveView.connected?(socket) do
+        Phoenix.LiveView.attach_hook(
+          socket,
+          :lvn_services,
+          :handle_info,
+          &LiveViewNative.UI.App.__services_info__/2
+        )
+      else
+        socket
+      end
+
     if HotReload.enabled?() and Phoenix.LiveView.connected?(socket),
       do: hot_reload_mount(socket),
       else: {:cont, socket}
@@ -820,6 +852,154 @@ defmodule LiveViewNative.UI.App do
   defp notice_key(socket) do
     if function_exported?(socket.view, :__lvn_ui_screen_host__, 0),
       do: LiveViewNative.UI.ScreenHost.__navigation_count__(socket.assigns)
+  end
+
+  # -- services (docs/adr/R-040.md) -------------------------------------------------
+
+  @doc """
+  Queues a `LiveViewNative.UI.Command` for an App that is a single
+  LiveView, and returns the socket. The command runs once the current
+  callback (`mount/3`, `handle_event/3`, `handle_info/2` or
+  `handle_params/3`) has returned, and its result reaches
+  `handle_event/3` under the command's `reply` name. See "Services" in the
+  module documentation.
+
+      def handle_event("import", _event, socket) do
+        {:ok, open} = Command.open_file(id: "import", reply: "imported", title: "Import notes")
+        {:noreply, LiveViewNative.UI.App.command(socket, open)}
+      end
+
+  Before the LiveView is connected (the first, static render) the command
+  is dropped and logged at `:debug`; the connected mount runs the same code
+  again. Must be called in the LiveView's own process. Raises
+  `ArgumentError` when `command` is not a `%LiveViewNative.UI.Command{}`.
+  """
+  @spec command(Phoenix.LiveView.Socket.t(), LiveViewNative.UI.Command.t()) ::
+          Phoenix.LiveView.Socket.t()
+  def command(%Phoenix.LiveView.Socket{} = socket, %LiveViewNative.UI.Command{} = command),
+    do: __command__(socket, command, nil)
+
+  def command(socket, command) do
+    raise ArgumentError,
+          "command/2 expects a socket and a %LiveViewNative.UI.Command{}, got: " <>
+            "#{inspect(socket)} and #{inspect(command)}"
+  end
+
+  @doc false
+  # Queues `command` with the screen path it came from (`nil` for the App
+  # itself). Used by `command/2` and `LiveViewNative.UI.ScreenHost`.
+  @spec __command__(Phoenix.LiveView.Socket.t(), LiveViewNative.UI.Command.t(), [atom()] | nil) ::
+          Phoenix.LiveView.Socket.t()
+  def __command__(socket, %LiveViewNative.UI.Command{} = command, origin) do
+    if Phoenix.LiveView.connected?(socket) do
+      queue = socket.private[:lvn_command_queue] || []
+      if queue == [], do: send(self(), {:lvn_run_commands, make_ref()})
+      Phoenix.LiveView.put_private(socket, :lvn_command_queue, queue ++ [{origin, command}])
+    else
+      Logger.debug(
+        "#{inspect(socket.view)} dropped a #{command.kind} command before the LiveView connected"
+      )
+
+      socket
+    end
+  end
+
+  @doc false
+  # The `:handle_info` hook attached by `on_mount(:events, ...)` on a
+  # connected view. Runs the queued commands in order, and turns
+  # `{:lvn_service, ref, result}` into a call of the `reply` handler. Any
+  # other message continues to the app's own `handle_info/2`.
+  @spec __services_info__(term(), Phoenix.LiveView.Socket.t()) ::
+          {:cont | :halt, Phoenix.LiveView.Socket.t()}
+  def __services_info__({:lvn_run_commands, ref}, socket) when is_reference(ref) do
+    queue = socket.private[:lvn_command_queue] || []
+    socket = Phoenix.LiveView.put_private(socket, :lvn_command_queue, [])
+
+    socket =
+      Enum.reduce(queue, socket, fn {origin, command}, socket ->
+        {:ok, ref} = Services.run(command, reply_to: self())
+        track_command(socket, ref, command, origin)
+      end)
+
+    {:halt, socket}
+  end
+
+  def __services_info__({:lvn_service, ref, result}, socket) when is_reference(ref) do
+    pending = socket.private[:lvn_services] || %{}
+
+    case Map.fetch(pending, ref) do
+      {:ok, %{command: command, origin: origin}} ->
+        {outcome, keep?} =
+          case Services.__resolve__(command, result) do
+            {:deliver, event, keep?} -> {{:deliver, event}, keep?}
+            {:drop, reason, keep?} -> {{:drop, reason}, keep?}
+          end
+
+        pending = if keep?, do: pending, else: Map.delete(pending, ref)
+        socket = Phoenix.LiveView.put_private(socket, :lvn_services, pending)
+
+        if Services.__dialog_closed__?(command, result), do: Services.dialog_closed()
+
+        case outcome do
+          {:deliver, event} ->
+            {:halt, deliver_service_event(socket, origin, command.reply, event)}
+
+          {:drop, reason} when reason in [:disabled, :unknown_action] ->
+            # Never the value or a label: only the command and the reason.
+            Logger.warning(
+              "#{inspect(socket.view)} ignored a #{command.kind} selection " <>
+                "for #{inspect(command.id)} (#{inspect(reason)})"
+            )
+
+            {:halt, socket}
+
+          {:drop, _reason} ->
+            {:halt, socket}
+        end
+
+      :error ->
+        # A late result for a replaced menu, or a notification without
+        # `reply`.
+        {:halt, socket}
+    end
+  end
+
+  def __services_info__(_message, socket), do: {:cont, socket}
+
+  # Remembers what a result belongs to. The latest `set_menu`/`set_tray`
+  # of this LiveView replaces the earlier one, and `clear_*` forgets it.
+  defp track_command(socket, ref, command, origin) do
+    pending = socket.private[:lvn_services] || %{}
+
+    pending =
+      case command.kind do
+        kind when kind in [:set_menu, :clear_menu] -> drop_kind(pending, :set_menu)
+        kind when kind in [:set_tray, :clear_tray] -> drop_kind(pending, :set_tray)
+        _other -> pending
+      end
+
+    pending =
+      if command.reply != nil,
+        do: Map.put(pending, ref, %{command: command, origin: origin}),
+        else: pending
+
+    Phoenix.LiveView.put_private(socket, :lvn_services, pending)
+  end
+
+  defp drop_kind(pending, kind) do
+    pending |> Enum.reject(fn {_ref, entry} -> entry.command.kind == kind end) |> Map.new()
+  end
+
+  defp deliver_service_event(socket, origin, reply, event) when is_list(origin) do
+    LiveViewNative.UI.ScreenHost.__service_event__(origin, reply, event, socket)
+  end
+
+  defp deliver_service_event(socket, nil, reply, event) do
+    case call_handle_event(socket.view, reply, event, socket) do
+      {:halt, socket} -> socket
+      # There is no client push to reply to.
+      {:halt, _reply, socket} -> socket
+    end
   end
 
   @doc false

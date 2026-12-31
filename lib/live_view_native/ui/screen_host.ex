@@ -81,7 +81,13 @@ defmodule LiveViewNative.UI.ScreenHost do
       `handle_event/3`, it still receives every other event (its own
       `phx-*` elements); a clause of it that matches
       `%LiveViewNative.UI.Event{}` is never reached. `handle_info/2` is
-      untouched.
+      untouched, except for the framework's own `{:lvn_service, ...}` and
+      `{:lvn_run_commands, ...}` messages, which a hook handles first.
+    * runs the commands screens queue with
+      `LiveViewNative.UI.Screen.command/2` after each mount, event, URL
+      change and navigation helper, and delivers each result to the
+      screen that queued it while that screen is on the active chain
+      (`docs/adr/R-040.md`).
 
   A widget event for a widget that is not on the current screen is
   rejected by `LiveViewNative.UI.App` with `:unknown_widget`, so a forged
@@ -427,6 +433,8 @@ defmodule LiveViewNative.UI.ScreenHost do
       1.4.11, 2.2.2, 2.4.7). It is turned off with
       `prefers-reduced-motion: reduce` (WCAG 2.3.3).
   """
+
+  require Logger
 
   alias LiveViewNative.UI.{HTMLRenderer, Screen, ScreenManager, Transition}
   alias LiveViewNative.UI.Transition.NoTransition
@@ -958,14 +966,61 @@ defmodule LiveViewNative.UI.ScreenHost do
   # so there is no title yet (docs/adr/R-017.md). The title lists the
   # active chain, innermost first (docs/adr/R-018.md, Decision 3); for a
   # flat host it is the current screen's title.
+  #
+  # Every stored manager passes here, so the commands the screens queued
+  # are taken from it and handed to `LiveViewNative.UI.App`, which runs
+  # them once the current callback has returned (docs/adr/R-040.md, D2).
   defp put_manager(socket, manager) do
-    case ScreenManager.active_chain(manager) do
-      [] ->
-        Phoenix.Component.assign(socket, lvn_screen_manager: manager)
+    {manager, commands} = ScreenManager.__take_commands__(manager)
 
-      chain ->
-        title = chain |> Enum.reverse() |> Enum.map_join(" – ", & &1.title)
-        Phoenix.Component.assign(socket, lvn_screen_manager: manager, page_title: title)
+    socket =
+      case ScreenManager.active_chain(manager) do
+        [] ->
+          Phoenix.Component.assign(socket, lvn_screen_manager: manager)
+
+        chain ->
+          title = chain |> Enum.reverse() |> Enum.map_join(" – ", & &1.title)
+          Phoenix.Component.assign(socket, lvn_screen_manager: manager, page_title: title)
+      end
+
+    Enum.reduce(commands, socket, fn {path, command}, socket ->
+      LiveViewNative.UI.App.__command__(socket, command, path)
+    end)
+  end
+
+  @doc false
+  # Delivers a service result or selection to the screen at `path`, which
+  # queued the command (docs/adr/R-040.md, D3). A screen that is no longer
+  # on the active chain does not get it.
+  @spec __service_event__(
+          [atom(), ...],
+          String.t(),
+          LiveViewNative.UI.Event.t(),
+          Phoenix.LiveView.Socket.t()
+        ) :: Phoenix.LiveView.Socket.t()
+  def __service_event__(path, handler, event, socket) do
+    old = manager(socket)
+    %{widgets: widgets} = socket.view.__lvn_ui_app__()
+
+    case ScreenManager.__dispatch_to__(
+           ScreenManager.__put_widgets__(old, widgets),
+           path,
+           handler,
+           event
+         ) do
+      {:ok, manager} ->
+        navigated(socket, old, ScreenManager.__put_widgets__(manager, nil))
+
+      {:error, :empty_history, manager} ->
+        put_manager(socket, ScreenManager.__put_widgets__(manager, nil))
+
+      {:error, :not_active, _manager} ->
+        Logger.info(
+          "#{inspect(socket.view)} dropped a service result for " <>
+            "#{inspect(event.widget_id)} (:screen_not_active)"
+        )
+
+        socket
     end
   end
 

@@ -167,7 +167,8 @@ defmodule LiveViewNative.UI.Screen do
     * `c:on_pre_enter/1`, `c:on_enter/1`, `c:on_pre_leave/1`,
       `c:on_leave/1` - run during a switch. Default: `{:ok, screen}`.
 
-  The defaults can be overridden. Callbacks may change only `assigns`: a
+  The defaults can be overridden. Callbacks may change only `assigns`, and
+  queue commands with `command/2` (see "Commands"): a
   returned struct with another `module`, `name`, `title`, `retain`,
   `lazy`, `mounted` or `params` is rejected.
 
@@ -224,6 +225,38 @@ defmodule LiveViewNative.UI.Screen do
   (and so `LiveViewNative.UI.ScreenHost`) stores the returned screen first
   and then pushes, switches or pops. A screen can make one request per
   event and cannot reply to the client.
+
+  ## Commands
+
+  A screen asks for a native service (a file dialog, a notification, a
+  menu bar or a tray icon) by queuing a `LiveViewNative.UI.Command` with
+  `command/2` in any callback, and keeps returning the usual shapes:
+
+      def handle_event("import", _event, screen) do
+        {:ok, open} = Command.open_file(id: "import", reply: "imported", title: "Import notes")
+        {:noreply, LiveViewNative.UI.Screen.command(screen, open)}
+      end
+
+      def handle_event("imported", %Event{event: :on_result, value: {:ok, [path]}}, screen), do: ...
+      def handle_event("imported", %Event{value: :cancel}, screen), do: {:noreply, screen}
+      def handle_event("imported", %Event{value: {:error, _}}, screen), do: ...
+
+  `LiveViewNative.UI.ScreenHost` runs the queued commands once the
+  callback has returned, through `LiveViewNative.UI.Services`, and clears
+  the queue. The result comes back to the same screen's `handle_event/3`
+  under the command's `reply` name, while that screen is on the active
+  chain; otherwise it is dropped. Inside one screen, commands run in the
+  order they were queued. When several screens queue commands during one
+  host operation (for example `on_leave/1` of one screen and `on_enter/1`
+  of the next), they run in the manager's add order, depth first into
+  child managers.
+
+  Commands queued while the LiveView is not connected yet (the first,
+  static render) are dropped; the connected mount runs the same callbacks
+  again. A screen never reads the platform: every target runs every
+  command, and a target without the service answers
+  `{:error, :unsupported}`. `use LiveViewNative.UI.Screen` does not import
+  `command/2`.
 
   ## Callback order
 
@@ -298,12 +331,14 @@ defmodule LiveViewNative.UI.Screen do
     retain: true,
     lazy: false,
     mounted: true,
-    params: %{}
+    params: %{},
+    commands: []
   ]
 
   @typedoc """
   A screen: its module, name, title, plain-map assigns, its `retain` and
-  `lazy` options, whether it is mounted, and the params it was built with.
+  `lazy` options, whether it is mounted, the params it was built with, and
+  the commands queued with `command/2` that the host has not run yet.
   """
   @type t :: %__MODULE__{
           module: module(),
@@ -313,7 +348,8 @@ defmodule LiveViewNative.UI.Screen do
           retain: boolean(),
           lazy: boolean(),
           mounted: boolean(),
-          params: map()
+          params: map(),
+          commands: [LiveViewNative.UI.Command.t()]
         }
 
   @typedoc """
@@ -517,6 +553,33 @@ defmodule LiveViewNative.UI.Screen do
     raise ArgumentError,
           "update/3 expects a %LiveViewNative.UI.Screen{}, an atom key and a one-arity " <>
             "function, got: #{inspect(screen)}, #{inspect(key)} and #{inspect(fun)}"
+  end
+
+  # Commands
+
+  @doc """
+  Queues a `LiveViewNative.UI.Command` on the screen and returns the
+  screen. `assigns` is not touched. See "Commands" in the module
+  documentation.
+
+      iex> {:ok, notify} = LiveViewNative.UI.Command.notify(id: "saved", title: "Saved")
+      iex> screen = %LiveViewNative.UI.Screen{module: M, name: :s, title: "S"}
+      iex> screen = LiveViewNative.UI.Screen.command(screen, notify)
+      iex> {length(screen.commands), screen.assigns}
+      {1, %{}}
+
+  Raises `ArgumentError` when `screen` is not a screen or `command` is not
+  a `%LiveViewNative.UI.Command{}`.
+  """
+  @spec command(t(), LiveViewNative.UI.Command.t()) :: t()
+  def command(%__MODULE__{} = screen, %LiveViewNative.UI.Command{} = command) do
+    %{screen | commands: screen.commands ++ [command]}
+  end
+
+  def command(screen, command) do
+    raise ArgumentError,
+          "command/2 expects a %LiveViewNative.UI.Screen{} and a " <>
+            "%LiveViewNative.UI.Command{}, got: #{inspect(screen)} and #{inspect(command)}"
   end
 
   # Running the callbacks
