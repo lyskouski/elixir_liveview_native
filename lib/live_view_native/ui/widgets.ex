@@ -2,6 +2,10 @@ defmodule LiveViewNative.UI.Widgets do
   @moduledoc """
   The core widget definitions shipped with the framework.
 
+  `docs/accessibility.md` lists, for every core widget, its role, name
+  source, value, states, keyboard operation and hotkey support, and which
+  WCAG 2.1 AA criteria the framework meets (`docs/adr/R-035.md`).
+
   Each module is a `LiveViewNative.UI.WidgetDef` for one widget type:
 
     * `LiveViewNative.UI.Widgets.Column` (`"Column"`): children stacked

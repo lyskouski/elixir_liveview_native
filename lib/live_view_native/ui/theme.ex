@@ -45,14 +45,19 @@ defmodule LiveViewNative.UI.Theme do
 
     * at least 4.5:1 (1.4.3): `text` on `background`, `text` on `surface`,
       `on_primary` on `primary`, `primary` on `background` (outlined and
-      text button labels), `error` on `background`, `error` on `surface`;
-    * at least 3:1 (1.4.11, 2.4.7): `border` on `background`, `focus` on
-      `background`, `focus` on `surface`, and `on_primary` as the focus
-      ring on `primary`.
+      text button labels), `primary` on `surface` (text buttons inside
+      surface containers such as `AppBar`, `Drawer`, `Snackbar` and
+      `Card`), `error` on `background`, `error` on `surface`;
+    * at least 3:1 (1.4.11, 2.4.7): `border` on `background`, `border` on
+      `surface` (outlined controls inside surface containers), `focus` on
+      `background`, `focus` on `surface`, `on_primary` as the focus ring
+      on `primary`, and `primary` on `surface` as non-text (progress fills
+      on their track and the current navigation pill).
 
-  A pair is reported once, for the first minimum it fails. Both variants
-  are always checked, also when `brightness` forces one, because a later
-  change of brightness is not checked again.
+  `contrast_pairs/0` returns this list. A pair is reported once, for the
+  first minimum it fails. Both variants are always checked, also when
+  `brightness` forces one, because a later change of brightness is not
+  checked again.
 
   ## Errors
 
@@ -92,18 +97,24 @@ defmodule LiveViewNative.UI.Theme do
   @spacing_tokens [:xs, :s, :m, :l, :xl]
   @brightness_values [:system, :light, :dark]
 
-  # `{foreground, background, minimum, rule}` in the documented order.
+  # `{foreground, background, minimum, kind}` in the documented order. R-035
+  # added `{:primary, :surface}` and `{:border, :surface}`: the stylesheet
+  # puts primary text, progress fills and the navigation pill, and the
+  # borders of outlined controls, on `surface` containers.
   @pairs [
-    {:text, :background, 4.5, "text"},
-    {:text, :surface, 4.5, "text"},
-    {:on_primary, :primary, 4.5, "text"},
-    {:primary, :background, 4.5, "text"},
-    {:error, :background, 4.5, "text"},
-    {:error, :surface, 4.5, "text"},
-    {:border, :background, 3.0, "non-text"},
-    {:focus, :background, 3.0, "non-text"},
-    {:focus, :surface, 3.0, "non-text"},
-    {:on_primary, :primary, 3.0, "non-text"}
+    {:text, :background, 4.5, :text},
+    {:text, :surface, 4.5, :text},
+    {:on_primary, :primary, 4.5, :text},
+    {:primary, :background, 4.5, :text},
+    {:primary, :surface, 4.5, :text},
+    {:error, :background, 4.5, :text},
+    {:error, :surface, 4.5, :text},
+    {:border, :background, 3.0, :non_text},
+    {:border, :surface, 3.0, :non_text},
+    {:focus, :background, 3.0, :non_text},
+    {:focus, :surface, 3.0, :non_text},
+    {:on_primary, :primary, 3.0, :non_text},
+    {:primary, :surface, 3.0, :non_text}
   ]
 
   @default_light %{
@@ -478,6 +489,18 @@ defmodule LiveViewNative.UI.Theme do
   end
 
   @doc """
+  Returns every contrast pair a theme must meet, in check order, as
+  `{foreground, background, minimum, kind}`. `kind` is `:text` (WCAG 1.4.3)
+  or `:non_text` (1.4.11 and 2.4.7). See "Contrast" in the module
+  documentation and `docs/accessibility.md`.
+
+      iex> {:primary, :surface, 4.5, :text} in LiveViewNative.UI.Theme.contrast_pairs()
+      true
+  """
+  @spec contrast_pairs() :: [{color_token(), color_token(), float(), :text | :non_text}]
+  def contrast_pairs, do: @pairs
+
+  @doc """
   Returns the WCAG 2.1 contrast ratio of two `#rrggbb` colors, from 1.0 to
   21.0.
 
@@ -703,6 +726,9 @@ defmodule LiveViewNative.UI.Theme do
 
   defp name(path), do: Enum.map_join(path, ".", &Atom.to_string/1)
 
+  defp kind_name(:text), do: "text"
+  defp kind_name(:non_text), do: "non-text"
+
   defp check_contrast(theme) do
     errors =
       for variant <- @variants,
@@ -732,7 +758,7 @@ defmodule LiveViewNative.UI.Theme do
             message:
               "the #{variant} #{fg} color on #{bg} has a contrast ratio of " <>
                 "#{:erlang.float_to_binary(shown, decimals: 2)}:1, below the " <>
-                "#{minimum}:1 WCAG 2.1 AA minimum for #{kind} content"
+                "#{minimum}:1 WCAG 2.1 AA minimum for #{kind_name(kind)} content"
           }
 
           {[error | errors], MapSet.put(failed, {fg, bg})}

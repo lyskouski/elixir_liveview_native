@@ -80,8 +80,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   | `Chip` | `<span id="<id>" class="lvn-chip">[glyph]label</span>` | bound `on_press` → the content in `<button id="<id>" class="lvn-chip__main" type="button" phx-click=…>` and no `id` on the `<span>`, `selected` set → `aria-pressed="<selected>"`, `selected: true` → class `lvn-chip--selected` and an `aria-hidden` check glyph first; bound `on_delete` → `<button class="lvn-chip__delete" type="button" aria-label="<delete_label>" phx-click=… phx-value-lvn_event="on_delete"><svg … aria-hidden="true">close</svg></button>` last; `disabled: true` → class `lvn-chip--disabled` and `disabled` on both buttons, `delete_disabled: true` on the remove button only; `action` and `delete_action` as `Button` |
   | `Badge` | `<span id="<id>" class="lvn-badge">…child…<span class="lvn-badge__count" aria-hidden="true">text</span><span id="<id>-label" hidden>label</span></span>` | the child's control gets `aria-describedby="<id>-label"` (before a `Tooltip` bubble's id); no `count` → class `lvn-badge__count lvn-badge__count--dot` and no text; a count above `max` → `<max>+`; `count: 0` and `show_zero: false` → only the child, no count, no label |
   | `Avatar` | `<img id="<id>" class="lvn-avatar lvn-avatar--<size>" src="<src>" alt="<label>">` | no `asset` or `url` → `<span class="lvn-avatar lvn-avatar--<size>" role="img" aria-label="<label>"><span class="lvn-avatar__initials" aria-hidden="true">initials</span></span>`, or the `aria-hidden` person glyph without `initials`; `decorative: true` → `alt=""`, or `aria-hidden="true"` instead of `role` and `aria-label` |
-  | `LinearProgress` | `<div id="<id>" class="lvn-linear-progress"><span class="lvn-linear-progress__label" aria-hidden="true">label</span><div class="lvn-linear-progress__bar" role="progressbar" aria-label="<label>" aria-valuemin="<min>" aria-valuemax="<max>" aria-valuenow="<value>"><span class="lvn-linear-progress__track" aria-hidden="true"><span class="lvn-linear-progress__fill" style="--lvn-progress:<percent>"></span></span></div></div>` | `value_text` → `aria-valuetext`; no `value` → class `lvn-linear-progress--indeterminate`, `aria-busy="true"`, no `aria-valuenow`, `aria-valuetext` or `style`; `show_label: false` → no label `<span>` |
-  | `CircularProgress` | `<div id="<id>" class="lvn-circular-progress lvn-circular-progress--<size>"><div class="lvn-circular-progress__bar" role="progressbar" … style="--lvn-progress:<percent>"><svg class="lvn-circular-progress__ring" viewBox="0 0 24 24" focusable="false" aria-hidden="true">…two circles…</svg></div><span class="lvn-circular-progress__label" aria-hidden="true">label</span></div>` | as `LinearProgress`, with class `lvn-circular-progress--indeterminate` |
+  | `LinearProgress` | `<div id="<id>" class="lvn-linear-progress" aria-live="polite"><span class="lvn-linear-progress__label" aria-hidden="true">label</span><div class="lvn-linear-progress__bar" role="progressbar" aria-label="<label>" aria-valuemin="<min>" aria-valuemax="<max>" aria-valuenow="<value>"><span class="lvn-linear-progress__track" aria-hidden="true"><span class="lvn-linear-progress__fill" style="--lvn-progress:<percent>"></span></span></div></div>` | `value_text` → `aria-valuetext`; no `value` → class `lvn-linear-progress--indeterminate`, `aria-busy="true"`, no `aria-valuenow`, `aria-valuetext` or `style`; `show_label: false` → no label `<span>` |
+  | `CircularProgress` | `<div id="<id>" class="lvn-circular-progress lvn-circular-progress--<size>" aria-live="polite"><div class="lvn-circular-progress__bar" role="progressbar" … style="--lvn-progress:<percent>"><svg class="lvn-circular-progress__ring" viewBox="0 0 24 24" focusable="false" aria-hidden="true">…two circles…</svg></div><span class="lvn-circular-progress__label" aria-hidden="true">label</span></div>` | as `LinearProgress`, with class `lvn-circular-progress--indeterminate` |
   | `AnimatedContainer` | `<div class="lvn-container lvn-animated lvn-animated--<curve>" style="--lvn-animation-duration:<n>ms">…child…</div>` | as `Container`: `color: c` → class `lvn-container--<c>` before `lvn-animated`, and the size custom properties before `--lvn-animation-duration`; `curve` → `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out` (`_` as `-`) |
   | `AnimatedOpacity` | `<div class="lvn-animated-opacity lvn-animated lvn-animated--<curve>" style="--lvn-opacity:<v>;--lvn-animation-duration:<n>ms">…child…</div>` | hidden (`opacity: 0` or `decorative: true`, `WidgetDef.hidden?/2`) → `aria-hidden="true" inert` before `style` |
   | `AnimatedSwitcher` | `<div id="<id>" class="lvn-animated-switcher" phx-hook="LvnSwitcher" tabindex="-1" data-lvn-child="<child id>" style="--lvn-animation-duration:<n>ms"><div id="<id>--<child id>" class="lvn-animated-switcher__child lvn-animated lvn-animated--<curve>">…child…</div></div>` | a new child `id` gives a new wrapper `id`, so LiveView inserts a new element, which fades in; the switcher needs an `id` (`:missing_id`) |
@@ -4985,7 +4985,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
     [
       "<div",
-      attrs(id: widget.id, class: class),
+      attrs(id: widget.id, class: class, "aria-live": "polite"),
       ">",
       progress_label(props, "lvn-linear-progress__label"),
       "<div",
@@ -5012,7 +5012,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
     [
       "<div",
-      attrs(id: widget.id, class: class),
+      attrs(id: widget.id, class: class, "aria-live": "polite"),
       "><div",
       attrs(progress_attrs(props, "lvn-circular-progress__bar", style)),
       ~s(><svg class="lvn-circular-progress__ring" viewBox="0 0 24 24" focusable="false" ),

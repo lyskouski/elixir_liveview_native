@@ -85,6 +85,61 @@ defmodule LiveViewNative.UI.ThemeTest do
     end
   end
 
+  describe "contrast_pairs/0 and the R-035 surface pairs (docs/adr/R-035.md, D5)" do
+    test "the list keeps the R-029 pairs in order and adds the surface pairs" do
+      assert Theme.contrast_pairs() == [
+               {:text, :background, 4.5, :text},
+               {:text, :surface, 4.5, :text},
+               {:on_primary, :primary, 4.5, :text},
+               {:primary, :background, 4.5, :text},
+               {:primary, :surface, 4.5, :text},
+               {:error, :background, 4.5, :text},
+               {:error, :surface, 4.5, :text},
+               {:border, :background, 3.0, :non_text},
+               {:border, :surface, 3.0, :non_text},
+               {:focus, :background, 3.0, :non_text},
+               {:focus, :surface, 3.0, :non_text},
+               {:on_primary, :primary, 3.0, :non_text},
+               {:primary, :surface, 3.0, :non_text}
+             ]
+
+      for {fg, bg, minimum} <- @pairs do
+        assert Enum.any?(Theme.contrast_pairs(), &match?({^fg, ^bg, ^minimum, _}, &1))
+      end
+    end
+
+    test "the defaults meet both new pairs in both variants" do
+      for variant <- [:light, :dark] do
+        colors = Theme.effective_colors(Theme.default(), variant)
+        assert Theme.contrast_ratio(colors.primary, colors.surface) >= 4.5
+        assert Theme.contrast_ratio(colors.border, colors.surface) >= 3.0
+      end
+    end
+
+    # Audit R-035: these themes passed `new/1` before, and their primary
+    # text, progress fills and outlined borders failed on surface.
+    test "a primary that passes on background but fails on surface is rejected (1.4.3)" do
+      assert Theme.contrast_ratio("#767676", "#ffffff") >= 4.5
+      assert Theme.contrast_ratio("#767676", "#f3f3f3") < 4.5
+
+      assert {:error, [%{reason: :insufficient_contrast, pair: {:primary, :surface}} = error | _]} =
+               Theme.new(colors: %{light: %{primary: "#767676"}})
+
+      assert error.variant == :light
+      assert error.message =~ "4.5:1 WCAG 2.1 AA minimum for text content"
+    end
+
+    test "a border that passes on background but fails on surface is rejected (1.4.11)" do
+      assert Theme.contrast_ratio("#8f8f8f", "#ffffff") >= 3.0
+      assert Theme.contrast_ratio("#8f8f8f", "#f3f3f3") < 3.0
+
+      assert {:error, [%{reason: :insufficient_contrast, pair: {:border, :surface}} = error | _]} =
+               Theme.new(colors: %{light: %{border: "#8f8f8f"}})
+
+      assert error.message =~ "3.0:1 WCAG 2.1 AA minimum for non-text content"
+    end
+  end
+
   describe "new/1 and merge/2" do
     test "the #777777 dark text example fails text on background first (1.4.3)" do
       assert {:error, [first | _] = errors} = Theme.new(colors: %{dark: %{text: "#777777"}})

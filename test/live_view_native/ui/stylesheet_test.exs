@@ -1488,7 +1488,7 @@ defmodule LiveViewNative.UI.StylesheetTest do
                ~r/\.lvn-switch__input\s*\{\s*appearance:\s*auto;/
     end
 
-    test "text field colors: base text on the background fill, placeholder in the border color",
+    test "text field colors: base text on the background fill, italic placeholder in text color",
          %{css: css} do
       field = declarations(rule(css, ".lvn-text-field__input"))
       assert {"color", "var(--lvn-base-text)"} in field
@@ -1496,7 +1496,9 @@ defmodule LiveViewNative.UI.StylesheetTest do
       assert {"border", "2px solid var(--lvn-color-border)"} in field
 
       placeholder = declarations(rule(css, ".lvn-text-field__input::placeholder"))
-      assert {"color", "var(--lvn-color-border)"} in placeholder
+      # Audit R-035 (1.4.3): text color, checked by Theme at 4.5:1.
+      assert {"color", "var(--lvn-color-text)"} in placeholder
+      assert {"font-style", "italic"} in placeholder
       assert {"opacity", "1"} in placeholder
 
       for selector <- [".lvn-text-field", ".lvn-checkbox", ".lvn-switch", ".lvn-radio"] do

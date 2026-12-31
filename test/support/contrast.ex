@@ -11,6 +11,16 @@ defmodule LiveViewNative.UI.Contrast do
     |> Map.new(fn [name, hex] -> {name, String.downcase(hex)} end)
   end
 
+  @doc """
+  Every `--lvn-dark-color-*` custom property in `css`, with the `dark-`
+  removed (`--lvn-color-text`), to lowercase hex (docs/adr/R-035.md, D3).
+  """
+  def dark_colors(css) do
+    ~r/--lvn-dark-color-([a-z-]+):\s*(#[0-9a-fA-F]{6})\b/
+    |> Regex.scan(css, capture: :all_but_first)
+    |> Map.new(fn [name, hex] -> {"--lvn-color-" <> name, String.downcase(hex)} end)
+  end
+
   @doc "WCAG 2.1 relative luminance of a `#rrggbb` color."
   def luminance("#" <> <<r::binary-size(2), g::binary-size(2), b::binary-size(2)>>) do
     [r, g, b] =

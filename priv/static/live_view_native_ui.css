@@ -387,8 +387,15 @@
   border-radius: 0.25rem;
 }
 
+/*
+ * The placeholder is text, so it needs 4.5:1 (1.4.3). It uses the text
+ * color, which LiveViewNative.UI.Theme checks at 4.5:1 on the background
+ * for every theme, and italics tell it apart from an entered value
+ * without relying on color (1.4.1). Audit R-035.
+ */
 .lvn-text-field__input::placeholder {
-  color: var(--lvn-color-border);
+  color: var(--lvn-color-text);
+  font-style: italic;
   opacity: 1;
 }
 
@@ -1671,6 +1678,16 @@
   outline-offset: -2px;
 }
 
+/*
+ * The tab panel (R-030) is any widget the TabBar names in its panel prop;
+ * the renderer makes it focusable with tabindex="0" but gives it no class
+ * of its own, so it is matched by role. Audit R-035 (2.4.7).
+ */
+[role="tabpanel"][tabindex="0"]:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}
+
 .lvn-tab:disabled,
 .lvn-nav-item:disabled {
   cursor: not-allowed;
@@ -1701,7 +1718,8 @@
 /*
  * The pill around the icon of the current item. It is outlined, not
  * filled, because an icon keeps the text color (R-024); the primary
- * outline reaches 3:1 on the background and the surface (1.4.11).
+ * outline reaches 3:1 on the background and the surface (1.4.11), which
+ * LiveViewNative.UI.Theme checks for every theme since R-035.
  */
 .lvn-nav-item--current .lvn-icon {
   padding: 0.125em 0.5em;

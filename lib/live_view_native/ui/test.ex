@@ -108,7 +108,9 @@ defmodule LiveViewNative.UI.Test do
 
   `assert_accessible/1` checks only what the tree and keymap encode. It
   does not check contrast, text size, reflow, focus visibility or
-  announcements.
+  announcements. `docs/accessibility.md` says which WCAG 2.1 AA criteria
+  the framework meets, which ones the app must meet, and which tests
+  cover the rest (`docs/adr/R-035.md`).
 
   Words used below:
 
@@ -1262,6 +1264,11 @@ defmodule LiveViewNative.UI.Test do
   mismatched key with its expected and actual value, or says that no
   widget has the id.
 
+  Asking for an accessibility key of a widget that is in the tree but
+  renders nothing, such as a closed `Dialog`, `BottomSheet` or server-mode
+  `Tooltip`, fails with a message that says it is not exposed to assistive
+  technology.
+
   Raises `ArgumentError` for a missing `:id`, an unknown key, a `:props` or
   `:state` that is not a keyword list, or a target that is not a target.
   Asking for an accessibility key on a `LiveViewNative.UI.TestRenderer`
@@ -1286,10 +1293,19 @@ defmodule LiveViewNative.UI.Test do
       fail!("assert_widget/2: no widget has id #{inspect(id)}")
     end
 
-    info =
-      if Enum.any?(expectations, fn {key, _} -> key in @accessibility_keys end) do
-        node_info!(resolved, id)
-      end
+    accessibility? = Enum.any?(expectations, fn {key, _} -> key in @accessibility_keys end)
+    info = if accessibility?, do: node_info!(resolved, id)
+
+    # A closed `Dialog` or `BottomSheet` and a closed server-mode `Tooltip`
+    # render nothing, so they have no node in
+    # `TestRenderer.accessibility/1` (docs/adr/R-035.md, Audit R-035).
+    if accessibility? and info == nil do
+      fail!(
+        "assert_widget/2: widget #{inspect(id)} is in the tree but not exposed to " <>
+          "assistive technology (a closed Dialog, BottomSheet or server-mode Tooltip " <>
+          "renders nothing), so it has no role, name, value, state or description"
+      )
+    end
 
     mismatches =
       expectations
