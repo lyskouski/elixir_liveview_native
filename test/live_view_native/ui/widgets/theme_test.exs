@@ -236,6 +236,21 @@ defmodule LiveViewNative.UI.Widgets.ThemeTest do
               ]} = HTMLRenderer.render(outer, [])
     end
 
+    # Audit R-035: primary and border on surface were not checked, so these
+    # overrides rendered primary text, fills and outlines below the minimum
+    # inside surface containers.
+    test ":insufficient_contrast for primary or border on surface (1.4.3, 1.4.11)" do
+      for {token, color, pair} <- [
+            {:primary, "#767676", {:primary, :surface}},
+            {:border, "#8f8f8f", {:border, :surface}}
+          ] do
+        tree = theme(overrides: %{colors: %{light: %{token => color}}})
+
+        assert {:error, [%{path: [], reason: :insufficient_contrast, pair: ^pair} | _]} =
+                 HTMLRenderer.render(tree, [])
+      end
+    end
+
     test "the app theme is the ancestor at the root" do
       {:ok, app} = Theme.new(colors: %{light: %{background: "#dddddd"}})
       inner = theme(overrides: %{colors: %{light: %{text: "#6b6b6b"}}})

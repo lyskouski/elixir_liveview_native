@@ -796,6 +796,20 @@ defmodule LiveViewNative.UI.Widgets.AppStructureTest do
       assert body =~ ~r/outline:\s*2px solid var\(--lvn-color-focus\);/
     end
 
+    # Audit R-035 (2.4.7): the panel is focusable (tabindex="0") but had no
+    # focus-visible rule, because it has no class of its own.
+    test "the focusable tab panel has a focus-visible ring", %{css: css} do
+      doc =
+        Floki.parse_fragment!(
+          html!(Widget.new("Column", [], [tab_bar(selected: "profile"), panel()]))
+        )
+
+      assert [_] = Floki.find(doc, ~s(#panel[role="tabpanel"][tabindex="0"]))
+
+      body = rule(css, ~s([role="tabpanel"][tabindex="0"]:focus-visible))
+      assert body =~ ~r/outline:\s*2px solid var\(--lvn-color-focus\);/
+    end
+
     test "the selected tab and the current item have an indicator and bold text", %{css: css} do
       for selector <- [".lvn-tab--selected", ".lvn-nav-item--current"] do
         body = rule(css, selector)

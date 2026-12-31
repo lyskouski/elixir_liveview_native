@@ -859,6 +859,17 @@ defmodule LiveViewNative.UI.Widgets.DisplayTest do
       end
     end
 
+    # Audit R-035 (4.1.3): a progress widget is a polite live region in
+    # every state, and it never takes focus.
+    test "LinearProgress and CircularProgress are polite live regions in every state" do
+      for build <- [&linear/1, &circular/1],
+          props <- [[value: 0], [value: 40, value_text: "40 %"], [value: 100], []] do
+        doc = doc(build.([id: "p"] ++ props))
+        assert attr(doc, "#p", "aria-live") == "polite"
+        assert Floki.find(doc, "[autofocus], [tabindex]") == []
+      end
+    end
+
     test "Card: role and aria-label only when labelled" do
       assert attr(doc(card(label: "Account")), ".lvn-card", "role") == "group"
       assert attr(doc(card(label: "Account")), ".lvn-card", "aria-label") == "Account"

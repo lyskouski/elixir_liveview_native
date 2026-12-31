@@ -685,6 +685,26 @@ defmodule LiveViewNative.UI.Widgets.OverlaysTest do
       state = test_state(page([opener(), dialog()]))
       assert_widget(state, id: "delete", state: [expanded: false])
     end
+
+    # Audit R-035: a closed overlay has no accessibility node, and
+    # assert_widget/2 raised a KeyError instead of saying so.
+    test "assert_widget/2 says a closed overlay is not exposed, instead of crashing" do
+      closed = [
+        page([opener(), dialog()]),
+        page([more(), sheet()]),
+        page([tooltip(open: false, events: [on_dismiss: "hide"])])
+      ]
+
+      for {tree, id} <- Enum.zip(closed, ["confirm", "options", "tip"]) do
+        error =
+          assert_raise ExUnit.AssertionError, fn ->
+            assert_widget(test_state(tree), id: id, role: :dialog)
+          end
+
+        assert error.message =~ "not exposed to assistive technology"
+        assert assert_widget(test_state(tree), id: id).id == id
+      end
+    end
   end
 
   describe "assert_accessible/2 in every state" do
