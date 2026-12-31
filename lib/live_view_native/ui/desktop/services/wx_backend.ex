@@ -334,7 +334,10 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackend do
   # status-notifier host shows none, and Windows and macOS always have one.
   @spec tray_available?() :: boolean()
   def tray_available? do
-    if function_exported?(:wxTaskBarIcon, :isAvailable, 0) do
+    # `function_exported?/3` does not load the module, so load it first, or
+    # a not yet loaded `:wxTaskBarIcon` would look like a missing binding.
+    if Code.ensure_loaded?(:wxTaskBarIcon) and
+         function_exported?(:wxTaskBarIcon, :isAvailable, 0) do
       apply(:wxTaskBarIcon, :isAvailable, []) == true
     else
       :os.type() != {:unix, :linux}

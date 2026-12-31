@@ -245,6 +245,13 @@ defmodule LiveViewNative.UI.Desktop.ServicesTest do
         MockBackend.simulate_menu_select(handle, :save)
         settle(view)
         assert length(events(view, mode)) == 1
+
+        # The next menu command forgets the clear_menu entry, so pending
+        # entries do not pile up.
+        press(view, "set-menu")
+        assert_receive {:mock_desktop_services, :set_menu, _}
+        pending = :sys.get_state(view.pid).socket.private.lvn_services
+        assert [%{command: %{kind: :set_menu}}] = Map.values(pending)
       end
     end
 

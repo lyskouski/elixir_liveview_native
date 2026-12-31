@@ -973,8 +973,10 @@ defmodule LiveViewNative.UI.App do
 
     pending =
       case command.kind do
-        kind when kind in [:set_menu, :clear_menu] -> drop_kind(pending, :set_menu)
-        kind when kind in [:set_tray, :clear_tray] -> drop_kind(pending, :set_tray)
+        # A `clear_*` entry only waits for a failure that never comes on
+        # success, so the next menu or tray command forgets it too.
+        kind when kind in [:set_menu, :clear_menu] -> drop_kind(pending, [:set_menu, :clear_menu])
+        kind when kind in [:set_tray, :clear_tray] -> drop_kind(pending, [:set_tray, :clear_tray])
         _other -> pending
       end
 
@@ -986,8 +988,8 @@ defmodule LiveViewNative.UI.App do
     Phoenix.LiveView.put_private(socket, :lvn_services, pending)
   end
 
-  defp drop_kind(pending, kind) do
-    pending |> Enum.reject(fn {_ref, entry} -> entry.command.kind == kind end) |> Map.new()
+  defp drop_kind(pending, kinds) do
+    pending |> Enum.reject(fn {_ref, entry} -> entry.command.kind in kinds end) |> Map.new()
   end
 
   defp deliver_service_event(socket, origin, reply, event) when is_list(origin) do

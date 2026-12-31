@@ -173,6 +173,13 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackendTest do
        ctx do
     available = WxBackend.tray_available?()
     assert WxBackend.supported?(ctx.handle, :tray) == available
+
+    # Where OTP binds wxTaskBarIcon::IsAvailable(), it is the answer.
+    if Code.ensure_loaded?(:wxTaskBarIcon) and
+         function_exported?(:wxTaskBarIcon, :isAvailable, 0) do
+      assert available == (wx(:wxTaskBarIcon, :isAvailable, []) == true)
+    end
+
     assert WxBackend.supported?(ctx.handle, :menu)
     assert WxBackend.supported?(ctx.handle, :open_file)
 
