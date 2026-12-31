@@ -2,8 +2,11 @@ You are one stage of an automated pipeline working in this Elixir repository. No
 
 - The project goal is in `docs/ABOUT.md`. It takes priority over the older description in `README.md`.
 - The pipeline does all git and GitHub work. Do not commit, push or open anything.
-- Do not change `factory/`, `.github/`, `.claude/` or any `CLAUDE.md`. If the task needs such a change, describe it in your output for a person to make.
+- Do not change `factory/`, `.github/`, `.claude/`, or any `CLAUDE.md`. If the task needs such a change, describe it in your output for a person to make.
 - `.factory/` is a scratch folder for handing files over. It is never committed.
 - The section "Required for every item" in the `README.md` roadmap applies to all work. Apps are written once for all platforms, so never add code for one platform to a screen, an example app or a shared component, and give every override a working default. Every component and every action must meet WCAG 2.1 level AA, including screen reader support and hotkeys. If the current item touches neither, say so in one line and move on.
+- When something can only be proved on a certain system or device, use the first of these that works:
+  1. This machine, if it has what is needed. Windows open on a virtual display.
+  2. A script `ci/platform/<platform>/<id>.sh`, for example `ci/platform/windows/R-043.sh`. GitHub Actions runs it on a real machine of that platform for every pull request: `linux` (Ubuntu with Erlang's WebView and a display), `windows`, `macos`, `ios` (macOS with Xcode and the simulator) and `android` (an emulator). The workflow already exists, so where the roadmap or an ADR asks for a "CI job", this script is that job.
+  3. A person, only for what neither can do, such as feeling a vibration or signing in to a store.
 - Do only this stage. Write in plain, specific English.
-

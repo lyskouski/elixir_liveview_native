@@ -20,6 +20,8 @@ MAX_CONTINUES="${FACTORY_MAX_CONTINUES:-3}"   # how often one stage may be conti
 STAGE_TIMEOUT="${FACTORY_STAGE_TIMEOUT:-45m}"
 CI_WAIT="${FACTORY_CI_WAIT:-480}"             # seconds to wait for CI per tick
 PAUSE_AFTER_PLAN="${FACTORY_PAUSE_AFTER_PLAN:-0}"
+MAX_CI_FIXES="${FACTORY_MAX_CI_FIXES:-6}"     # how often platform checks may send a task back
+USE_PHONE="${FACTORY_USE_PHONE:-0}"           # 1 = tests may use a connected Android phone
 BASE=main
 LATER=75                                      # exit code: not a failure, try next tick
 
@@ -50,7 +52,9 @@ if [[ -n "$SSH_CMD" ]]; then export GIT_SSH_COMMAND="$SSH_CMD -o BatchMode=yes";
 sync_repo() {
   [[ -d "$WORK/.git" ]] || git clone -q "$ORIGIN" "$WORK"
   g config user.name "$NAME"; g config user.email "$EMAIL"
-  grep -qx '/.factory/' "$WORK/.git/info/exclude" || echo '/.factory/' >> "$WORK/.git/info/exclude"
+  local dir; for dir in /.factory/ /ci/output/; do
+    grep -qx "$dir" "$WORK/.git/info/exclude" || echo "$dir" >> "$WORK/.git/info/exclude"
+  done
   g fetch -q --prune origin
   g reset -q --hard; g clean -qfd
   rm -rf "$OUT"; mkdir -p "$OUT"
@@ -148,6 +152,47 @@ interrupted() {  # interrupted <reason> <prompt-file> <log> <1 = counts as a con
   say "$1, the work is kept and the next tick continues it"; exit "$LATER"
 }
 
+# --- what this machine can check --------------------------------------------
+# Windows open on a virtual display, so they never appear on your desktop.
+SCREEN=(env)
+if command -v xvfb-run >/dev/null; then
+  SCREEN=(env -u WAYLAND_DISPLAY GDK_BACKEND=x11 xvfb-run -a -s "-screen 0 1280x1024x24")
+fi
+for sdk in "${ANDROID_HOME:-}" "$HOME/Android/Sdk"; do
+  if [[ -n "$sdk" && -d "$sdk" ]]; then export ANDROID_HOME="$sdk" PATH="$PATH:$sdk/platform-tools:$sdk/emulator"; break; fi
+done
+phones() { adb devices 2>/dev/null | awk 'NR>1 && $2=="device" && $1 !~ /^emulator-/ {print $1}'; }
+adb_allowed() { command -v adb >/dev/null && { [[ "$USE_PHONE" == 1 ]] || [[ -z "$(phones)" ]]; }; }
+webview_ok() {  # opens a real window with a WebView, because loading the module proves nothing
+  local out; out="$(timeout 40 "${SCREEN[@]}" elixir -e '
+    f = :wxFrame.new(:wx.new(), -1, ~c"factory")
+    :wxWebView.new(f, -1, [{:url, ~c"about:blank"}])
+    IO.puts("webview-ok")' 2>/dev/null || true)"     # Erlang may crash on exit after a WebView
+  [[ "$out" == *webview-ok* ]]
+}
+has() { if command -v "$1" >/dev/null; then echo "yes"; else echo "no"; fi; }
+machine_report() {
+  local os; os="$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}")"
+  echo "# What this machine can check"; echo
+  echo "- System: $os, $(uname -m). It is not Windows or macOS."
+  echo "- Virtual display for windows and browsers: $(has xvfb-run)"
+  if webview_ok; then echo "- Erlang desktop window with a WebView: yes"
+  else echo "- Erlang desktop window with a WebView: no (needs the packages erlang-wx and xvfb)"; fi
+  if ! command -v adb >/dev/null; then echo "- Android: no SDK"
+  elif ! adb_allowed; then echo "- Android: a phone is connected but must not be used (the owner can allow it with FACTORY_USE_PHONE=1)"
+  else
+    echo "- Android emulators: $(emulator -list-avds 2>/dev/null | grep -v '^INFO' | paste -sd, - | sed 's/^$/none/'), acceleration: $([[ -w /dev/kvm ]] && echo yes || echo no)"
+    echo "- Android phone: $(phones | paste -sd, - | sed 's/^$/none/')"
+  fi
+  echo "- Browsers: Chrome or Chromium $( { command -v google-chrome || command -v chromium || command -v chromium-browser; } >/dev/null && echo yes || echo no), Firefox $(has firefox)"
+  echo "- Node: $(has node), Flatpak: $(has flatpak), Snapcraft: $(has snapcraft)"
+}
+# The commands that stages 4 and 5 may run besides editing files.
+device_tools() {
+  TOOLS=("Bash(mix *)" "Bash(xvfb-run -a mix *)" "Bash(xvfb-run mix *)" "Bash(bash ci/platform/*)" "Bash(./gradlew *)" "Bash(native/android/gradlew *)")
+  if adb_allowed; then TOOLS+=("Bash(adb *)" "Bash(emulator *)"); fi
+}
+
 # --- the one place a Claude request is spent --------------------------------
 budget_ok() {
   local now; now=$(date +%s); touch "$STATE/ledger"
@@ -177,7 +222,7 @@ $inputs"
     say "Claude request: $prompt"
   fi
   printf '%s\n' "$text" |
-    ( cd "$WORK" && env -u GH_TOKEN -u GITHUB_TOKEN timeout "$STAGE_TIMEOUT" claude "${args[@]}" ) > "$log" 2>&1 || rc=$?
+    ( cd "$WORK" && env -u GH_TOKEN -u GITHUB_TOKEN "${SCREEN[@]}" timeout "$STAGE_TIMEOUT" claude "${args[@]}" ) > "$log" 2>&1 || rc=$?
   put HANDLED "$log"
   if ! note_limits "$log"; then interrupted "Claude limit reached" "$prompt" "$log" 0; fi
   if [[ $rc == 124 ]]; then interrupted "stage ran longer than $STAGE_TIMEOUT" "$prompt" "$log" 1; fi
@@ -193,7 +238,7 @@ commit_push() {  # commit_push <message> <allowed-path-regex>
   g add -A
   local files; files="$(g diff --cached --name-only --no-renames)"
   [[ -n "$files" ]] || return 0
-  if grep -Eq '^(factory/|\.github/|\.claude/|\.mcp\.json$|\.gitmodules$|(.*/)?CLAUDE\.md$)' <<<"$files"; then
+  if grep -Eq '^(factory/|\.github/|\.claude/|\.mcp\.json$|\.gitmodules$|ci/platform/run\.sh$|(.*/)?CLAUDE\.md$)' <<<"$files"; then
     fail "stage touched protected files: $(tr '\n' ' ' <<<"$files")"; fi
   if grep -Evq "$2" <<<"$files"; then
     fail "stage touched files outside its scope: $(grep -Ev "$2" <<<"$files" | tr '\n' ' ')"; fi
@@ -260,10 +305,12 @@ Write the ADR to: $adr"
 stage_4() {  # implementation + PR
   on_branch
   cp "$STATE/ticket.md" "$OUT/ticket.md"
-  local id pr title; id="$(get ID)"
+  local id pr title TOOLS; id="$(get ID)"
+  machine_report > "$OUT/machine.md"; device_tools
   ask 4-implement.md "Ticket: .factory/ticket.md
 ADR: docs/adr/$id.md
-Write the pull request description to: .factory/pr.md" "Bash(mix *)"
+What this machine can check: .factory/machine.md
+Write the pull request description to: .factory/pr.md" "${TOOLS[@]}"
   [[ -s "$OUT/pr.md" ]] || fail "no PR description written"
   commit_push "feat: implement $id (#$(get ISSUE))" '.'
   [[ -n "$(g diff --name-only "origin/$BASE...HEAD" | grep -v '^docs/adr/' || true)" ]] || fail "nothing was implemented"
@@ -279,7 +326,7 @@ Write the pull request description to: .factory/pr.md" "Bash(mix *)"
 }
 
 run_tests() {
-  ( cd "$WORK" && export MIX_ENV=test && timeout 20m mix deps.get && timeout 20m mix test ) > "$OUT/test.log" 2>&1
+  ( cd "$WORK" && export MIX_ENV=test && timeout 20m mix deps.get && "${SCREEN[@]}" timeout 20m mix test ) > "$OUT/test.log" 2>&1
 }
 
 stage_5() {  # review in a fresh context, fix, re-test
@@ -288,19 +335,29 @@ stage_5() {  # review in a fresh context, fix, re-test
   cp "$STATE/ticket.md" "$OUT/ticket.md"; cp "$STATE/findings" "$OUT/findings.txt" 2>/dev/null || : > "$OUT/findings.txt"
   run_tests || say "tests are red before the review"
   g diff "origin/$BASE...HEAD" > "$OUT/diff.patch"
+  local TOOLS verdict; machine_report > "$OUT/machine.md"; device_tools
   ask 5-validate.md "Ticket: .factory/ticket.md
 ADR: docs/adr/$(get ID).md
 Pull request diff: .factory/diff.patch
 Test output: .factory/test.log
+What this machine can check: .factory/machine.md
 Earlier findings, may be empty: .factory/findings.txt
-Write the verdict to: .factory/verdict.md" "Bash(mix *)"
+Write the verdict to: .factory/verdict.md" "${TOOLS[@]}"
   [[ -s "$OUT/verdict.md" ]] || fail "no verdict written"
   commit_push "fix: address validation findings for $(get ID)" '.'
   g push -q origin "HEAD:$(get BRANCH)"       # also pushes a merge of main
   github pr comment "$(get PR)" -R "$REPO" --body-file "$OUT/verdict.md" >/dev/null || true
   local tests=green; run_tests || tests=red
-  if [[ $tests == green ]] && [[ "$(head -n1 "$OUT/verdict.md" | tr -d '\r')" == PASS ]]; then put STAGE 6; return; fi
+  verdict="$(head -n1 "$OUT/verdict.md" | tr -d '\r')"
+  if [[ $tests == green && "$verdict" == PASS ]]; then
+    if [[ -n "$(platform_checks)" ]]; then put STAGE 5ci; stage_5ci; else put STAGE 6; fi
+    return
+  fi
   { cat "$OUT/verdict.md"; echo; tail -n 200 "$OUT/test.log"; } > "$STATE/findings"
+  # Trying again cannot change what neither this machine nor CI can check.
+  if [[ $tests == green && "$verdict" == BLOCKED ]]; then
+    halt "PR #$(get PR) needs a person: $(awk 'NR>1 && NF {print substr($0,1,300); exit}' "$OUT/verdict.md")"; return
+  fi
   fail "validation not passed (tests $tests)"
 }
 
@@ -324,48 +381,74 @@ Link it from: docs/implementation-flow/README.md"
   put STAGE 7; stage_7
 }
 
-stage_7() {  # merge gate, spends no Claude request
-  local sha runs left="$CI_WAIT" pr; pr="$(get PR)"
-  if [[ "$(github pr view "$pr" -R "$REPO" --json state --jq .state)" == MERGED ]]; then next_cycle; return; fi
-  sha="$(g rev-parse "origin/$(get BRANCH)")"
+# Waits for all CI runs of the branch. RUNS gets the result, BAD the failed run ids.
+# Returns 1 after a halt. Leaves the tick when CI needs more time.
+wait_for_ci() {
+  local pr sha="$1" left="$CI_WAIT"; pr="$(get PR)"
   while :; do
-    runs="$(github run list -R "$REPO" --commit "$sha" --json databaseId,status,conclusion)"
-    if [[ "$(jq length <<<"$runs")" -gt 0 && "$(jq '[.[]|select(.status!="completed")]|length' <<<"$runs")" == 0 ]]; then break; fi
+    RUNS="$(github run list -R "$REPO" --commit "$sha" --json databaseId,status,conclusion,workflowName)"
+    if [[ "$(jq length <<<"$RUNS")" -gt 0 && "$(jq '[.[]|select(.status!="completed")]|length' <<<"$RUNS")" == 0 ]]; then break; fi
     # CI switched on after the PR was opened: reopening the PR is what starts it.
-    if (( left <= CI_WAIT-60 )) && [[ "$(jq length <<<"$runs")" == 0 && "$(get KICKED)" != "$sha" ]]; then
+    if (( left <= CI_WAIT-60 )) && [[ "$(jq length <<<"$RUNS")" == 0 && "$(get KICKED)" != "$sha" ]]; then
       say "no CI run yet, reopening PR #$pr to start it"
       github pr close "$pr" -R "$REPO" >/dev/null
       sleep 3
       github pr reopen "$pr" -R "$REPO" >/dev/null || { sleep 10; github pr reopen "$pr" -R "$REPO" >/dev/null; } ||
-        { halt "PR #$pr was closed to restart CI but could not be reopened. Reopen it by hand"; return; }
+        { halt "PR #$pr was closed to restart CI but could not be reopened. Reopen it by hand"; return 1; }
       put KICKED "$sha"; left="$CI_WAIT"
     fi
     if (( left <= 0 )); then
-      if [[ "$(jq length <<<"$runs")" == 0 ]]; then halt "no CI run for PR #$pr, even after reopening it. Check that Actions is enabled for $REPO and that the PR has no merge conflict"; return; fi
-      say "CI still running, merge is retried next tick"; exit "$LATER"
+      if [[ "$(jq length <<<"$RUNS")" == 0 ]]; then halt "no CI run for PR #$pr, even after reopening it. Check that Actions is enabled for $REPO and that the PR has no merge conflict"; return 1; fi
+      say "CI still running, checked again next tick"; exit "$LATER"
     fi
     sleep 20; left=$((left-20))
   done
-  local bad; bad="$(jq -r '[.[]|select(.conclusion|IN("success","skipped","neutral")|not)][0].databaseId // empty' <<<"$runs")"
-  if [[ -n "$bad" ]]; then
-    { echo "CI failed on $sha:"; github run view "$bad" -R "$REPO" --log-failed | tail -n 200; } > "$STATE/findings" || true
-    put STAGE 5; fail "CI is red on PR #$pr, back to validation"
+  BAD="$(jq -r '.[]|select(.conclusion|IN("success","skipped","neutral")|not)|.databaseId' <<<"$RUNS")"
+  # A branch with platform checks needs a real, successful run of them.
+  if [[ -n "$(platform_checks)" && -z "$BAD" ]] &&
+     ! jq -e 'any(.[]; .workflowName=="Platform checks" and .conclusion=="success")' <<<"$RUNS" >/dev/null; then
+    halt "PR #$pr has platform checks, but the workflow \"Platform checks\" did not run. Is .github/workflows/platform-checks.yml on $BASE?"; return 1
   fi
+}
+platform_checks() { g ls-tree -r --name-only "origin/$(get BRANCH)" -- ci/platform | grep -E '^ci/platform/(linux|windows|macos|android|ios)/[^/]+\.sh$' || true; }
+ci_failed() {  # hands the failed logs to stage 5; gives up after too many rounds
+  local id n; n=$(( $(get CI_FIXES 0) + 1 )); put CI_FIXES "$n"
+  { echo "CI failed on $1. The checks on other platforms are the scripts in ci/platform/."
+    for id in $BAD; do echo; echo "## Run $id"; github run view "$id" -R "$REPO" --log-failed | tail -n 250 || true; done
+  } > "$STATE/findings"
+  put STAGE 5
+  if (( n >= MAX_CI_FIXES )); then halt "CI is still red on PR #$(get PR) after $n rounds of fixes"; else
+    say "CI is red on PR #$(get PR), back to validation ($n/$MAX_CI_FIXES)"; fi
+}
+
+stage_5ci() {  # platform checks in GitHub Actions, spends no Claude request
+  local sha RUNS BAD; g fetch -q origin; sha="$(g rev-parse "origin/$(get BRANCH)")"
+  say "waiting for the platform checks of PR #$(get PR): $(platform_checks | cut -d/ -f3 | sort -u | paste -sd, -)"
+  wait_for_ci "$sha" || return 0
+  if [[ -n "$BAD" ]]; then ci_failed "$sha"; return; fi
+  say "platform checks passed"; put STAGE 6
+}
+
+stage_7() {  # merge gate, spends no Claude request
+  local sha pr RUNS BAD; pr="$(get PR)"
+  if [[ "$(github pr view "$pr" -R "$REPO" --json state --jq .state)" == MERGED ]]; then next_cycle; return; fi
+  sha="$(g rev-parse "origin/$(get BRANCH)")"
+  wait_for_ci "$sha" || return 0
+  if [[ -n "$BAD" ]]; then ci_failed "$sha"; return; fi
   github pr merge "$pr" -R "$REPO" --squash --delete-branch --match-head-commit "$sha" >/dev/null
   say "merged PR #$pr"; next_cycle
 }
-next_cycle() { rm -f "$STATE"/{ID,ISSUE,PR,BRANCH,KICKED,ticket.md,findings}; drop_wip; put STAGE 2; }
+next_cycle() { rm -f "$STATE"/{ID,ISSUE,PR,BRANCH,KICKED,CI_FIXES,ticket.md,findings}; drop_wip; put STAGE 2; }
 
 # --- commands ---------------------------------------------------------------
 tick() {
   exec 9>"$HOME_DIR/lock"; flock -n 9 || { say "previous stage still running"; exit 0; }
   if [[ -f "$STATE/HALT" ]]; then say "halted: $(cat "$STATE/HALT")"; exit 0; fi
   local before rc n; before="$(get STAGE 1)"
-  # Stage 7 only waits for CI and merges, so it does not need Claude.
-  if [[ "$before" != 7 ]] && ! limits_ok; then exit 0; fi
+  # Stages 5ci and 7 only wait for CI and merge, so they do not need Claude.
+  if [[ "$before" != 7 && "$before" != 5ci ]] && ! limits_ok; then exit 0; fi
   set +e; ( set -e; need_token; adopt_wip; sync_repo; "stage_$before" ); rc=$?; set -e
   if [[ $rc == 0 ]]; then
-    # Validation retries keep counting when CI sends a task back from the merge gate.
     if [[ "$before" != 5 ]]; then put ATTEMPTS 0; fi
     say "stage $before ok, next: $(get STAGE 1)"
   elif [[ $rc != "$LATER" ]]; then
@@ -397,6 +480,8 @@ doctor() {
   fi
   check "SSH can push" 'git -C "$SRC" push --dry-run origin "origin/$BASE:refs/heads/factory-doctor"'
   check "docs/ABOUT.md is on origin/$BASE" 'git -C "$SRC" fetch -q origin && git -C "$SRC" cat-file -e "origin/$BASE:docs/ABOUT.md"'
+  check "the platform checks workflow is on origin/$BASE" 'git -C "$SRC" cat-file -e "origin/$BASE:.github/workflows/platform-checks.yml"'
+  echo; machine_report; echo
   command -v mix >/dev/null || echo "      mix is part of Elixir: see Setup in factory/README.md"
   return $bad
 }
@@ -417,6 +502,6 @@ case "${1:-}" in
   doctor) doctor ;;
   status) status ;;
   pause) halt "paused by hand" ;;
-  resume) rm -f "$STATE/HALT" "$STATE/KICKED" "$STATE/WAIT_UNTIL"; put ATTEMPTS 0; say "resumed" ;;
+  resume) rm -f "$STATE/HALT" "$STATE/KICKED" "$STATE/WAIT_UNTIL" "$STATE/CI_FIXES"; put ATTEMPTS 0; say "resumed" ;;
   *) echo "usage: run.sh doctor|tick|status|pause|resume"; exit 2 ;;
 esac; exit

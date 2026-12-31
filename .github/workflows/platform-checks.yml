@@ -1,0 +1,108 @@
+# Runs the scripts in ci/platform/<platform>/ on a machine of that platform.
+# To check something on a platform, add a script there. This file stays as it is.
+# A script fails with a non-zero exit code. Skipped tests must count as a failure.
+name: Platform checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MIX_ENV: test
+
+jobs:
+  plan:
+    name: Find the platforms to check
+    runs-on: ubuntu-latest
+    outputs:
+      platforms: ${{ steps.find.outputs.platforms }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        run: |
+          list='[]'
+          add() {
+            if compgen -G "ci/platform/$1/*.sh" > /dev/null; then
+              list=$(jq -c --arg p "$1" --arg os "$2" '. + [{platform: $p, os: $os}]' <<< "$list")
+            fi
+          }
+          add linux ubuntu-26.04
+          add android ubuntu-24.04
+          add windows windows-latest
+          add macos macos-latest
+          add ios macos-latest
+          echo "platforms=$list" | tee -a "$GITHUB_OUTPUT"
+
+  check:
+    name: Check ${{ matrix.platform }}
+    needs: plan
+    if: needs.plan.outputs.platforms != '[]'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Ubuntu's own Erlang has the WebView that desktop windows need. The
+      # builds that setup-beam installs on Linux do not.
+      - name: Install Erlang, Elixir and a virtual display
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y erlang erlang-dev elixir xvfb xauth
+
+      - name: Install Erlang and Elixir
+        if: matrix.platform != 'linux'
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: '1.17'
+          otp-version: '27'
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+          mix deps.get
+
+      - name: Allow hardware acceleration for the emulator
+        if: matrix.platform == 'android'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the checks in an Android emulator
+        if: matrix.platform == 'android'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: bash factory/ci_platform_run.sh android
+
+      - name: Run the checks on a virtual display
+        if: matrix.platform == 'linux'
+        run: xvfb-run -a -s '-screen 0 1280x1024x24' bash factory/ci_platform_run.sh linux
+
+      - name: Run the checks
+        if: matrix.platform != 'linux' && matrix.platform != 'android'
+        shell: bash
+        run: bash factory/ci_platform_run.sh "${{ matrix.platform }}"
+
+      - name: Keep screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: ci/output/
+          if-no-files-found: ignore

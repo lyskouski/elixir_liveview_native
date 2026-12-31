@@ -8,7 +8,7 @@ A systemd user timer runs `run.sh tick` every 10 minutes. Each tick runs one sta
 | 2 | Ticket for the first open roadmap item | Opens one GitHub issue |
 | 3 | ADR in `docs/adr/` | Pushes it to the ticket's branch |
 | 4 | Implementation and tests | Pushes, opens the PR |
-| 5 | Review in a fresh context, with fixes | Runs `mix test`, comments the verdict, repeats if not passed |
+| 5 | Review in a fresh context, with fixes | Runs `mix test`, comments the verdict, waits for the platform checks, repeats if not passed |
 | 6 | Page in `docs/implementation-flow/` | Removes the finished roadmap item, waits for CI, squash-merges |
 
 Stages 2 to 6 then repeat for the next item, until the roadmap is empty.
@@ -53,8 +53,20 @@ Put these in `~/.config/elixir-factory.env`:
 | `FACTORY_MAX_WEEK` | 80 | The same for the weekly limit (all models). 100 = no check |
 | `FACTORY_MAX_PER_HOUR` | 6 | Hard limit, also for manual ticks |
 | `FACTORY_MAX_ATTEMPTS` | 3 | Failures before it halts |
+| `FACTORY_MAX_CI_FIXES` | 6 | How often red CI may send one task back before it halts |
+| `FACTORY_USE_PHONE` | 0 | 1 = tests may use a connected Android phone |
 | `FACTORY_MAX_TURNS` | 200 | Turns per request |
 | `FACTORY_MAX_CONTINUES` | 3 | How often one stage is continued before it counts as failed |
+
+## Checks that need a certain system or device
+
+Stages 4 and 5 use the first option that works:
+
+1. **This computer.** The script tells Claude what is available: a virtual display, Erlang's WebView, Android emulators, browsers. Windows open on the virtual display, not on your desktop. `bash factory/run.sh doctor` shows the same list. For desktop windows, install `erlang-wx` and `xvfb`.
+2. **GitHub Actions.** Claude adds a script such as `ci/platform/windows/R-043.sh`, and the workflow `Platform checks` runs it on Linux, Windows, macOS, an iOS simulator or an Android emulator. The next stage starts only when the checks have passed. If one fails, its log goes back to stage 5. Claude writes the scripts but cannot change the workflow.
+3. **You.** If neither can check it, the factory halts at once and says what to do. After that: `bash factory/run.sh resume`.
+
+A connected Android phone is not used unless you set `FACTORY_USE_PHONE=1`. Tests may then install apps and run commands on it.
 
 ## Claude limits
 
@@ -69,7 +81,7 @@ A stage that runs out of turns, time or plan limit, or is cut off by a restart o
 ## Safeguards
 
 - It works in its own clone in `~/.local/share/elixir-factory`, so your checkout is not touched. Logs are there too.
-- Claude only edits files and runs `mix`. The script does all git and GitHub work, and the token is not in Claude's environment.
-- Changes to `factory/`, `.github/`, `.claude/` or `CLAUDE.md` are refused.
+- Claude only edits files and runs `mix`, the platform scripts, Gradle and Android emulators. The script does all git and GitHub work, and the token is not in Claude's environment.
+- Changes to `factory/`, `.github/`, `.claude/`, or `CLAUDE.md` are refused.
 - Nothing merges unless `mix test` and CI are green and the verdict is PASS.
 - `mix` runs generated code as your user, which can read your files. Use a separate Linux user if that matters to you.
