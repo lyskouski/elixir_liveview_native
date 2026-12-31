@@ -323,6 +323,8 @@ Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one"
 | Animations | `AnimatedContainer`, `AnimatedOpacity`, `AnimatedSwitcher` |
 | Gestures | `GestureDetector`, with tap, double tap, long press and swipes, and a visible button for every gesture other than tap |
 
+To see every component in use, run the [gallery example](examples/gallery): one screen per component at `/gallery/<name>`, for example `/gallery/slider`, written once with no platform code.
+
 An app can also [build its own widgets from these](docs/implementation-flow/R-036.md): a composite widget declares validated props and events with `WidgetDef` and is expanded into the components above on every platform.
 
 ### Next steps
