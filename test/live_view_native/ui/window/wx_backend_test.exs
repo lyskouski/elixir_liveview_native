@@ -1,0 +1,166 @@
+defmodule LiveViewNative.UI.Window.WxBackendTest do
+  # R-039 (docs/adr/R-039.md): a real :wx window on the desktop runtime's
+  # loopback URL. Excluded by test/test_helper.exs when :wx, :wxWebView or a
+  # display is missing; run with `mix test --only wx` (on Linux CI under
+  # `xvfb-run`). Not async: it writes the application env and opens ports.
+  #
+  # wx is called through apply/3, so this file compiles without warnings on
+  # an OTP build without :wx.
+  use ExUnit.Case, async: false
+
+  alias LiveViewNative.UI.{Desktop, Window}
+  alias LiveViewNative.UI.Window.WxBackend
+  alias LiveViewNativeTest.DesktopEndpoint
+
+  @moduletag :wx
+  @moduletag :capture_log
+
+  @base_config [
+    secret_key_base: String.duplicate("desktop-secret-", 5),
+    live_view: [signing_salt: "desktopLiveSalt1"],
+    render_errors: [formats: [html: LiveViewNativeTest.DesktopErrorHTML], layout: false],
+    http: [ip: {127, 0, 0, 1}, port: 4999],
+    url: [host: "example.com", port: 443, scheme: "https", path: "/"]
+  ]
+
+  @env_keys [:project, :desktop_test_pid, :window_backend, :window_available?, DesktopEndpoint]
+
+  setup do
+    previous = for key <- @env_keys, do: {key, Application.fetch_env(:live_view_native, key)}
+
+    on_exit(fn ->
+      for {key, value} <- previous do
+        case value do
+          {:ok, value} -> Application.put_env(:live_view_native, key, value)
+          :error -> Application.delete_env(:live_view_native, key)
+        end
+      end
+    end)
+
+    Application.delete_env(:live_view_native, :window_backend)
+    Application.delete_env(:live_view_native, :window_available?)
+    Application.put_env(:live_view_native, DesktopEndpoint, @base_config)
+    Application.put_env(:live_view_native, :desktop_test_pid, self())
+
+    Application.put_env(:live_view_native, :project,
+      app: :window_wx_test,
+      name: "Window Wx Test",
+      id: "dev.livien.windowwx",
+      version: "0.1.0",
+      icon: "assets/icon.svg",
+      start: "/desk",
+      router: LiveViewNativeTest.DesktopRouter,
+      permissions: []
+    )
+
+    name = :"lvn_wx_desktop_#{System.unique_integer([:positive])}"
+    {:ok, desktop} = Desktop.start(endpoint: DesktopEndpoint, start: "/desk", name: name)
+    on_exit(fn -> Desktop.stop(name) end)
+    start_supervised!(DesktopEndpoint)
+
+    {:ok, desktop: desktop, window_name: :"lvn_wx_window_#{System.unique_integer([:positive])}"}
+  end
+
+  defp wx(module, fun, args), do: apply(module, fun, args)
+
+  # Opens a window with the default backend and returns it with the frame
+  # and the WebView, after taking the backend's wx env into this process.
+  defp open!(ctx, opts \\ []) do
+    {:ok, window} = Window.open([url: ctx.desktop, name: ctx.window_name] ++ opts)
+    on_exit(fn -> Window.close(window) end)
+    assert window.backend == WxBackend
+
+    handle = :sys.get_state(window.pid).handle
+    assert is_pid(handle)
+    %{env: env, frame: frame, webview: webview} = WxBackend.info(handle)
+    :ok = wx(:wx, :set_env, [env])
+    {window, handle, frame, webview}
+  end
+
+  defp style(frame), do: wx(:wxWindow, :getWindowStyleFlag, [frame])
+  defp has?(style, flag), do: Bitwise.band(style, Map.fetch!(WxBackend.style_flags(), flag)) != 0
+
+  defp same?(a, b), do: elem(a, 1) == elem(b, 1)
+
+  defp inside?(window, ancestor) do
+    cond do
+      wx(:wx, :is_null, [window]) -> false
+      same?(window, ancestor) -> true
+      true -> inside?(wx(:wxWindow, :getParent, [window]), ancestor)
+    end
+  end
+
+  defp wait_until(fun, tries \\ 50) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(100) && wait_until(fun, tries - 1)
+    end
+  end
+
+  test "W1: title defaults to the manifest name (2.4.2, 4.1.2); size and min size are set", ctx do
+    {_window, _handle, frame, _webview} = open!(ctx, size: {800, 600}, min_size: {400, 300})
+
+    assert to_string(wx(:wxTopLevelWindow, :getTitle, [frame])) == "Window Wx Test"
+    assert wx(:wxWindow, :getSize, [frame]) == {800, 600}
+    assert wx(:wxWindow, :getMinSize, [frame]) == {400, 300}
+  end
+
+  test "W2: resizable: false drops the resize border but keeps close box and system menu (2.1.2)",
+       ctx do
+    {window, _handle, frame, _webview} = open!(ctx, resizable: false)
+    fixed = style(frame)
+    refute has?(fixed, :resize_border)
+    assert has?(fixed, :close_box)
+    assert has?(fixed, :system_menu)
+    Window.close(window)
+
+    {_window, _handle, frame, _webview} = open!(ctx)
+    assert has?(style(frame), :resize_border)
+  end
+
+  test "W3 and W6: the page loads through the token cookie and the WebView gets focus (2.1.1, 2.4.3)",
+       ctx do
+    {_window, _handle, frame, webview} = open!(ctx)
+
+    # The LiveView mounted over the socket: WebKit followed the 302, kept the
+    # desktop cookie and sent it on the WebSocket upgrade.
+    assert_receive {:desktop_live_mounted, true}, 20_000
+
+    assert wait_until(fn ->
+             focus = wx(:wxWindow, :findFocus, [])
+             inside?(focus, webview)
+           end),
+           "the WebView or one of its children must have keyboard focus"
+
+    refute to_string(wx(:wxTopLevelWindow, :getTitle, [frame])) =~ "desktop-live-ok"
+  end
+
+  test "W4: a close_window event notifies the owner and the backend exits :normal (2.1.2)", ctx do
+    {window, handle, frame, _webview} = open!(ctx)
+    ref = Process.monitor(handle)
+
+    wx(:wxWindow, :close, [frame])
+
+    assert_receive {:lvn_window, %Window{pid: pid}, :closed}, 5_000
+    assert pid == window.pid
+    assert_receive {:DOWN, ^ref, :process, _, :normal}, 5_000
+  end
+
+  test "W5: Window.close/1 destroys the frame and is idempotent", ctx do
+    {window, handle, _frame, _webview} = open!(ctx)
+    ref = Process.monitor(handle)
+
+    assert Window.close(window) == :ok
+    assert_receive {:DOWN, ^ref, :process, _, :normal}, 5_000
+    assert Window.close(window) == :ok
+    refute_received {:lvn_window, _, :closed}
+  end
+
+  test "set_title/2 changes the frame title", ctx do
+    {window, _handle, frame, _webview} = open!(ctx)
+
+    assert Window.set_title(window, "Counter") == :ok
+    assert to_string(wx(:wxTopLevelWindow, :getTitle, [frame])) == "Counter"
+  end
+end

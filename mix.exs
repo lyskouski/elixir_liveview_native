@@ -9,7 +9,22 @@ defmodule LiveViewNative.MixProject do
       app: :live_view_native,
       version: @version,
       elixir: "~> 1.15",
-      xref: [exclude: [Floki]],
+      # The :wx modules are called only at run time by the desktop window
+      # backend (docs/adr/R-039.md, D6), so the project also compiles on an
+      # OTP build without :wx.
+      xref: [
+        exclude: [
+          Floki,
+          :wx,
+          :wxe_util,
+          :wxFrame,
+          :wxWindow,
+          :wxWebView,
+          :wxEvtHandler,
+          :wxSizer,
+          :wxBoxSizer
+        ]
+      ],
       description: description(),
       start_permanent: Mix.env() == :prod,
       deps: deps(),
@@ -21,7 +36,9 @@ defmodule LiveViewNative.MixProject do
 
   def application do
     [
-      extra_applications: [:logger]
+      # :wx is optional: started when the OTP build has it, so a release
+      # without wx still boots (docs/adr/R-039.md, D6).
+      extra_applications: [:logger, wx: :optional]
     ]
   end
 
