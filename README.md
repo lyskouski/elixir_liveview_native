@@ -88,7 +88,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-035** Accessibility audit of the library: a test runs `assert_accessible/1` on every widget in every state and checks theme color contrast against WCAG 2.1 AA, all gaps found are fixed, and `docs/accessibility.md` lists how each criterion is met
 - [ ] **R-036** Custom composite widgets: users build new widgets from existing ones with validated props via `WidgetDef`, documented with a tested example
 - [ ] **R-037** Gallery example: `examples/gallery` shows every widget on its own screen, and a test renders every gallery screen without errors
 
@@ -330,6 +329,7 @@ Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one"
 - [Events](docs/implementation-flow/R-009.md): react to presses, typing and selections.
 - [Several screens](docs/implementation-flow/R-014.md), their [URLs](docs/implementation-flow/R-017.md) and [transitions](docs/implementation-flow/R-016.md).
 - [Hotkeys](docs/implementation-flow/R-061.md) and [accessibility checks](docs/implementation-flow/R-062.md).
+- [Accessibility](docs/accessibility.md): which WCAG 2.1 AA criteria the framework meets and which ones your app must meet.
 - [Tests](docs/implementation-flow/R-010.md): find, tap and fill in components by their id.
 - [All implementation notes](docs/implementation-flow/README.md).
 
