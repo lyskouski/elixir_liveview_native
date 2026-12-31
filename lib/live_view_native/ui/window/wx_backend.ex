@@ -232,6 +232,14 @@ defmodule LiveViewNative.UI.Window.WxBackend do
         if state.focused do
           loop(state)
         else
+          # Raise first: on a top-level frame it asks the system to activate
+          # the window and give it keyboard focus (on GTK `gtk_window_present`,
+          # which sets the X input focus itself when no window manager runs).
+          # setFocus/1 alone only moves focus inside the frame, so a window
+          # that the system never focused could not take keys without a
+          # pointer action (2.1.1, 2.4.3; docs/adr/R-041.md, Implementation
+          # notes, fallback for assumption 4).
+          :wxWindow.raise(state.frame)
           :wxWindow.setFocus(state.webview)
           loop(%{state | focused: true})
         end

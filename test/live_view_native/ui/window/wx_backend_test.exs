@@ -144,6 +144,21 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
     refute to_string(wx(:wxTopLevelWindow, :getTitle, [frame])) =~ "desktop-live-ok"
   end
 
+  # R-041: a newly opened window is the active top-level window once its page
+  # has loaded, so a keyboard user can type at once without a pointer action
+  # (2.1.1, 2.4.3). wxGTK marks a frame active on an X FocusIn event. This
+  # does not tell an explicit X input focus apart from PointerRoot focus with
+  # the pointer over the frame; ci/platform/linux/R-041.sh checks the X input
+  # focus itself with `xdotool getwindowfocus`.
+  test "R-041: the frame becomes the active top-level window once the page has loaded (2.1.1, 2.4.3)",
+       ctx do
+    {_window, _handle, frame, _webview} = open!(ctx)
+    assert_receive {:desktop_live_mounted, true}, 20_000
+
+    assert wait_until(fn -> wx(:wxTopLevelWindow, :isActive, [frame]) end),
+           "the frame must hold the system keyboard focus without any pointer action"
+  end
+
   test "W4: a close_window event notifies the owner and the backend exits :normal (2.1.2)", ctx do
     {window, handle, frame, _webview} = open!(ctx)
     ref = Process.monitor(handle)

@@ -238,22 +238,27 @@ if grep -E 'lvn_desktop_token=[A-Za-z0-9_-]{16,}' "$RUN_LOG" >/dev/null; then
 fi
 echo "R-041: the log holds no token"
 
-# Focus without any pointer action (2.1.1, 2.4.3). The WebView takes focus
-# when the page has loaded, so this waits up to 10 s.
+# The screenshot comes first, so that it is there for diagnosis even when a
+# later check fails.
+if have import; then
+  import -window root "$OUT/R-041-counter.png" || true
+fi
+[ -s "$OUT/R-041-counter.png" ] || fail "no screenshot at $OUT/R-041-counter.png (is ImageMagick's import installed?)"
+echo "R-041: screenshot saved"
+
+# Focus without any pointer action (2.1.1, 2.4.3). The window asks for the
+# system focus when the page has loaded, so this waits up to 10 s.
 FOCUSED=""
 for ((i = 0; i < 40; i++)); do
   FOCUSED=$(xdotool getwindowfocus getwindowname 2>/dev/null || true)
   [ "$FOCUSED" = "Counter" ] && break
   sleep 0.25
 done
-[ "$FOCUSED" = "Counter" ] || fail "keyboard focus is in \"$FOCUSED\", not in Counter" "$RUN_LOG"
-echo "R-041: keyboard focus is in Counter"
-
-if have import; then
-  import -window root "$OUT/R-041-counter.png" || true
+if [ "$FOCUSED" != "Counter" ]; then
+  echo "R-041: xdotool getwindowfocus -> $(xdotool getwindowfocus 2>&1 || true); Counter is $WID" >&2
+  fail "keyboard focus is in \"$FOCUSED\", not in Counter" "$RUN_LOG"
 fi
-[ -s "$OUT/R-041-counter.png" ] || fail "no screenshot at $OUT/R-041-counter.png"
-echo "R-041: screenshot saved"
+echo "R-041: keyboard focus is in Counter"
 
 # The keys go to the focused window through XTEST; events sent to a window
 # with XSendEvent (xdotool key --window) are ignored by WebKitGTK.
