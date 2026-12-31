@@ -1577,6 +1577,78 @@
 }
 
 /*
+ * Hot reload compile error panel (R-095, docs/adr/R-095.md, D8). Rendered only
+ * while `mix ui.run` runs hot reload in dev and a compile failed; never in
+ * a release. It is not modal: it docks over the top of the screen, sets no
+ * `inert` or `aria-hidden` on anything, and `<dialog>` and the other top
+ * layer overlays still paint above it. Colors come only from
+ * --lvn-color-*, so the panel follows the app theme: text on the surface
+ * and on the background (4.5:1, 1.4.3), and the error-colored border and
+ * button edge and the focus ring on both (3:1, 1.4.11, 2.4.7), in the light
+ * and the dark theme. The error is named by the "Compile error" heading,
+ * not by color (1.4.1). Sizes are in rem; the message wraps (`pre-wrap`,
+ * `anywhere`) and scrolls only inside its own region, so nothing needs
+ * two-dimensional page scrolling on a 320 CSS pixel screen or at 200% text
+ * (1.4.4, 1.4.10).
+ */
+.lvn-hot-reload {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 1000;
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 0.75rem 1rem;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--lvn-color-text);
+  background-color: var(--lvn-color-surface);
+  border-block-end: 0.1875rem solid var(--lvn-color-error);
+}
+
+.lvn-hot-reload__title {
+  margin: 0 0 0.5rem;
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
+.lvn-hot-reload .lvn-hot-reload__hide {
+  color: var(--lvn-color-text);
+  background-color: transparent;
+  border: 1px solid var(--lvn-color-error);
+}
+
+.lvn-hot-reload .lvn-hot-reload__hide:focus-visible,
+.lvn-hot-reload__message:focus-visible {
+  outline: 2px solid var(--lvn-color-focus);
+  outline-offset: 2px;
+}
+
+.lvn-hot-reload__where {
+  margin: 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+
+.lvn-hot-reload__message {
+  box-sizing: border-box;
+  max-width: 100%;
+  max-height: 30vh;
+  overflow: auto;
+  color: var(--lvn-color-text);
+  background-color: var(--lvn-color-background);
+  border: 1px solid var(--lvn-color-error);
+}
+
+.lvn-hot-reload__message pre {
+  margin: 0;
+  padding: 0.5rem;
+  font-family: ui-monospace, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/*
  * App structure (R-030, docs/adr/R-030.md): Scaffold, AppBar, TabBar,
  * BottomNavigationBar and Drawer. Colors come only from --lvn-color-*, so a
  * Theme reaches them and the contrast checked by R-029 holds. Sizes are in

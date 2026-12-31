@@ -228,6 +228,11 @@ defmodule LiveViewNativeTest.UI.HotkeyAppLive do
 
   def handle_info({:disable_button, disabled}, socket),
     do: {:noreply, assign(socket, :button_disabled, disabled)}
+
+  # R-095: replaces the whole keymap, for example with one that remaps the
+  # hot reload Hide action.
+  def handle_info({:keymap, %Keymap{} = keymap}, socket),
+    do: {:noreply, assign(socket, :keymap, keymap)}
 end
 
 defmodule LiveViewNativeTest.UI.NilKeymapAppLive do

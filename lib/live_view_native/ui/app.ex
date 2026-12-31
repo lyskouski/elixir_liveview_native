@@ -350,6 +350,39 @@ defmodule LiveViewNative.UI.App do
   reads `aria-keyshortcuts` from the page on every key press, so a remap
   applies as soon as LiveView patches the page.
 
+  ## Hot reload
+
+  While `mix ui.run` runs `LiveViewNative.UI.HotReload` (only in
+  `MIX_ENV=dev`, never in a release), every connected view registers
+  itself when it mounts. After a successful compile the view gets the new
+  status and re-renders in its own process with the new code; its assigns
+  and screen manager are unchanged. See `docs/adr/R-095.md`. Apps write no
+  code for it. When hot reload is not running nothing below happens and
+  the HTML is exactly as described above.
+
+    * **Compile error panel.** While a compile error is kept, a
+      `<section id="lvn-hot-reload" role="alert">` is rendered as the first
+      child of `.lvn-app` (`LiveViewNative.UI.HTMLRenderer.hot_reload_overlay/2`).
+      Its "Hide" button sends the reserved event `"lvn:hot_reload_hide"`,
+      which hides the panel until the next error.
+    * **Hide hotkey.** "Hide" is the action
+      `LiveViewNative.UI.HotReload.hide_action/0`, with the default hotkey
+      `Escape`. While the panel is shown it is added to the app's keymap (an
+      app without a keymap gets one with only this action, so the wrapper
+      gets the `LvnHotkeys` hook). An app that wants another hotkey, or
+      none, adds the action to its own keymap and remaps or disables it
+      there. If the app already uses `Escape`, the action has no hotkey.
+    * **Notices.** "Compile error fixed" after a fix and "Restarted:
+      <reason>" after a restart are written to the `#lvn-announcer` live
+      region. A plain app (without screens) gets that region too, as the
+      last child of `.lvn-app`.
+    * **Restart.** A view is sent to the manifest's `start` path with
+      `push_navigate/2`, so it mounts from scratch.
+    * Reserved names while hot reload runs: the assigns `:lvn_hot_reload`,
+      `:lvn_hot_reload_hidden` and `:lvn_hot_reload_notice`, the event
+      `"lvn:hot_reload_hide"` (reserved always) and the flash key
+      `:lvn_hot_reload`.
+
   ## Errors
 
     * An invalid tree raises `LiveViewNative.UI.App.RenderError` from
@@ -473,6 +506,25 @@ defmodule LiveViewNative.UI.App do
       `LiveViewNative.UI.WidgetDef.hidden_in_tree?/3`), is rejected as
       `:inert`, right after the overlay checks.
 
+    * **Hot reload (1.4.1, 1.4.3, 1.4.4, 1.4.10, 1.4.11, 2.1.1, 2.1.2,
+      2.1.4, 2.4.3, 2.4.7, 4.1.2, 4.1.3, `docs/adr/R-095.md`).** Only while
+      `mix ui.run` runs hot reload in dev. The compile error panel is a
+      non-modal `role="alert"` section named by its "Compile error"
+      heading, announced once when it appears, without moving focus. It
+      sets no `aria-modal`, `inert` or `aria-hidden`, so Tab still reaches
+      every control of the screen. Its "Hide" button is a native
+      `<button>` named "Hide compile error", first in tab order inside the
+      panel, with the default hotkey `Escape` shown as a hint and exposed
+      as `aria-keyshortcuts`; the hotkey can be remapped or turned off in
+      the app keymap. The compiler message is a `<pre>` in a named region
+      with `tabindex="0"`, so it scrolls with the keyboard, and it wraps,
+      so the page never scrolls in two directions. Its fixed colors have
+      at least 4.5:1 for text and 3:1 for the border and focus ring.
+      "Compile error fixed" and "Restarted: <reason>" are announced by the
+      polite `#lvn-announcer` region. A reload keeps `data-lvn-nav` and
+      every widget `id`, so focus and scroll stay where they were. The
+      terminal keys `r`, `R`, `h` and `q` are never hotkeys of the page.
+
   Not applicable here, or left to later items:
 
     * Hotkeys for a Mac browser (`⌘` instead of `Ctrl`), non-US keyboard
@@ -480,7 +532,8 @@ defmodule LiveViewNative.UI.App do
       accelerators and clashes with OS and screen reader keys: R-064.
       Announcing a triggered action: no roadmap item covers this yet.
     * **Status messages (4.1.3).** A plain App renders no live region of
-      its own. `LiveViewNative.UI.ScreenHost` adds one that announces
+      its own, except while hot reload runs (see "Hot reload").
+      `LiveViewNative.UI.ScreenHost` adds one that announces
       screen switches. Stream inserts and deletes are not announced; apps
       announce them with a `LiveViewNative.UI.Widgets.Snackbar`
       (`docs/adr/R-031.md`).
@@ -511,6 +564,7 @@ defmodule LiveViewNative.UI.App do
     Environment,
     Event,
     FormErrors,
+    HotReload,
     HTMLRenderer,
     Navigation,
     Overlay,
@@ -671,11 +725,100 @@ defmodule LiveViewNative.UI.App do
         &LiveViewNative.UI.App.__handle_event__/3
       )
 
-    {:cont, socket}
+    if HotReload.enabled?() and Phoenix.LiveView.connected?(socket),
+      do: hot_reload_mount(socket),
+      else: {:cont, socket}
   end
 
   def on_mount({:title, title}, _params, _session, socket) do
     {:cont, assign_new(socket, :page_title, fn -> title end)}
+  end
+
+  # Hot reload (docs/adr/R-095.md, D4). Runs only while
+  # `LiveViewNative.UI.HotReload` runs and the view is connected, so with
+  # hot reload off the socket, the hooks and the HTML are unchanged.
+  defp hot_reload_mount(socket) do
+    view = socket.view
+    HotReload.register(self(), %{id: socket.id, view: view, modules: hot_reload_modules(view)})
+
+    notice =
+      case socket.assigns[:flash] do
+        %{} = flash -> Phoenix.Flash.get(flash, :lvn_hot_reload)
+        _none -> nil
+      end
+
+    socket =
+      socket
+      |> assign(:lvn_hot_reload, HotReload.status())
+      |> assign(:lvn_hot_reload_notice, if(is_binary(notice), do: {notice, 0}))
+      |> Phoenix.LiveView.attach_hook(
+        :lvn_hot_reload,
+        :handle_info,
+        &LiveViewNative.UI.App.__hot_reload_info__/2
+      )
+
+    socket = if notice, do: Phoenix.LiveView.clear_flash(socket, :lvn_hot_reload), else: socket
+
+    # A view that was connected before a restart and rejoins with the same
+    # id goes to the start path (docs/adr/R-095.md, Option 4B).
+    case HotReload.take_pending_restart(socket.id) do
+      {:ok, text} -> {:halt, restart_navigate(socket, text, HotReload.start_path())}
+      :error -> {:cont, socket}
+    end
+  end
+
+  defp restart_navigate(socket, text, start) do
+    socket
+    |> Phoenix.LiveView.put_flash(:lvn_hot_reload, text)
+    |> Phoenix.LiveView.push_navigate(to: start, replace: true)
+  end
+
+  # The modules a view uses, so a restart happens when one is removed: the
+  # view, and for a screen host its screens, plus its widget definitions.
+  defp hot_reload_modules(view) do
+    screens =
+      if function_exported?(view, :__lvn_ui_screen_host__, 0),
+        do: view.__lvn_ui_screen_host__().screens,
+        else: []
+
+    Enum.uniq([view | screens ++ view.__lvn_ui_app__().widgets])
+  end
+
+  @doc false
+  # The `:handle_info` hook attached while hot reload runs. A new status
+  # is assigned, which re-renders the view in its own process with the new
+  # code; nothing else in the socket changes. A restart sends the view to
+  # the start path with fresh state.
+  @spec __hot_reload_info__(term(), Phoenix.LiveView.Socket.t()) ::
+          {:cont | :halt, Phoenix.LiveView.Socket.t()}
+  def __hot_reload_info__({:lvn_hot_reload, %HotReload.Status{} = status}, socket) do
+    socket = assign(socket, :lvn_hot_reload, status)
+
+    socket =
+      case status.notice do
+        {:fixed, _generation} ->
+          assign(socket, :lvn_hot_reload_notice, {"Compile error fixed", notice_key(socket)})
+
+        nil ->
+          socket
+      end
+
+    {:halt, socket}
+  end
+
+  def __hot_reload_info__({:lvn_hot_reload_restart, text, start}, socket)
+      when is_binary(text) and is_binary(start) do
+    _ = HotReload.take_pending_restart(socket.id)
+    {:halt, restart_navigate(socket, text, start)}
+  end
+
+  def __hot_reload_info__(_message, socket), do: {:cont, socket}
+
+  # The navigation count a notice belongs to: a screen host shows it until
+  # the next navigation, which announces the new screen instead.
+  defp notice_key(socket) do
+    if function_exported?(socket.view, :__lvn_ui_screen_host__, 0),
+      do: LiveViewNative.UI.ScreenHost.__navigation_count__(socket.assigns)
   end
 
   @doc false
@@ -701,6 +844,26 @@ defmodule LiveViewNative.UI.App do
       {:error, field} ->
         # Never the payload or any of its values (docs/adr/R-093.md, D8).
         Logger.warning("#{inspect(module)} ignored an lvn:environment event (invalid #{field})")
+        {:halt, %{}, socket}
+    end
+  end
+
+  # The "Hide" button of the hot reload compile error panel and its hotkey
+  # (docs/adr/R-095.md, D4 and D5). A hotkey message passes only with the
+  # current effective hotkey of the hide action, like `:stale_hotkey`.
+  def __handle_event__("lvn:hot_reload_hide", params, socket) do
+    module = socket.view
+
+    case socket.assigns[:lvn_hot_reload] do
+      %HotReload.Status{error: %{id: id}} ->
+        if hide_hotkey_ok?(params, module, socket.assigns) do
+          {:halt, %{}, assign(socket, :lvn_hot_reload_hidden, id)}
+        else
+          {:halt, socket} = reject(module, :stale_hotkey, "lvn:hot_reload_hide", params, socket)
+          {:halt, %{}, socket}
+        end
+
+      _no_error ->
         {:halt, %{}, socket}
     end
   end
@@ -945,6 +1108,7 @@ defmodule LiveViewNative.UI.App do
   def __render__(module, assigns) do
     {filled, keymap, origins} = current_tree!(module, assigns)
     theme = theme!(module, assigns)
+    {keymap, hot_reload} = hot_reload_render(module, assigns, keymap)
     opts = [keymap: keymap, environment: environment(assigns), theme: theme]
     theme_attrs = HTMLRenderer.theme_attrs(theme)
 
@@ -953,11 +1117,15 @@ defmodule LiveViewNative.UI.App do
         case HTMLRenderer.__segments__(state) do
           # No stream-mode ListView: exactly the output before R-022.
           [html] ->
-            html |> inner_wrap(module, assigns) |> wrap(keymap, theme_attrs)
+            html
+            |> inner_wrap(module, assigns)
+            |> add_hot_reload(hot_reload)
+            |> wrap(keymap, theme_attrs)
 
           segments ->
             segments
             |> stream_segments(module, assigns, keymap, {filled, theme})
+            |> add_hot_reload_segments(hot_reload)
             |> stream_wrap(keymap, theme_attrs)
         end
 
@@ -1099,6 +1267,121 @@ defmodule LiveViewNative.UI.App do
 
     raise RenderError, module: module, errors: [error | inner]
   end
+
+  # Hot reload (docs/adr/R-095.md, D4 and D8). Without the `:lvn_hot_reload`
+  # assign (hot reload off, a release, a disconnected render) it returns the
+  # keymap unchanged and nothing to add, so the HTML is exactly as before.
+  # Otherwise it returns the keymap with the Hide action while the compile
+  # error panel is shown, the panel HTML, and for an app without screens
+  # the `#lvn-announcer` live region with the current notice.
+  defp hot_reload_render(module, assigns, keymap) do
+    case assigns[:lvn_hot_reload] do
+      %HotReload.Status{error: error} ->
+        shown? = error != nil and error.id != assigns[:lvn_hot_reload_hidden]
+        keymap = if shown?, do: hot_reload_keymap(keymap), else: keymap
+
+        overlay =
+          if shown?,
+            do: HTMLRenderer.hot_reload_overlay(error, hotkey: hide_hotkey(keymap)),
+            else: ""
+
+        announcer =
+          if module.__lvn_ui_inner_wrap__() do
+            ""
+          else
+            text =
+              case assigns[:lvn_hot_reload_notice] do
+                {text, _key} when is_binary(text) -> text
+                _none -> ""
+              end
+
+            HTMLRenderer.announcer(text)
+          end
+
+        {keymap, {overlay, announcer}}
+
+      _off ->
+        {keymap, nil}
+    end
+  end
+
+  defp add_hot_reload(html, nil), do: html
+  defp add_hot_reload(html, {overlay, announcer}), do: [overlay, html, announcer]
+
+  # The first segment is always text; the announcer joins the last text
+  # segment, or follows the last stream list as a text segment of its own.
+  defp add_hot_reload_segments(segments, nil), do: segments
+
+  defp add_hot_reload_segments([first | rest], {overlay, announcer}) do
+    segments = [[overlay, first] | rest]
+
+    case List.last(segments) do
+      %{} -> segments ++ [announcer]
+      last -> List.replace_at(segments, -1, [last, announcer])
+    end
+  end
+
+  # The app keymap plus the Hide action (docs/adr/R-095.md, D5). An app
+  # that has the action keeps its own hotkey, overrides and `enabled`. If
+  # `Escape` is already taken in the app keymap, the action is added
+  # without a hotkey, so no app hotkey changes.
+  @doc false
+  @spec __hot_reload_keymap__(Keymap.t() | nil) :: Keymap.t()
+  def __hot_reload_keymap__(keymap), do: hot_reload_keymap(keymap)
+
+  defp hot_reload_keymap(nil) do
+    {:ok, keymap} = Keymap.new([HotReload.hide_action()])
+    keymap
+  end
+
+  defp hot_reload_keymap(%Keymap{} = keymap) do
+    hide = HotReload.hide_action()
+
+    with :error <- Keymap.action(keymap, hide.id),
+         {:ok, merged} <- merge_action(keymap, hide),
+         {:ok, merged} <- Keymap.apply_overrides(merged, Keymap.overrides(keymap)) do
+      merged
+    else
+      {:ok, _app_action} ->
+        keymap
+
+      {:error, _error} ->
+        with {:ok, merged} <- merge_action(keymap, %{hide | hotkeys: %{}}),
+             {:ok, merged} <- Keymap.apply_overrides(merged, Keymap.overrides(keymap)) do
+          merged
+        else
+          _error -> keymap
+        end
+    end
+  end
+
+  defp merge_action(keymap, action), do: Keymap.new(Keymap.actions(keymap) ++ [action])
+
+  # `{aria_keyshortcuts, hint}` of the Hide action, or `nil` when it has no
+  # effective `:web` hotkey or is disabled.
+  defp hide_hotkey(keymap) do
+    case Keymap.describe(keymap, HotReload.hide_action().id, :web) do
+      %{enabled: true, aria_keyshortcuts: aria, hotkey_text: text} when is_binary(aria) ->
+        {aria, text}
+
+      _none ->
+        nil
+    end
+  end
+
+  defp hide_hotkey_ok?(params, _module, _assigns) when not is_map_key(params, "lvn_hotkey"),
+    do: true
+
+  defp hide_hotkey_ok?(%{"lvn_hotkey" => claimed}, module, assigns) when is_binary(claimed) do
+    keymap = if module.__lvn_ui_has_keymap__(), do: keymap!(module, assigns)
+
+    case keymap |> hot_reload_keymap() |> hide_hotkey() do
+      {aria, _text} -> aria == claimed
+      nil -> false
+    end
+  end
+
+  defp hide_hotkey_ok?(_params, _module, _assigns), do: false
 
   defp inner_wrap(html, module, assigns) do
     case module.__lvn_ui_inner_wrap__() do

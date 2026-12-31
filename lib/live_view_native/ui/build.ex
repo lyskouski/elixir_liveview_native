@@ -30,6 +30,13 @@ defmodule LiveViewNative.UI.Build do
     * `{:start_app, app}` - starts the app (`mix app.start`).
     * `{:print_url, start}` - prints where the start screen is served.
     * `{:no_halt}` - keeps the VM running, unless IEx is running.
+    * `{:hot_reload, app}` - starts `LiveViewNative.UI.HotReload` for
+      `app` (`docs/adr/R-095.md`). Only in `mode: :run` with
+      `hot_reload: true`.
+    * `{:read_keys}` - replaces `{:no_halt}` when hot reload is on: in a
+      terminal outside IEx it reads the `r`, `R`, `h` and `q` keys
+      (`LiveViewNative.UI.HotReload.KeyReader`); otherwise it keeps the VM
+      running as `{:no_halt}` does.
     * `{:require_mix_env, :prod}` - fails unless `MIX_ENV=prod`.
     * `{:release, app}` - runs `mix release` for the default release, which
       is named after `app` and versioned from the project `:version`.
@@ -37,7 +44,8 @@ defmodule LiveViewNative.UI.Build do
       the `:live_view_native` entry of the release's `sys.config`.
   """
 
-  alias LiveViewNative.UI.{Project, Target}
+  alias LiveViewNative.UI.{HotReload, Project, Target}
+  alias LiveViewNative.UI.HotReload.KeyReader
 
   @type mode :: :run | :package
   @type step ::
@@ -46,6 +54,8 @@ defmodule LiveViewNative.UI.Build do
           | {:start_app, atom()}
           | {:print_url, String.t()}
           | {:no_halt}
+          | {:hot_reload, atom()}
+          | {:read_keys}
           | {:require_mix_env, :prod}
           | {:release, atom()}
           | {:patch_sys_config, atom(), String.t(), keyword()}
@@ -72,6 +82,11 @@ defmodule LiveViewNative.UI.Build do
     * `:mode` - `:run` or `:package`. Required.
     * `:no_halt` - for `mode: :run`, whether to keep the VM running after
       the app starts. Defaults to `true`.
+    * `:hot_reload` - for `mode: :run`, whether to add the
+      `{:hot_reload, app}` step and to read keys (`{:read_keys}` instead of
+      `{:no_halt}`). Defaults to `false`, which returns exactly the steps
+      without hot reload. `mode: :package` ignores it. `mix ui.run` passes
+      `true` only in `MIX_ENV=dev` and without `--no-hot-reload`.
   """
   @spec plan(Project.t(), Target.t(), keyword()) :: {:ok, [step(), ...]} | {:error, String.t()}
   def plan(%Project{} = project, :web, opts) do
@@ -82,12 +97,23 @@ defmodule LiveViewNative.UI.Build do
 
     case Keyword.fetch!(opts, :mode) do
       :run ->
-        halt = if Keyword.get(opts, :no_halt, true), do: [{:no_halt}], else: []
+        hot_reload? = Keyword.get(opts, :hot_reload, false) == true
+        no_halt? = Keyword.get(opts, :no_halt, true)
+
+        halt =
+          cond do
+            not no_halt? -> []
+            hot_reload? -> [{:read_keys}]
+            true -> [{:no_halt}]
+          end
+
+        hot_reload = if hot_reload?, do: [{:hot_reload, project.app}], else: []
 
         {:ok,
          env ++
+           [{:serve_endpoints, project.app}] ++
+           hot_reload ++
            [
-             {:serve_endpoints, project.app},
              {:start_app, project.app},
              {:print_url, project.start}
            ] ++ halt}
@@ -151,6 +177,45 @@ defmodule LiveViewNative.UI.Build do
   defp run_step({:no_halt}) do
     unless Code.ensure_loaded?(IEx) and IEx.started?() do
       Process.sleep(:infinity)
+    end
+  end
+
+  # The endpoint config is not touched: views learn about a reload from
+  # `HotReload` itself (docs/adr/R-095.md, Option 1B).
+  defp run_step({:hot_reload, app}) do
+    case HotReload.start(app: app) do
+      {:ok, _pid} ->
+        :ok
+
+      {:error, {:already_started, _pid}} ->
+        :ok
+
+      {:error, :not_dev} ->
+        Mix.shell().info("Hot reload is off: it runs only in MIX_ENV=dev")
+
+      {:error, reason} ->
+        Mix.shell().info("Hot reload is off: #{inspect(reason)}")
+    end
+  end
+
+  defp run_step({:read_keys}) do
+    iex? = Code.ensure_loaded?(IEx) and IEx.started?()
+
+    case KeyReader.mode(iex?, KeyReader.terminal?()) do
+      :keys ->
+        if KeyReader.raw_mode() do
+          Mix.shell().info(KeyReader.start_line())
+        else
+          Mix.shell().info(KeyReader.start_line() <> " (press Enter after each key)")
+        end
+
+        KeyReader.run(:stdio)
+        # End of input (stdin closed): keep serving, as {:no_halt} does.
+        Process.sleep(:infinity)
+
+      :no_halt ->
+        if iex?, do: Mix.shell().info(KeyReader.iex_line())
+        run_step({:no_halt})
     end
   end
 

@@ -46,6 +46,48 @@ defmodule LiveViewNative.UI.BuildTest do
       assert List.last(steps) == {:print_url, "/"}
     end
 
+    test "mode: :run with hot_reload: true starts hot reload and reads keys (R-095)" do
+      assert Build.plan(@project, :web, mode: :run, hot_reload: true) ==
+               {:ok,
+                [
+                  {:put_env, :live_view_native, :target, :web},
+                  {:put_env, :live_view_native, :project, env()},
+                  {:serve_endpoints, :counter},
+                  {:hot_reload, :counter},
+                  {:start_app, :counter},
+                  {:print_url, "/"},
+                  {:read_keys}
+                ]}
+    end
+
+    test "mode: :run with hot_reload: false returns exactly the steps without it (R-095)" do
+      assert Build.plan(@project, :web, mode: :run, hot_reload: false) ==
+               Build.plan(@project, :web, mode: :run)
+
+      assert {:ok, steps} = Build.plan(@project, :web, mode: :run, hot_reload: false)
+      assert {:no_halt} in steps
+      refute Enum.any?(steps, &match?({:hot_reload, _}, &1))
+      refute {:read_keys} in steps
+    end
+
+    test "hot_reload: true with no_halt: false starts hot reload but reads no keys (R-095)" do
+      assert {:ok, steps} =
+               Build.plan(@project, :web, mode: :run, hot_reload: true, no_halt: false)
+
+      assert {:hot_reload, :counter} in steps
+      refute {:read_keys} in steps
+      refute {:no_halt} in steps
+    end
+
+    test "mode: :package never holds a hot reload or key step (R-095)" do
+      for hot_reload <- [true, false] do
+        assert {:ok, steps} = Build.plan(@project, :web, mode: :package, hot_reload: hot_reload)
+        refute Enum.any?(steps, &match?({:hot_reload, _}, &1))
+        refute {:read_keys} in steps
+        assert {:ok, steps} == Build.plan(@project, :web, mode: :package)
+      end
+    end
+
     test "mode: :package builds a prod release and patches its sys.config" do
       assert {:ok, steps} = Build.plan(@project, :web, mode: :package)
 
@@ -82,8 +124,7 @@ defmodule LiveViewNative.UI.BuildTest do
   defp watched_env do
     {Application.fetch_env(:live_view_native, :target),
      Application.fetch_env(:live_view_native, :project),
-     Application.fetch_env(:phoenix, :serve_endpoints),
-     Application.get_all_env(:counter)}
+     Application.fetch_env(:phoenix, :serve_endpoints), Application.get_all_env(:counter)}
   end
 
   test "plan/3 touches no env" do

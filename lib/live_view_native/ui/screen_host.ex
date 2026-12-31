@@ -725,9 +725,20 @@ defmodule LiveViewNative.UI.ScreenHost do
       )
 
     # The innermost screen of the active chain, after outer and nested
-    # navigations alike (docs/adr/R-018.md, Decision 3).
+    # navigations alike (docs/adr/R-018.md, Decision 3). A hot reload
+    # notice ("Compile error fixed", "Restarted: ...") is shown instead
+    # until the next navigation (docs/adr/R-095.md, D6); without hot reload
+    # there is no notice.
     announcement =
-      if navigations == 0, do: "", else: List.last(ScreenManager.active_chain(manager)).title
+      case assigns[:lvn_hot_reload_notice] do
+        {text, ^navigations} when is_binary(text) ->
+          text
+
+        _none ->
+          if navigations == 0,
+            do: "",
+            else: List.last(ScreenManager.active_chain(manager)).title
+      end
 
     [
       "<div",
@@ -740,6 +751,16 @@ defmodule LiveViewNative.UI.ScreenHost do
       announcement |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string(),
       "</div>"
     ]
+  end
+
+  @doc false
+  # The navigation count of the host's manager, outer and nested, as
+  # `data-lvn-nav` shows it. A hot reload notice is tied to it
+  # (docs/adr/R-095.md, D6).
+  @spec __navigation_count__(map()) :: non_neg_integer()
+  def __navigation_count__(assigns) do
+    manager = manager!(assigns, :render)
+    ScreenManager.navigations(manager) + ScreenManager.nested_navigations(manager)
   end
 
   @doc false

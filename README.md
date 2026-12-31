@@ -330,6 +330,8 @@ $ MIX_ENV=prod mix ui.package web  # builds a release in _build/prod/rel/<app>
 
 The page title comes from `name`. Only `web` is built today. `linux`, `windows`, `macos`, `android` and `ios` stop with a message that names the roadmap item that adds them. See [the implementation notes](docs/implementation-flow/R-092.md).
 
+In `MIX_ENV=dev`, `mix ui.run` has hot reload. Save a file and every open page shows the change in about a second, on the same screen and with the same values. A compile error keeps the app running on the old code and is shown in a panel over the screen; its "Hide" button has the hotkey `Escape`. A change to a screen host's `:screens`, `:widgets`, `:transition` or `:path`, or to a screen's options, restarts the app and sends every page to the start screen. A change to `mix.exs` or `config/` needs a new `mix ui.run`. In the terminal, `r` reloads, `R` restarts with fresh state, `h` lists the keys and `q` quits. These are terminal keys, not hotkeys of the app. Under `iex -S mix ui.run`, call `LiveViewNative.UI.HotReload.reload/0` and `restart/0` instead. `mix ui.run --no-hot-reload` turns it off. Apps need no code or config for it, and a release never contains it. See [the implementation notes](docs/implementation-flow/R-095.md).
+
 ### Components
 
 | Group | Components |

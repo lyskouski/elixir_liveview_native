@@ -21,16 +21,50 @@ defmodule Mix.Tasks.Ui.Run do
   and names the roadmap item that adds the platform. An unknown platform
   exits with status 1 and lists the valid ones.
 
+  ## Hot reload
+
+  In `MIX_ENV=dev` (the default) the task also starts
+  `LiveViewNative.UI.HotReload`. Save a file under the project's
+  `elixirc_paths` and every open page shows the change in about a second,
+  on the same screen and with the same values. Apps need no code and no
+  config for it. See `docs/adr/R-095.md`.
+
+    * A compile error keeps the app running on the old code and is shown
+      in a panel over the current screen until the next successful
+      compile. The panel's "Hide" button (hotkey `Escape`) hides it.
+    * A change of a screen host's `:screens`, `:widgets`, `:transition` or
+      `:path`, of a screen's `use LiveViewNative.UI.Screen` options, or the
+      removal of a module an open page uses, restarts the app instead:
+      every page goes to the manifest's `start` path with fresh state. The
+      reason is printed and announced.
+    * A change of `mix.exs` or `config/*.exs` is not applied; stop and
+      start `mix ui.run` again.
+
+  In a terminal the task reads single keys:
+
+    * `r` - reload now
+    * `R` - restart the app with fresh state (first screen, empty history,
+      initial values)
+    * `h` - print the key list
+    * `q` - stop the app
+
+  These are keys of the terminal, never hotkeys inside the app. Under
+  `iex -S mix ui.run`, or when the input is not a terminal, no keys are
+  read; call `LiveViewNative.UI.HotReload.reload/0` and `restart/0`
+  instead.
+
   ## Options
 
     * `--halt` - return once the app has started, instead of running until
       stopped.
+    * `--no-hot-reload` - start without hot reload and without reading
+      keys, exactly as in other Mix envs.
   """
   use Mix.Task
 
   alias LiveViewNative.UI.{Build, Project, Target}
 
-  @usage "usage: mix ui.run [web|linux|windows|macos|android|ios] [--halt]"
+  @usage "usage: mix ui.run [web|linux|windows|macos|android|ios] [--halt] [--no-hot-reload]"
 
   @impl Mix.Task
   def run(args) do
@@ -38,8 +72,9 @@ defmodule Mix.Tasks.Ui.Run do
 
     Mix.Task.run("compile")
     project = load_project!()
+    hot_reload = Mix.env() == :dev and Keyword.get(opts, :hot_reload, true)
 
-    case Build.plan(project, target, mode: :run, no_halt: not opts[:halt]) do
+    case Build.plan(project, target, mode: :run, no_halt: not opts[:halt], hot_reload: hot_reload) do
       {:ok, steps} -> Build.execute(steps)
       {:error, message} -> Mix.raise(message)
     end
@@ -50,7 +85,8 @@ defmodule Mix.Tasks.Ui.Run do
   # platform error.
   @spec parse_args([String.t()]) :: {Target.t(), keyword()}
   def parse_args(args) do
-    {opts, argv, invalid} = OptionParser.parse(args, strict: [halt: :boolean])
+    {opts, argv, invalid} =
+      OptionParser.parse(args, strict: [halt: :boolean, hot_reload: :boolean])
 
     if invalid != [], do: Mix.raise(@usage)
 
