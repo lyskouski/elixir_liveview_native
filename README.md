@@ -93,7 +93,6 @@ A broad set of layout, input, navigation and feedback widgets with theming is av
 
 The same apps, from the same sources, run in a native desktop window with menus and file dialogs. CI builds and starts the packages for Linux, Windows and macOS, and CI sends them to the Snap Store, the Microsoft Store and the Mac App Store. Flathub is prepared by CI and submitted by a person.
 
-- [ ] **R-095** Hot reload: in development, saving a file recompiles only what changed and updates the open screen in about a second without losing its state (values, current screen, back history, focus and scroll position), as in Flutter, a compile error is shown over the screen and disappears once it is fixed, `mix ui.run` offers `r` to reload and `R` to restart with fresh state, and it is never part of a release build, with tests on the Web for a changed widget, changed event code, a compile error and a change that needs a restart
 - [ ] **R-038** Local desktop runtime: `LiveViewNative.UI.Desktop` starts the app endpoint on a random loopback port with a per-launch secret token, and requests without the token are rejected in tests
 - [ ] **R-039** Window backend: a `Window` module opens a `:wx` WebView window (title, size, min size, resizable) behind a behaviour, tested with a mock backend and skipped when `:wx` is missing
 - [ ] **R-040** Desktop services: native menus, tray icon, open/save file dialogs and notifications exposed as commands from screens, tested through the mock backend
