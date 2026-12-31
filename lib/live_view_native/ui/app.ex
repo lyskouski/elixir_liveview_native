@@ -52,7 +52,13 @@ defmodule LiveViewNative.UI.App do
       is checked against. The default is `LiveViewNative.UI.Widgets.core/0`.
       Each module must declare a type from `LiveViewNative.UI.Widgets.core/0`,
       because `LiveViewNative.UI.HTMLRenderer` renders only those, and no two
-      modules may declare the same type.
+      modules may declare the same type. The exception is a composite
+      widget (`use LiveViewNative.UI.WidgetDef, type: ..., composite: true`,
+      `docs/adr/R-036.md`): it declares its own type, which must not be a
+      core type, and is expanded into the widgets it builds before
+      rendering (`LiveViewNative.UI.Composite`). The widgets a composite
+      builds must also be in `:widgets`; otherwise rendering reports
+      `:unknown_widget_type` at the composite.
     * `:title` - optional non-blank text. When set, an `on_mount` hook
       assigns it to `:page_title` unless `:page_title` is already assigned.
       A `mount/3` that assigns its own `:page_title` overrides it.
@@ -68,7 +74,9 @@ defmodule LiveViewNative.UI.App do
     1. calls `c:widget_tree/1` with the assigns;
     2. converts a `%Phoenix.LiveView.Rendered{}` with
        `LiveViewNative.UI.Template.to_widget/2`, or checks a `%Widget{}` with
-       `LiveViewNative.UI.WidgetDef.validate_tree/2`, using `:widgets`;
+       `LiveViewNative.UI.WidgetDef.validate_tree/2`, using `:widgets`, and
+       expands every composite with `LiveViewNative.UI.Composite.expand/2`,
+       so the steps below and event decoding see only core widgets;
     3. renders the tree with `LiveViewNative.UI.HTMLRenderer.render/2`,
        passing the `c:keymap/1` result as `keymap:`, the
        `:lvn_environment` assign as `environment:` (see "Screen sizes")
@@ -498,6 +506,7 @@ defmodule LiveViewNative.UI.App do
 
   alias LiveViewNative.UI.{
     Adaptive,
+    Composite,
     Display,
     Environment,
     Event,
@@ -934,7 +943,7 @@ defmodule LiveViewNative.UI.App do
   @doc false
   @spec __render__(module(), map()) :: Phoenix.LiveView.Rendered.t()
   def __render__(module, assigns) do
-    {filled, keymap} = current_tree!(module, assigns)
+    {filled, keymap, origins} = current_tree!(module, assigns)
     theme = theme!(module, assigns)
     opts = [keymap: keymap, environment: environment(assigns), theme: theme]
     theme_attrs = HTMLRenderer.theme_attrs(theme)
@@ -953,7 +962,9 @@ defmodule LiveViewNative.UI.App do
         end
 
       {:error, errors} ->
-        raise RenderError, module: module, errors: errors
+        # Errors inside a composite's built widgets point at the composite
+        # (docs/adr/R-036.md, D3).
+        raise RenderError, module: module, errors: Composite.locate_errors(errors, origins)
     end
   end
 
@@ -1029,8 +1040,18 @@ defmodule LiveViewNative.UI.App do
     result =
       case module.list_item(info.stream, item, assigns) do
         %Widget{} = widget ->
-          with {:ok, filled} <- WidgetDef.validate_tree(%{widget | id: dom_id}, widgets) do
-            HTMLRenderer.render_list_item(info.list, filled, keymap: keymap, theme: theme)
+          # The DOM id is set on the item root before expansion, so a
+          # composite item builds its inner ids from it (docs/adr/R-036.md).
+          # The built root takes the DOM id too, because it is the `<li>`'s
+          # content that keys the item.
+          with {:ok, filled} <- WidgetDef.validate_tree(%{widget | id: dom_id}, widgets),
+               {:ok, expanded, origins} <- Composite.expand_with_origins(filled, widgets) do
+            expanded = %{expanded | id: dom_id}
+
+            case HTMLRenderer.render_list_item(info.list, expanded, keymap: keymap, theme: theme) do
+              {:error, errors} -> {:error, Composite.locate_errors(errors, origins)}
+              ok -> ok
+            end
           end
 
         other ->
@@ -1156,7 +1177,7 @@ defmodule LiveViewNative.UI.App do
   # `current_tree!/2` with only the chosen layout of each `Adaptive`, so a
   # click or a hotkey always targets the widget on screen.
   defp resolved_tree!(module, assigns) do
-    {tree, keymap} = current_tree!(module, assigns)
+    {tree, keymap, _origins} = current_tree!(module, assigns)
 
     case Adaptive.resolve(tree, environment(assigns)) do
       {:ok, resolved} -> {resolved |> FormErrors.resolve() |> Navigation.resolve(), keymap}
@@ -1173,12 +1194,16 @@ defmodule LiveViewNative.UI.App do
   # blocked submit and a changeset whose `:action` is `nil` gets a copy of
   # its changeset with `action: :submit`, so its errors are shown; the
   # app's assigns are never changed (docs/adr/R-028.md, D6).
+  #
+  # Composites are expanded here (docs/adr/R-036.md, D4), so rendering,
+  # event decoding and the test hooks all see only the widgets they build.
+  # The third element is the `Composite` origins, `%{}` without composites.
   defp current_tree!(module, assigns) do
     %{widgets: widgets} = module.__lvn_ui_app__()
     tree = module.widget_tree(assigns)
 
     case build_tree(module, tree, widgets) do
-      {:ok, filled} ->
+      {:ok, filled, origins} ->
         keymap = keymap!(module, assigns)
 
         filled =
@@ -1186,7 +1211,7 @@ defmodule LiveViewNative.UI.App do
           |> apply_disabled_actions(keymap)
           |> mark_submitted_forms(Map.get(assigns, :lvn_submitted_forms))
 
-        {filled, keymap}
+        {filled, keymap, origins}
 
       {:error, errors} ->
         raise RenderError, module: module, errors: errors
@@ -1347,12 +1372,19 @@ defmodule LiveViewNative.UI.App do
 
   # Rendering
 
+  # The validated tree with every composite expanded into the widgets it is
+  # built from, and the origins that point errors at the composites
+  # (docs/adr/R-036.md, D3 and D4).
   defp build_tree(_module, %Phoenix.LiveView.Rendered{} = rendered, widgets) do
-    Template.to_widget(rendered, widgets: widgets)
+    with {:ok, tree} <- Template.to_widget(rendered, widgets: widgets) do
+      Composite.expand_with_origins(tree, widgets)
+    end
   end
 
   defp build_tree(_module, %Widget{} = widget, widgets) do
-    WidgetDef.validate_tree(widget, widgets)
+    with {:ok, tree} <- WidgetDef.validate_tree(widget, widgets) do
+      Composite.expand_with_origins(tree, widgets)
+    end
   end
 
   defp build_tree(module, other, _widgets) do
@@ -1489,8 +1521,20 @@ defmodule LiveViewNative.UI.App do
     Enum.reduce(widgets, %{}, fn module, seen ->
       check_widget!(module)
       type = module.__widget_def__().type
+      composite? = WidgetDef.composite?(module)
 
-      unless type in core_types do
+      # A composite is expanded into core widgets before rendering, so it
+      # needs its own type name (docs/adr/R-036.md, D4).
+      if composite? and type in core_types do
+        core = Enum.find(Widgets.core(), &(&1.__widget_def__().type == type))
+
+        raise ArgumentError,
+              "use LiveViewNative.UI.App: #{inspect(module)} in :widgets is a composite with " <>
+                "type #{inspect(type)}, which is the type of the core widget " <>
+                "#{inspect(core)}; give the composite its own type name"
+      end
+
+      unless composite? or type in core_types do
         raise ArgumentError,
               "use LiveViewNative.UI.App: #{inspect(module)} in :widgets declares type " <>
                 "#{inspect(type)}, but LiveViewNative.UI.HTMLRenderer renders only the types " <>

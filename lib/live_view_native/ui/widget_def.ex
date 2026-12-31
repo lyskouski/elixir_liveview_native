@@ -23,9 +23,11 @@ defmodule LiveViewNative.UI.WidgetDef do
 
   ## Declaring
 
-  `use LiveViewNative.UI.WidgetDef, type: type` takes one option, `:type`, a
+  `use LiveViewNative.UI.WidgetDef, type: type` takes the option `:type`, a
   non-empty string. It is the `Widget.type` this definition validates and
-  matches the tag name returned by `LiveViewNative.Template.Parser`.
+  matches the tag name returned by `LiveViewNative.Template.Parser`. The
+  optional `composite: true` (default `false`) declares a widget built
+  from other widgets; see "Composite widgets" below.
 
   `prop name, type, opts \\\\ []` declares one prop. `name` is an atom other
   than the reserved `:id`, `:events` and `:children`. Options:
@@ -157,11 +159,93 @@ defmodule LiveViewNative.UI.WidgetDef do
   widgets of `docs/adr/R-030.md` use it; definitions without it are not
   affected.
 
+  ## Composite widgets
+
+  An app builds its own widget from existing ones with `composite: true`
+  and a `build/1` function (`docs/adr/R-036.md`, how-to in
+  `docs/implementation-flow/R-036.md`). Its props and events are declared
+  and validated like any other widget's, and `~LVN` templates accept its
+  tag when its module is in the app's `:widgets`. This `SettingRow` is a
+  setting with a title, an optional description and an on/off switch:
+
+      defmodule MyApp.Widgets.SettingRow do
+        use LiveViewNative.UI.WidgetDef, type: "SettingRow", composite: true
+
+        alias LiveViewNative.UI.Widget
+
+        prop(:title, :string, required: true)
+        prop(:description, :string)
+        prop(:checked, :boolean, default: false)
+        prop(:disabled, :boolean, default: false)
+        prop(:action, :string)
+        event(:on_change, value: :boolean)
+
+        @impl true
+        def build(%Widget{id: id, props: props, events: events}) do
+          switch =
+            Widget.new("Switch",
+              id: "\#{id}-switch",
+              label: props.title,
+              checked: props.checked,
+              disabled: props.disabled,
+              action: props[:action],
+              events: Map.take(events, [:on_change])
+            )
+
+          Widget.new("Column", [], [switch | description(id, props[:description])])
+        end
+
+        defp description(id, text) when is_binary(text) do
+          if String.trim(text) == "",
+            do: [],
+            else: [Widget.new("Text", [id: "\#{id}-description", style: :caption], [text])]
+        end
+
+        defp description(_id, _none), do: []
+      end
+
+  An app writes `<SettingRow id="wifi" title="Wi-Fi" on_change="wifi" />`.
+  No renderer ever receives a `SettingRow`: `LiveViewNative.UI.Composite`
+  replaces it with the `Column`, `Switch` and `Text` that `build/1`
+  returns before rendering, on every platform. The rules:
+
+    * `build/1` gets the composite node after validation: its props with
+      defaults filled, its `id`, its `events` and its `children`. It
+      returns one `%LiveViewNative.UI.Widget{}`. It gets no platform,
+      environment or theme, so it builds the same tree everywhere; use an
+      `Adaptive` widget inside the tree for screen sizes.
+    * **Ids.** Every widget `build/1` creates must have no id, the
+      composite's `id`, or an id that starts with `"<composite id>-"`, so
+      the same composite can appear twice on one screen. A composite whose
+      widgets have ids or events needs an `id` itself. Widgets passed in
+      through `children` and returned unchanged keep their own ids.
+    * **Events.** The app binds a declared event on the composite
+      (`on_change="wifi"`), and `build/1` forwards it to an inner widget
+      (`events: Map.take(events, [:on_change])`). `handle_event/3` then
+      gets the handler name with the inner widget's
+      `%LiveViewNative.UI.Event{}`, for example
+      `widget_id: "wifi-switch"`, `widget_type: "Switch"`. An event that
+      `build/1` does not forward is never sent.
+    * **Accessibility.** A composite has no semantics of its own and must
+      not call `accessibility/1`: screen readers get exactly the role,
+      name, value, state, keyboard use and hotkeys of the widgets it
+      builds. Give those widgets meaningful names; for a group name, build
+      a `Card` with `label`. A blank name inside a composite is reported at
+      the composite.
+    * `__widget_def__/0` has `composite: true` and `accessibility: nil`.
+      Every other definition has `composite: false`.
+
+  Raises `ArgumentError` while the module compiles, naming the module,
+  when `composite: true` is given without a `build/1` definition, together
+  with `accessibility/1`, or together with an event that declares
+  `part:`, and when `:composite` is not `true` or `false`.
+
   ## Accessibility
 
-  Every widget module must call `accessibility/1` exactly once, before or
-  after its `prop` lines. It tells every renderer (Web, desktop and mobile)
-  what a screen reader must announce for this widget kind: its role, its
+  Every widget module that is not a composite must call `accessibility/1`
+  exactly once, before or after its `prop` lines. It tells every renderer
+  (Web, desktop and mobile) what a screen reader must announce for this
+  widget kind: its role, its
   name, its value and its state (WCAG 2.1 success criteria 1.1.1, 1.3.1 and
   4.1.2). A widget module without it does not compile.
 
@@ -367,7 +451,7 @@ defmodule LiveViewNative.UI.WidgetDef do
   @event_options [:value, :part]
   @part_options [:role, :name, :action, :disabled]
   @event_value_types [:string, :integer, :float, :number, :boolean]
-  @use_options [:type]
+  @use_options [:type, :composite]
 
   @roles [
     :button,
@@ -507,8 +591,9 @@ defmodule LiveViewNative.UI.WidgetDef do
   @type definition :: %{
           required(:type) => String.t(),
           required(:props) => [prop_spec()],
-          required(:accessibility) => accessibility(),
+          required(:accessibility) => accessibility() | nil,
           required(:events) => %{optional(atom()) => event_spec()},
+          required(:composite) => boolean(),
           optional(atom()) => term()
         }
 
@@ -639,20 +724,25 @@ defmodule LiveViewNative.UI.WidgetDef do
           | LiveViewNative.UI.Navigation.structure_reason()
           | LiveViewNative.UI.Display.structure_reason()
           | LiveViewNative.UI.Animation.structure_reason()
+          | LiveViewNative.UI.Composite.reason()
 
   @typedoc """
   A validation error. `message` is for people; code should match on
   `path`, `field`, `reason` and `prop`. `:unknown_event` errors also have
-  an `:event` key.
+  an `:event` key. An error inside the tree a composite built carries the
+  composite's `path` and a `:build_path` inside the built tree
+  (`LiveViewNative.UI.Composite`).
   """
   @type error :: %{
           required(:path) => Widget.path(),
-          required(:field) => :props | :type | :events,
+          required(:field) => :props | :type | :events | :id,
           required(:reason) => reason(),
           required(:prop) => atom() | nil,
           required(:message) => String.t(),
           optional(:event) => atom(),
-          optional(:first_path) => Widget.path()
+          optional(:first_path) => Widget.path(),
+          optional(:build_path) => Widget.path(),
+          optional(:first_build_path) => Widget.path()
         }
 
   @typedoc """
@@ -678,7 +768,35 @@ defmodule LiveViewNative.UI.WidgetDef do
   """
   @callback structure_errors(widget :: Widget.t(), context :: structure_context()) :: [error()]
 
-  @optional_callbacks structure_errors: 2
+  @doc """
+  Returns the tree a composite widget is made of (`docs/adr/R-036.md`).
+
+  Required when the module uses `composite: true`, and not called
+  otherwise. It gets the composite node after validation: its props with
+  defaults filled, its `id`, its `events` and its `children`. It returns
+  one `%LiveViewNative.UI.Widget{}`. It gets no platform, environment or
+  theme, so the same tree is built for every platform. See "Composite
+  widgets" in the module documentation.
+  """
+  @callback build(widget :: Widget.t()) :: Widget.t()
+
+  @optional_callbacks structure_errors: 2, build: 1
+
+  @doc """
+  Returns whether a widget definition module, or a definition map from
+  `__widget_def__/0`, declares a composite widget (`composite: true`).
+
+      iex> LiveViewNative.UI.WidgetDef.composite?(LiveViewNative.UI.Widgets.Button)
+      false
+  """
+  @spec composite?(module() | definition()) :: boolean()
+  def composite?(%{composite: true}), do: true
+  def composite?(%{}), do: false
+
+  def composite?(module) when is_atom(module) do
+    Code.ensure_loaded?(module) and function_exported?(module, :__widget_def__, 0) and
+      composite?(module.__widget_def__())
+  end
 
   @doc """
   Returns the roles whose declaration must set `:name`.
@@ -822,6 +940,7 @@ defmodule LiveViewNative.UI.WidgetDef do
       :button
   """
   @spec role(definition(), Widget.t()) :: accessibility_role() | nil
+  def role(%{accessibility: nil}, _widget), do: nil
   def role(%{accessibility: %{decorative: true}}, _widget), do: nil
 
   def role(%{accessibility: %{role_if: condition, else_role: else_role, role: role}}, widget) do
@@ -852,12 +971,14 @@ defmodule LiveViewNative.UI.WidgetDef do
   @doc """
   Makes the calling module a widget definition for one widget type.
 
-  The only option is `:type`, a non-empty string. Imports `prop/2`,
+  The options are `:type`, a non-empty string, and `:composite`, a
+  boolean (default `false`, see "Composite widgets"). Imports `prop/2`,
   `prop/3`, `event/1`, `event/2` and `accessibility/1`, and generates `__widget_def__/0`,
   `validate_props/1` and `validate/1` when the module finishes compiling.
   Raises `ArgumentError` while the module compiles if `:type` is missing or
-  invalid, if another option is given, or if the module never calls
-  `accessibility/1`.
+  invalid, if another option is given, if a widget that is not a composite
+  never calls `accessibility/1`, or if a composite breaks the composite
+  rules.
   """
   @spec __using__(keyword()) :: Macro.t()
   defmacro __using__(opts) do
@@ -958,12 +1079,22 @@ defmodule LiveViewNative.UI.WidgetDef do
         )
     end
 
+    composite =
+      case Keyword.get(opts, :composite, false) do
+        value when is_boolean(value) ->
+          value
+
+        other ->
+          compile_error!(module, ":composite must be true or false, got: #{inspect(other)}")
+      end
+
     case Keyword.fetch(opts, :type) do
       {:ok, type} when is_binary(type) and type != "" ->
         Module.register_attribute(module, :__widget_def_props__, accumulate: true)
         Module.register_attribute(module, :__widget_def_events__, accumulate: true)
         Module.put_attribute(module, :__widget_def_type__, type)
         Module.put_attribute(module, :__widget_def_accessibility__, nil)
+        Module.put_attribute(module, :__widget_def_composite__, composite)
         :ok
 
       {:ok, type} ->
@@ -1286,8 +1417,56 @@ defmodule LiveViewNative.UI.WidgetDef do
   end
 
   @doc false
-  @spec __check_accessibility__(module()) :: accessibility()
+  @spec __check_accessibility__(module()) :: accessibility() | nil
   def __check_accessibility__(module) do
+    if Module.get_attribute(module, :__widget_def_composite__) do
+      check_composite!(module)
+    else
+      check_exposed_accessibility!(module)
+    end
+  end
+
+  # A composite (docs/adr/R-036.md, D1) is never rendered itself, so it has
+  # no accessibility of its own: its semantics are those of the widgets
+  # `build/1` returns. Returns `nil`, the `:accessibility` of a composite.
+  defp check_composite!(module) do
+    unless Module.defines?(module, {:build, 1}, :def) do
+      compile_error!(
+        module,
+        "a composite widget must define build/1, which returns the " <>
+          "%LiveViewNative.UI.Widget{} tree it is made of, for example " <>
+          "`def build(%Widget{} = w), do: Widget.new(\"Column\", [], w.children)`"
+      )
+    end
+
+    unless is_nil(Module.get_attribute(module, :__widget_def_accessibility__)) do
+      compile_error!(
+        module,
+        "a composite widget must not call accessibility/1; its semantics come from " <>
+          "the widgets build/1 returns, so give those widgets their names (for a group " <>
+          "name, build a Card with label)"
+      )
+    end
+
+    events =
+      module
+      |> Module.get_attribute(:__widget_def_events__)
+      |> List.wrap()
+      |> Enum.reverse()
+
+    for %{name: name, part: _part} <- events do
+      event_error!(
+        module,
+        name,
+        "declares part:, which a composite cannot have; put the part on an inner " <>
+          "widget that build/1 returns"
+      )
+    end
+
+    nil
+  end
+
+  defp check_exposed_accessibility!(module) do
     check_parts!(
       module,
       module
@@ -1788,7 +1967,8 @@ defmodule LiveViewNative.UI.WidgetDef do
       |> List.wrap()
       |> Map.new(&{&1.name, &1})
 
-    definition = %{type: type, props: props, events: events}
+    composite = Module.get_attribute(module, :__widget_def_composite__) == true
+    definition = %{type: type, props: props, events: events, composite: composite}
 
     quote do
       # Runs as module-body code, so a missing or invalid accessibility
@@ -1801,8 +1981,8 @@ defmodule LiveViewNative.UI.WidgetDef do
 
       @doc """
       Returns the declaration of the `#{unquote(type)}` widget: its type, its
-      props in declaration order, its events and its accessibility
-      declaration. See
+      props in declaration order, its events, whether it is a composite and
+      its accessibility declaration (`nil` for a composite). See
       `LiveViewNative.UI.WidgetDef`.
       """
       @spec __widget_def__() :: LiveViewNative.UI.WidgetDef.definition()

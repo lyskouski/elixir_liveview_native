@@ -283,7 +283,7 @@ defmodule LiveViewNative.UI.Screen do
       states as on first mount (WCAG 4.1.2).
   """
 
-  alias LiveViewNative.UI.{Event, Template, Widget, WidgetDef, Widgets}
+  alias LiveViewNative.UI.{Composite, Event, Template, Widget, WidgetDef, Widgets}
 
   @allowed_opts [:name, :title, :retain, :lazy, :children]
 
@@ -725,6 +725,11 @@ defmodule LiveViewNative.UI.Screen do
   `render/1` result that is neither a `%LiveViewNative.UI.Widget{}` nor a
   `~LVN` template, and (from `Template` or `WidgetDef`) for a bad
   `:widgets` list.
+
+  When `:widgets` holds composite widgets, the validated tree is passed
+  through `LiveViewNative.UI.Composite.expand/2`, so the result holds only
+  the widgets they build (`docs/adr/R-036.md`). Without composites the
+  result is the same as before.
   """
   @spec tree(t(), keyword()) :: {:ok, Widget.t()} | {:error, [tree_error(), ...]}
   def tree(screen, opts \\ [])
@@ -889,12 +894,18 @@ defmodule LiveViewNative.UI.Screen do
     end
   end
 
+  # Composites are expanded after validation (docs/adr/R-036.md, D5).
+  # Without a composite the validated tree comes back unchanged.
   defp build_tree(_module, %Phoenix.LiveView.Rendered{} = rendered, widgets) do
-    Template.to_widget(rendered, widgets: widgets)
+    with {:ok, tree} <- Template.to_widget(rendered, widgets: widgets) do
+      Composite.expand(tree, widgets)
+    end
   end
 
   defp build_tree(_module, %Widget{} = widget, widgets) do
-    WidgetDef.validate_tree(widget, widgets)
+    with {:ok, tree} <- WidgetDef.validate_tree(widget, widgets) do
+      Composite.expand(tree, widgets)
+    end
   end
 
   defp build_tree(module, other, _widgets) do

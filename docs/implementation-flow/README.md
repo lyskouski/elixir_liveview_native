@@ -34,6 +34,7 @@
 - [R-033: implicit animation widgets `AnimatedContainer`, `AnimatedOpacity` and `AnimatedSwitcher`](R-033.md)
 - [R-034: `GestureDetector` with tap, double tap, long press and swipe events](R-034.md)
 - [R-035: accessibility audit of every core widget in every state, and `docs/accessibility.md`](R-035.md)
+- [R-036: composite widgets built from existing widgets, with validated props via `WidgetDef`](R-036.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
 - [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)

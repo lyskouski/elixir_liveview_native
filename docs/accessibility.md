@@ -107,6 +107,21 @@ is not verified here, and no check runs with a real screen reader. Native
 desktop menu hotkeys are added by R-064, and SwiftUI and Jetpack Compose
 semantics by R-065, which run the same catalog against those renderers.
 
+## Composite widgets
+
+An app can build its own widgets from the core widgets below
+([how-to](implementation-flow/R-036.md), `docs/implementation-flow/R-036.md`).
+A composite widget has no semantics of its own: it is replaced by the
+widgets its `build/1` returns before any renderer sees the tree, and it
+must not declare `accessibility/1`. Assistive technology gets exactly the
+role, name, value, state, keyboard use and hotkeys of those core widgets,
+as listed in their sections. The app is responsible for giving them
+meaningful names, as for any core widget; a blank name inside a composite
+is reported at the composite. A composite cannot add classes, styles,
+`tabindex` or hooks, so contrast, focus order and reflow are those of its
+widgets. Checked by `test/live_view_native/ui/composite_test.exs` for the
+documented `SettingRow` example.
+
 ## Widgets
 
 Each section lists the roles the audit expects for the widget on the

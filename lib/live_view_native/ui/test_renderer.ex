@@ -43,6 +43,16 @@ defmodule LiveViewNative.UI.TestRenderer do
   ops a caller computes from its own trees patch the tree it expects. Prop
   defaults are applied by `accessibility/1` and `safe_area_insets/2` alone.
 
+  The one exception is a tree that holds a composite widget
+  (`docs/adr/R-036.md`), when `:defs` lists its module. The state still
+  keeps the source tree, and ops still patch it, but the read functions
+  (`tree/1`, `find/2`, `text/1`, `focus/2`, `accessibility/1`) read the
+  default-filled tree with every composite expanded by
+  `LiveViewNative.UI.Composite.expand/2`. Queries therefore address the
+  inner widgets by their ids, for example `"wifi-switch"`, while ops
+  address the source tree. Expansion errors are returned like validation
+  errors.
+
   ## Screen sizes (`docs/adr/R-093.md`)
 
   `:environment` is a `LiveViewNative.UI.Environment` (default
@@ -100,6 +110,7 @@ defmodule LiveViewNative.UI.TestRenderer do
 
   alias LiveViewNative.UI.{
     Adaptive,
+    Composite,
     Diff,
     Display,
     Environment,
@@ -205,9 +216,9 @@ defmodule LiveViewNative.UI.TestRenderer do
   def render(tree, opts) do
     {defs, environment, theme} = parse_opts!(opts)
 
-    with :ok <- validate(tree, defs),
-         :ok <- check_themes(tree, theme),
-         {:ok, resolved} <- Adaptive.resolve(tree, environment) do
+    with {:ok, readable} <- validate(tree, defs),
+         :ok <- check_themes(readable, theme),
+         {:ok, resolved} <- Adaptive.resolve(readable, environment) do
       {:ok,
        %__MODULE__{
          tree: resolve_items(resolved),
@@ -706,17 +717,25 @@ defmodule LiveViewNative.UI.TestRenderer do
   # selected tab and current item of every bar (docs/adr/R-030.md, D4).
   defp resolve_items(tree), do: tree |> FormErrors.resolve() |> Navigation.resolve()
 
+  # Returns `{:ok, tree}` with the tree the read functions see: the source
+  # tree as given, or, when it holds a composite widget, the default-filled
+  # tree with every composite expanded (docs/adr/R-036.md, D6).
   defp validate(tree, []) do
     case Widget.validate(tree) do
-      {:ok, _tree} -> :ok
+      {:ok, _tree} -> {:ok, tree}
       {:error, _errors} = error -> error
     end
   end
 
   defp validate(tree, defs) do
     case WidgetDef.validate_tree(tree, defs) do
-      {:ok, _tree} -> :ok
-      {:error, _errors} = error -> error
+      {:ok, filled} ->
+        if Composite.composites?(filled, defs),
+          do: Composite.expand(filled, defs),
+          else: {:ok, tree}
+
+      {:error, _errors} = error ->
+        error
     end
   end
 
@@ -730,9 +749,9 @@ defmodule LiveViewNative.UI.TestRenderer do
   end
 
   defp validate_final(tree, defs, environment, theme) do
-    with :ok <- validate(tree, defs),
-         :ok <- check_themes(tree, theme),
-         {:ok, resolved} <- Adaptive.resolve(tree, environment) do
+    with {:ok, readable} <- validate(tree, defs),
+         :ok <- check_themes(readable, theme),
+         {:ok, resolved} <- Adaptive.resolve(readable, environment) do
       {:ok, resolve_items(resolved)}
     else
       {:error, [first | _] = errors} ->
@@ -940,6 +959,23 @@ defmodule LiveViewNative.UI.TestRenderer do
       state: %{},
       description: nil,
       hidden: true
+    }
+  end
+
+  # A composite definition has no accessibility of its own. A composite is
+  # expanded before it is read, so this only guards against a crash
+  # (docs/adr/R-036.md, D1).
+  defp node_info(node, path, %{accessibility: nil}, false = _hidden?) do
+    %{
+      path: path,
+      id: node.id,
+      type: node.type,
+      role: nil,
+      name: nil,
+      value: nil,
+      state: %{},
+      description: nil,
+      hidden: false
     }
   end
 
