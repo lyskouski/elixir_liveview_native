@@ -1,11 +1,23 @@
 # Runs the scripts in ci/platform/<platform>/ on a machine of that platform.
 # To check something on a platform, add a script there. This file stays as it is.
 # A script fails with a non-zero exit code. Skipped tests must count as a failure.
+#
+# Mobile devices: "android" is a Pixel 7 emulator that adb already talks to, and
+# "ios" is a booted iPhone simulator whose id is in $SIMULATOR_UDID.
+# ci/smoke/<platform>.sh runs on main and on manual runs, not on pull requests.
 name: Platform checks
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to check
+        type: choice
+        default: all
+        options: [all, mobile, android, ios, linux, windows, macos]
 
 permissions:
   contents: read
@@ -26,10 +38,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: find
+        env:
+          ONLY: ${{ inputs.platform || 'all' }}
         run: |
           list='[]'
           add() {
-            if compgen -G "ci/platform/$1/*.sh" > /dev/null; then
+            case "$ONLY" in
+              all | "$1") ;;
+              mobile) [[ "$1" == android || "$1" == ios ]] || return 0 ;;
+              *) return 0 ;;
+            esac
+            if [[ "$GITHUB_EVENT_NAME" != pull_request && -f "ci/smoke/$1.sh" ]] || compgen -G "ci/platform/$1/*.sh" > /dev/null; then
               list=$(jq -c --arg p "$1" --arg os "$2" '. + [{platform: $p, os: $os}]' <<< "$list")
             fi
           }
@@ -37,7 +56,7 @@ jobs:
           add android ubuntu-24.04
           add windows windows-latest
           add macos macos-latest
-          add ios macos-latest
+          add ios xcode-27
           echo "platforms=$list" | tee -a "$GITHUB_OUTPUT"
 
   check:
@@ -62,11 +81,29 @@ jobs:
           sudo apt-get install -y erlang erlang-dev elixir xvfb xauth
 
       - name: Install Erlang and Elixir
-        if: matrix.platform != 'linux'
+        if: matrix.platform != 'linux' && matrix.platform != 'ios'
         uses: erlef/setup-beam@v1
         with:
           elixir-version: '1.17'
           otp-version: '27'
+
+      # setup-beam does not know the macOS 27 image yet and stops without this.
+      # Its macOS builds are the same for every macOS version.
+      - name: Install Erlang and Elixir on macOS 27
+        if: matrix.platform == 'ios'
+        uses: erlef/setup-beam@v1
+        env:
+          ImageOS: macos26
+        with:
+          elixir-version: '1.17'
+          otp-version: '27'
+
+      - name: Install Java
+        if: matrix.platform == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
 
       - name: Install dependencies
         shell: bash
@@ -78,17 +115,55 @@ jobs:
       - name: Allow hardware acceleration for the emulator
         if: matrix.platform == 'android'
         run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::KVM is unavailable; the Android emulator cannot start reliably"
+            exit 1
+          fi
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
       - name: Run the checks in an Android emulator
         if: matrix.platform == 'android'
+        timeout-minutes: 45
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          avd-name: livien_api35
+          api-level: 35
+          target: google_apis
           arch: x86_64
+          profile: pixel_7
+          cores: 4
+          ram-size: 4096M
+          disk-size: 4096M
+          force-avd-creation: true
+          disable-animations: true
           script: bash factory/ci_platform_run.sh android
+
+      - name: Create and start an iPhone simulator
+        if: matrix.platform == 'ios'
+        timeout-minutes: 15
+        run: |
+          xcodebuild -version
+          target=$(xcrun simctl list runtimes -j | python3 -c '
+          import json, sys
+          runtimes = [r for r in json.load(sys.stdin)["runtimes"]
+                      if r["isAvailable"] and r["name"].startswith("iOS ")]
+          runtimes.sort(key=lambda r: [int(n) for n in r["version"].split(".")], reverse=True)
+          for r in runtimes:
+              phones = [d for d in r.get("supportedDeviceTypes", []) if d["name"].startswith("iPhone")]
+              pros = [d for d in phones if d["name"].endswith(" Pro")]
+              if phones:
+                  print(r["identifier"], (pros or phones)[-1]["identifier"])
+                  sys.exit()
+          sys.exit("No iOS runtime with an iPhone found")
+          ')
+          read -r runtime device <<< "$target"
+          echo "Starting $device with $runtime"
+          udid=$(xcrun simctl create "LiVieN check" "$device" "$runtime")
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
 
       - name: Run the checks on a virtual display
         if: matrix.platform == 'linux'
