@@ -253,6 +253,11 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackendTest do
 
   test "R-064 W3: wx accepts the accelerator of every key with the primary modifier", ctx do
     platform = host_platform()
+    # WxBackend.set_menu/3 writes the accelerator for current_platform/0, so
+    # the target must be the host, as in W1 and W2. Without it the setup's
+    # :linux target meets the :meta hotkeys resolved for :macos.
+    Application.put_env(:live_view_native, :target, platform)
+    assert LiveViewNative.UI.Action.current_platform() == platform
 
     # Every Mod+<key> that Desktop.Services can hand to the backend on this
     # platform. A reserved one (Ctrl+Tab on :linux, which GTK refuses as an
