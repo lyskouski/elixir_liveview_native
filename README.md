@@ -306,6 +306,31 @@ $ mix phx.server
 
 Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one".
 
+### Run and package
+
+An app declares its name, identifier, icon, start screen and permissions once, in a `ui:` block of `project/0` in `mix.exs`. The version is the `mix.exs` `:version`. This is the block of `examples/counter`:
+
+```elixir
+ui: [
+  name: "Counter",
+  id: "dev.livien.counter",
+  icon: "assets/icon.svg",
+  start: "/",
+  router: CounterWeb.Router,
+  permissions: []
+]
+```
+
+The `icon` is a square SVG file. Each permission is written as `camera: "reason shown to the user"`. Then one command runs the app and one packages it, with the platform as an argument:
+
+```
+$ mix ui.run                       # the same as mix ui.run web
+$ mix ui.run web                   # starts the server and prints the URL of the start screen
+$ MIX_ENV=prod mix ui.package web  # builds a release in _build/prod/rel/<app>
+```
+
+The page title comes from `name`. Only `web` is built today. `linux`, `windows`, `macos`, `android` and `ios` stop with a message that names the roadmap item that adds them. See [the implementation notes](docs/implementation-flow/R-092.md).
+
 ### Components
 
 | Group | Components |

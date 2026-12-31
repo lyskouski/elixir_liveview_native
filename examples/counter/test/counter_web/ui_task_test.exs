@@ -1,0 +1,122 @@
+defmodule CounterWeb.UiTaskTest do
+  # End-to-end checks of `mix ui.run web` and `mix ui.package web` for this
+  # example (docs/adr/R-092.md D8). They start a real server and build a real
+  # release, so they are excluded by default. Run them with:
+  #
+  #     mix test --only ui_task
+  use ExUnit.Case, async: false
+
+  @moduletag :ui_task
+  @root Path.expand("../..", __DIR__)
+  @app "counter"
+  @name "Counter"
+  @start "/"
+
+  defp mix!, do: System.find_executable("mix") || flunk("mix is not on PATH")
+
+  defp free_port do
+    {:ok, socket} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(socket)
+    :ok = :gen_tcp.close(socket)
+    port
+  end
+
+  # A plain HTTP/1.1 GET over :gen_tcp. :httpc is not used because :inets
+  # is not a dependency of this project, so Mix leaves it off the code path.
+  defp get(port, path) do
+    with {:ok, socket} <- :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false], 2_000),
+         :ok <-
+           :gen_tcp.send(
+             socket,
+             "GET #{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+           ),
+         {:ok, response} <- recv_all(socket, "") do
+      [head, body] = String.split(response, "\r\n\r\n", parts: 2)
+      ["HTTP/1.1", status | _] = String.split(head, " ")
+      {:ok, String.to_integer(status), body}
+    end
+  end
+
+  defp recv_all(socket, acc) do
+    case :gen_tcp.recv(socket, 0, 10_000) do
+      {:ok, data} -> recv_all(socket, acc <> data)
+      {:error, :closed} -> {:ok, acc}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp poll(port, path, deadline) do
+    case get(port, path) do
+      {:ok, status, body} ->
+        {status, body}
+
+      _ ->
+        if System.monotonic_time(:millisecond) > deadline do
+          flunk("no answer from port #{port}")
+        else
+          Process.sleep(250)
+          poll(port, path, deadline)
+        end
+    end
+  end
+
+  defp output(server, acc) do
+    receive do
+      {^server, {:data, data}} -> output(server, acc <> data)
+    after
+      200 -> acc
+    end
+  end
+
+  @tag timeout: 300_000
+  test "mix ui.run web starts the endpoint and serves the start path" do
+    port = free_port()
+
+    server =
+      Port.open({:spawn_executable, mix!()}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        args: ["ui.run", "web"],
+        env: [{~c"PORT", ~c"#{port}"}, {~c"MIX_ENV", ~c"dev"}],
+        cd: @root
+      ])
+
+    {:os_pid, os_pid} = Port.info(server, :os_pid)
+
+    try do
+      deadline = System.monotonic_time(:millisecond) + 240_000
+      {status, body} = poll(port, @start, deadline)
+
+      assert status == 200
+      assert [title] = body |> Floki.parse_document!() |> Floki.find("title")
+      assert title |> Floki.text() |> String.trim() =~ @name
+      assert output(server, "") =~ "Running at http://localhost:#{port}#{@start}"
+    after
+      System.cmd("kill", ["-TERM", Integer.to_string(os_pid)])
+      if Port.info(server), do: Port.close(server)
+    end
+  end
+
+  @tag timeout: 600_000
+  test "MIX_ENV=prod mix ui.package web builds a release with the target and manifest" do
+    {output, status} =
+      System.cmd(mix!(), ["ui.package", "web"],
+        env: [{"MIX_ENV", "prod"}],
+        cd: @root,
+        stderr_to_stdout: true
+      )
+
+    assert status == 0, output
+
+    bin = Path.join([@root, "_build/prod/rel", @app, "bin", @app])
+    assert File.regular?(bin), bin
+
+    sys_config = Path.join([@root, "_build/prod/rel", @app, "releases/0.1.0/sys.config"])
+    assert {:ok, [config]} = :file.consult(String.to_charlist(sys_config))
+    assert lvn = config[:live_view_native]
+    assert lvn[:target] == :web
+    assert lvn[:project][:name] == @name
+    assert lvn[:project][:start] == @start
+  end
+end

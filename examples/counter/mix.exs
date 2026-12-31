@@ -8,7 +8,16 @@ defmodule Counter.MixProject do
       elixir: "~> 1.15",
       elixirc_paths: ["lib"],
       start_permanent: Mix.env() == :prod,
-      deps: deps()
+      deps: deps(),
+      # The app manifest, declared once (docs/adr/R-092.md).
+      ui: [
+        name: "Counter",
+        id: "dev.livien.counter",
+        icon: "assets/icon.svg",
+        start: "/",
+        router: CounterWeb.Router,
+        permissions: []
+      ]
     ]
   end
 

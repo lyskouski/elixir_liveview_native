@@ -8,7 +8,16 @@ defmodule Screens.MixProject do
       elixir: "~> 1.15",
       elixirc_paths: ["lib"],
       start_permanent: Mix.env() == :prod,
-      deps: deps()
+      deps: deps(),
+      # The app manifest, declared once (docs/adr/R-092.md).
+      ui: [
+        name: "Screens",
+        id: "dev.livien.screens",
+        icon: "assets/icon.svg",
+        start: "/screens",
+        router: ScreensWeb.Router,
+        permissions: []
+      ]
     ]
   end
 
