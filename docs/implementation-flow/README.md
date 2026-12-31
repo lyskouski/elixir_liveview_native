@@ -36,6 +36,7 @@
 - [R-035: accessibility audit of every core widget in every state, and `docs/accessibility.md`](R-035.md)
 - [R-036: composite widgets built from existing widgets, with validated props via `WidgetDef`](R-036.md)
 - [R-037: `examples/gallery`, one screen per core widget, tested from the main suite](R-037.md)
+- [R-038: desktop runtime, the app endpoint on a random loopback port behind a per-launch token](R-038.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
 - [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)

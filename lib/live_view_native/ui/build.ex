@@ -21,6 +21,15 @@ defmodule LiveViewNative.UI.Build do
   A later packaging item adds its platform as a clause of `plan/3` and new
   step kinds to `execute/1`. It does not write a new Mix task.
 
+  ## Desktop runtime
+
+  When R-041 adds the `:linux`, `:windows` and `:macos` targets, their plan
+  starts `LiveViewNative.UI.Desktop.start/1` **before** `{:start_app, app}`
+  (the runtime refuses an endpoint that already runs) and the window loads
+  the runtime's `url`. The endpoint is served on a random loopback port
+  behind a per-launch token, so `{:serve_endpoints, app}` is not used for
+  desktop. See `docs/adr/R-038.md`.
+
   ## Steps
 
     * `{:put_env, :live_view_native, key, value}` - writes the application
