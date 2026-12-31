@@ -88,7 +88,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-037** Gallery example: `examples/gallery` shows every widget on its own screen, and a test renders every gallery screen without errors
 
 ### Phase 5: Desktop (Linux, Windows, macOS)
 
@@ -192,10 +191,11 @@ $ mix deps.get
 $ mix phx.server
 ```
 
-Open [localhost:4000](http://localhost:4000). There are two examples to run and copy from:
+Open [localhost:4000](http://localhost:4000). There are three examples to run and copy from:
 
 - [examples/counter](examples/counter/README.md): one screen with two buttons and hotkeys.
 - [examples/screens](examples/screens/README.md): log in, open a note from a list and go back, with transitions and URLs.
+- [examples/gallery](examples/gallery/README.md): every core widget on its own screen, at `/gallery/<name>`.
 
 To start your own app, follow the steps below. You add one library to a [Phoenix](https://hexdocs.pm/phoenix/up_and_running.html) app, and no other LiveView Native packages.
 
