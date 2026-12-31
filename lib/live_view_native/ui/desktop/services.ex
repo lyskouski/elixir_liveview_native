@@ -16,7 +16,12 @@ defmodule LiveViewNative.UI.Desktop.Services do
       with the desktop token and URL redacted;
     * one menu bar and one tray icon exist per window. The last
       `set_menu`/`set_tray` wins, and both are removed when the window
-      closes.
+      closes;
+    * menu and tray actions reach the backend as item maps
+      `%{id, label, enabled, hotkey}`. A menu item's `hotkey` is its
+      effective hotkey on the running platform (`menu_hotkey/3`, from the
+      command's `keymap:` when given); a tray item's is always `nil`
+      (`docs/adr/R-064.md`, D5).
 
   The backend is the `:desktop_services_backend` application env of
   `:live_view_native`, by default
@@ -31,11 +36,15 @@ defmodule LiveViewNative.UI.Desktop.Services do
   action must also be on the screen (2.1.1), because the tray is missing on
   some desktops and native menus are missing on the Web and mobile. After
   every file dialog result, keyboard focus goes back to the WebView
-  (2.4.3). Notifications never take focus (4.1.3). No hotkey is added
-  (2.1.4), and no color or font is set (1.4.3, 1.4.4, 1.4.11).
+  (2.4.3). Notifications never take focus (4.1.3). A menu item's native
+  shortcut is the action's effective hotkey, the same one its `<kbd>` hint
+  and `aria-keyshortcuts` show; turned-off, reserved and single-character
+  hotkeys get none, and tray items never get one (2.1.4). No color or font
+  is set (1.4.3, 1.4.4, 1.4.11).
   """
 
-  alias LiveViewNative.UI.{Command, Window}
+  alias LiveViewNative.UI.{Action, Command, Window}
+  alias LiveViewNative.UI.Action.{Hotkey, Keymap, SystemShortcuts}
   alias LiveViewNative.UI.Desktop.Services.WxBackend
 
   @doc """
@@ -140,15 +149,83 @@ defmodule LiveViewNative.UI.Desktop.Services do
 
   defp call(backend, %Command{kind: kind, params: params}, handle, reply) do
     case kind do
-      :open_file -> backend.open_file(handle, params, reply)
-      :save_file -> backend.save_file(handle, params, reply)
-      :notify -> backend.notify(handle, params, reply)
-      :set_menu -> backend.set_menu(handle, params.menus, reply)
-      :clear_menu -> backend.clear_menu(handle)
-      :set_tray -> backend.set_tray(handle, params, reply)
-      :clear_tray -> backend.clear_tray(handle)
+      :open_file ->
+        backend.open_file(handle, params, reply)
+
+      :save_file ->
+        backend.save_file(handle, params, reply)
+
+      :notify ->
+        backend.notify(handle, params, reply)
+
+      :set_menu ->
+        platform = Action.current_platform()
+        keymap = Map.get(params, :keymap)
+
+        menus =
+          Enum.map(params.menus, fn menu ->
+            %{label: menu.label, items: Enum.map(menu.items, &menu_item(&1, keymap, platform))}
+          end)
+
+        backend.set_menu(handle, menus, reply)
+
+      :clear_menu ->
+        backend.clear_menu(handle)
+
+      :set_tray ->
+        backend.set_tray(handle, %{params | items: Enum.map(params.items, &tray_item/1)}, reply)
+
+      :clear_tray ->
+        backend.clear_tray(handle)
     end
   end
+
+  @doc """
+  Returns the effective native shortcut of a menu action on `platform`, or
+  `nil` (`docs/adr/R-064.md`, D5).
+
+  With a keymap it is `Keymap.hotkey/3`, which is already `nil` for a
+  turned-off hotkey or one that the OS or a screen reader owns. Without
+  one it is `Action.hotkey/2`, `nil` when reserved. Either way it is `nil`
+  for a single-character hotkey, because a native accelerator would fire
+  while the user types in the WebView (WCAG 2.1.4).
+  """
+  @spec menu_hotkey(Action.t(), Keymap.t() | nil, Action.platform()) :: Hotkey.t() | nil
+  def menu_hotkey(%Action{id: id} = action, keymap, platform) do
+    hotkey =
+      case keymap do
+        %Keymap{} ->
+          Keymap.hotkey(keymap, id, platform)
+
+        nil ->
+          case Action.hotkey(action, platform) do
+            %Hotkey{} = hotkey ->
+              if SystemShortcuts.reserved?(hotkey, platform, action: id), do: nil, else: hotkey
+
+            nil ->
+              nil
+          end
+      end
+
+    if hotkey && Hotkey.single_character?(hotkey), do: nil, else: hotkey
+  end
+
+  defp menu_item(:separator, _keymap, _platform), do: :separator
+
+  defp menu_item(%Action{} = action, keymap, platform) do
+    %{
+      id: action.id,
+      label: action.label,
+      enabled: action.enabled,
+      hotkey: menu_hotkey(action, keymap, platform)
+    }
+  end
+
+  # Tray menus are popups without accelerators.
+  defp tray_item(:separator), do: :separator
+
+  defp tray_item(%Action{} = action),
+    do: %{id: action.id, label: action.label, enabled: action.enabled, hotkey: nil}
 
   defp send_backend_error(pid, ref, reason, url) do
     send(pid, {:lvn_service, ref, {:error, {:backend, Window.redact(reason, url)}}})

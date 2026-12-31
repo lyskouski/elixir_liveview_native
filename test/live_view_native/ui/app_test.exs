@@ -1249,4 +1249,127 @@ defmodule LiveViewNative.UI.AppTest do
       assert html =~ "Milk"
     end
   end
+
+  # R-064 (docs/adr/R-064.md, D7): the build target picks the hotkey
+  # platform of rendering and of the :stale_hotkey check.
+  describe "R-064 desktop hotkey platform" do
+    alias LiveViewNativeTest.UI.HotkeyMenu
+
+    setup do
+      previous = Application.fetch_env(:live_view_native, :target)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:live_view_native, :target, value)
+          :error -> Application.delete_env(:live_view_native, :target)
+        end
+      end)
+
+      :ok
+    end
+
+    defp save_params(aria),
+      do: %{"lvn_widget" => "save", "lvn_event" => "on_press", "lvn_hotkey" => aria}
+
+    defp r064_calls(view, HotkeyMenu.AppLive), do: :sys.get_state(view.pid).socket.assigns.calls
+
+    defp r064_calls(view, HotkeyMenu.HostLive) do
+      assigns = :sys.get_state(view.pid).socket.assigns
+      LiveViewNative.UI.ScreenHost.current_screen(assigns).assigns.calls
+    end
+
+    test "on :macos a Mod+S Button renders Meta+S and ⌘S in an App and a ScreenHost (4.1.2, 2.5.3)",
+         %{conn: conn} do
+      Application.put_env(:live_view_native, :target, :macos)
+
+      for module <- [HotkeyMenu.AppLive, HotkeyMenu.HostLive] do
+        {:ok, view, html} = live_isolated(conn, module)
+
+        for html <- [html, render(view)] do
+          assert [{"button", attrs, _} = button] = html |> app_node() |> Floki.find("#save")
+          assert {"aria-keyshortcuts", "Meta+S"} in attrs
+
+          assert Floki.raw_html(Floki.find(button, "kbd")) ==
+                   ~s(<kbd class="lvn-hotkey" aria-hidden="true">⌘S</kbd>)
+
+          # The accessible name is still the label only.
+          assert button |> Floki.filter_out("[aria-hidden=true]") |> Floki.text() == "Save"
+        end
+      end
+    end
+
+    test "with the target unset, the same app renders the R-061 :web output", %{conn: conn} do
+      Application.delete_env(:live_view_native, :target)
+
+      for module <- [HotkeyMenu.AppLive, HotkeyMenu.HostLive] do
+        {:ok, _view, html} = live_isolated(conn, module)
+        assert [{"button", attrs, _} = button] = html |> app_node() |> Floki.find("#save")
+        assert {"aria-keyshortcuts", "Control+S"} in attrs
+        assert button |> Floki.find("kbd") |> Floki.text() == "Ctrl+S"
+      end
+
+      {:ok, _view, html} = live(conn, "/ui/hotkeys")
+
+      {:ok, expected} =
+        HTMLRenderer.render(
+          LiveViewNativeTest.UI.HotkeyAppLive.widget_tree(%{button_disabled: false}),
+          keymap: LiveViewNativeTest.UI.HotkeyAppLive.default_keymap()
+        )
+
+      assert app_html(html) == HTMLRenderer.html(expected)
+    end
+
+    test "on :macos, lvn_hotkey Meta+S runs the handler and Control+S is :stale_hotkey (2.1.4)",
+         %{conn: conn} do
+      Application.put_env(:live_view_native, :target, :macos)
+
+      for module <- [HotkeyMenu.AppLive, HotkeyMenu.HostLive] do
+        {:ok, view, _html} = live_isolated(conn, module)
+
+        log =
+          ExUnit.CaptureLog.capture_log([level: :warning], fn ->
+            render_hook(view, "act", save_params("Control+S"))
+          end)
+
+        assert log =~ ":stale_hotkey"
+        refute log =~ "Control+S"
+        assert r064_calls(view, module) == 0
+
+        render_hook(view, "act", save_params("Meta+S"))
+        assert r064_calls(view, module) == 1
+      end
+    end
+
+    test "on :web the R-061 behaviour is unchanged: Control+S runs, Meta+S is :stale_hotkey",
+         %{conn: conn} do
+      Application.put_env(:live_view_native, :target, :web)
+      {:ok, view, _html} = live_isolated(conn, HotkeyMenu.AppLive)
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :warning], fn ->
+          render_hook(view, "act", save_params("Meta+S"))
+        end)
+
+      assert log =~ ":stale_hotkey"
+      render_hook(view, "act", save_params("Control+S"))
+      assert r064_calls(view, HotkeyMenu.AppLive) == 1
+    end
+
+    test "screens, commands, widgets and examples never read the target" do
+      files =
+        Enum.flat_map(
+          [
+            "lib/live_view_native/ui/screen*",
+            "lib/live_view_native/ui/command*",
+            "lib/live_view_native/ui/widgets*"
+          ],
+          &Path.wildcard/1
+        )
+
+      assert files != []
+
+      assert {"", 1} =
+               System.cmd("grep", ["-rnE", "Target\\.(current|family)" | files ++ ["examples/"]])
+    end
+  end
 end

@@ -416,14 +416,36 @@ wait_for_ci() {
   fi
 }
 platform_checks() { g ls-tree -r --name-only "origin/$(get BRANCH)" -- ci/platform | grep -E '^ci/platform/(linux|windows|macos|android|ios)/[^/]+\.sh$' || true; }
-ci_failed() {  # hands the failed logs to stage 5; gives up after too many rounds
-  local id n; n=$(( $(get CI_FIXES 0) + 1 )); put CI_FIXES "$n"
-  { echo "CI failed on $1. The checks on other platforms are the scripts in ci/platform/."
-    for id in $BAD; do echo; echo "## Run $id"; github run view "$id" -R "$REPO" --log-failed | tail -n 250 || true; done
+# Every job of a run that did not pass. A job that ran into its time limit counts
+# as "cancelled", which "gh run view --log-failed" leaves out without a word.
+bad_jobs() { github run view "$1" -R "$REPO" --json jobs --jq '.jobs[]|select(.conclusion|IN("success","skipped","neutral")|not)|[.databaseId,.conclusion,(.steps|length),.name]|@tsv'; }
+job_log() {  # without the tests that were left out, which would fill the whole excerpt
+  github run view -R "$REPO" --job "$1" --log | cut -f3- | sed -E 's/^[^ ]*T[0-9:.]+Z //' | tr -d '\r' |
+    awk '/\(excluded\)/ {held=0; next} held {print line} {line=$0; held=1} END {if (held) print line}' | cat -s | tail -n 200
+}
+ci_failed() {  # hands the logs to stage 5; gives up after too many rounds
+  local run id result steps name n started=0; n=$(( $(get CI_FIXES 0) + 1 )); put CI_FIXES "$n"
+  { echo "CI did not pass on $1. The checks on other platforms are the scripts in ci/platform/."
+    for run in $BAD; do
+      while IFS=$'\t' read -r id result steps name; do
+        echo; echo "## $name: $result"
+        if [[ "$steps" == 0 ]]; then echo "GitHub never started this job. This says nothing about the code."; continue; fi
+        started=1
+        if [[ "$result" == cancelled || "$result" == timed_out ]]; then
+          echo "This job was stopped before it finished, normally by its time limit. It did NOT pass. The last lines show where it hung."
+        fi
+        job_log "$id" || true
+      done < <(bad_jobs "$run")
+    done
   } > "$STATE/findings"
-  put STAGE 5
-  if (( n >= MAX_CI_FIXES )); then halt "CI is still red on PR #$(get PR) after $n rounds of fixes"; else
-    say "CI is red on PR #$(get PR), back to validation ($n/$MAX_CI_FIXES)"; fi
+  if (( n >= MAX_CI_FIXES )); then put STAGE 5; halt "CI is still red on PR #$(get PR) after $n rounds of fixes"; return; fi
+  if [[ $started == 0 ]] && grep -q 'never started' "$STATE/findings"; then
+    for run in $BAD; do
+      github run rerun "$run" -R "$REPO" --failed >/dev/null || { halt "GitHub did not start a job of PR #$(get PR). Open the run and choose \"Re-run failed jobs\", then resume"; return; }
+    done
+    say "GitHub did not start a job of PR #$(get PR), started it again ($n/$MAX_CI_FIXES)"; return
+  fi
+  put STAGE 5; say "CI is red on PR #$(get PR), back to validation ($n/$MAX_CI_FIXES)"
 }
 
 stage_5ci() {  # platform checks in GitHub Actions, spends no Claude request

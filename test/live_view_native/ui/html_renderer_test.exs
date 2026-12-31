@@ -1151,6 +1151,141 @@ defmodule LiveViewNative.UI.HTMLRendererTest do
 
       assert ids == ["save", "x"]
     end
+
+    # R-064 (docs/adr/R-064.md, D7): the platform: option.
+    defp mod_keymap, do: keymap!([[id: :save, label: "Save", hotkeys: %{default: "Mod+S"}]])
+
+    defp platform_html!(tree, keymap, platform) do
+      {:ok, state} = HTMLRenderer.render(tree, keymap: keymap, platform: platform)
+      HTMLRenderer.html(state)
+    end
+
+    @tag :hotkey_snapshot
+    test "platform: :macos shows ⌘S and exposes Meta+S for a Mod+S hotkey (snapshot, R-064)" do
+      html = platform_html!(save_button(), mod_keymap(), :macos)
+
+      assert html ==
+               ~s(<button id="save" class="lvn-button lvn-button--filled" type="button" ) <>
+                 ~s(aria-keyshortcuts="Meta+S" phx-click="save" phx-value-lvn_widget="save" ) <>
+                 ~s(phx-value-lvn_event="on_press">Save<kbd class="lvn-hotkey" ) <>
+                 ~s(aria-hidden="true">⌘S</kbd></button>)
+
+      assert_snapshot(html, "button_hotkey_macos")
+
+      # The accessible name is still the label only (4.1.2, 2.5.3).
+      assert accessible_text(html) == ["Save"]
+
+      for platform <- [:linux, :windows] do
+        html = platform_html!(save_button(), mod_keymap(), platform)
+        assert html =~ ~s(aria-keyshortcuts="Control+S")
+        assert html =~ ~s(aria-hidden="true">Ctrl+S</kbd>)
+      end
+    end
+
+    test "without platform:, or with :web, the output is byte for byte the R-061 output" do
+      trees = [counter_tree(), save_button() | WidgetTreeGen.core_trees(64, 20)]
+
+      for tree <- trees, keymap <- [nil, save_keymap()], keymap != nil or tree != save_button() do
+        {:ok, plain} = HTMLRenderer.render(tree, keymap: keymap)
+        {:ok, web} = HTMLRenderer.render(tree, keymap: keymap, platform: :web)
+        assert HTMLRenderer.html(web) == HTMLRenderer.html(plain)
+      end
+
+      assert hotkey_html!(save_button(), save_keymap()) ==
+               File.read!(Snapshot.path("button_hotkey")) |> String.trim_trailing("\n")
+
+      # A Mod hotkey resolves to Ctrl on :web, as the ticket's out-of-scope note says.
+      assert hotkey_html!(save_button(), mod_keymap()) ==
+               File.read!(Snapshot.path("button_hotkey")) |> String.trim_trailing("\n")
+    end
+
+    test "apply_ops/2 and render_list_item/3 keep the platform" do
+      old = Widget.new("Column", [], [Widget.new("Text", [id: "t"], ["a"])])
+      new = Widget.new("Column", [], [Widget.new("Text", [id: "t"], ["b"]), save_button()])
+
+      {:ok, state} = HTMLRenderer.render(old, keymap: mod_keymap(), platform: :macos)
+      assert state.platform == :macos
+      {:ok, patched} = HTMLRenderer.apply_ops(state, Diff.diff(old, new))
+      assert HTMLRenderer.html(patched) =~ ~s(aria-keyshortcuts="Meta+S")
+      assert HTMLRenderer.html(patched) =~ "⌘S"
+
+      list = Widget.new("ListView", id: "notes", label: "Notes", stream: "notes")
+      item = Widget.new("Text", [id: "notes-1"], ["Milk"])
+
+      assert HTMLRenderer.render_list_item(list, item, keymap: mod_keymap(), platform: :macos) ==
+               HTMLRenderer.render_list_item(list, item, keymap: mod_keymap())
+    end
+
+    test "a hotkey reserved on the platform is not rendered there" do
+      keymap = keymap!([[id: :save, label: "Save", hotkeys: %{default: "Ctrl+Option+S"}]])
+
+      refute platform_html!(save_button(), keymap, :macos) =~ "aria-keyshortcuts"
+      refute platform_html!(save_button(), keymap, :macos) =~ "<kbd"
+
+      assert platform_html!(save_button(), keymap, :linux) =~
+               ~s(aria-keyshortcuts="Control+Alt+S")
+    end
+
+    test "a bad platform: raises ArgumentError naming the option" do
+      for bad <- [:tv, "macos", nil] do
+        opts = [keymap: save_keymap(), platform: bad]
+
+        if bad == nil do
+          # nil is the default, like keymap: nil.
+          assert {:ok, _} = HTMLRenderer.render(save_button(), opts)
+        else
+          assert_raise ArgumentError, ~r/:platform/, fn ->
+            HTMLRenderer.render(save_button(), opts)
+          end
+        end
+      end
+
+      assert_raise ArgumentError, ~r/takes no options/, fn ->
+        HTMLRenderer.render(save_button(),
+          keymap: save_keymap(),
+          platform: :macos,
+          platform: :linux
+        )
+      end
+    end
+
+    test "the macOS hint with ⌘ and ⌥ inherits the label colour, which has at least 4.5:1 (1.4.3)" do
+      keymap =
+        keymap!([
+          [id: :save, label: "Save", hotkeys: %{default: "Mod+S"}],
+          [id: :find, label: "Find", hotkeys: %{default: "Mod+Alt+F"}]
+        ])
+
+      tree =
+        Widget.new("Row", [], [
+          save_button(),
+          Widget.new("Button",
+            id: "find",
+            label: "Find",
+            variant: :outlined,
+            action: "find",
+            events: [on_press: "find"]
+          )
+        ])
+
+      html = platform_html!(tree, keymap, :macos)
+      kbds = html |> Floki.parse_fragment!() |> Floki.find("kbd")
+      assert Enum.map(kbds, &Floki.text/1) == ["⌘S", "⌥⌘F"]
+
+      # No inline colour, so the .lvn-hotkey rule (color: inherit, tested
+      # above) gives the hint the label's colour pair.
+      for kbd <- kbds do
+        assert Floki.attribute(kbd, "class") == ["lvn-hotkey"]
+        assert Floki.attribute(kbd, "style") == []
+      end
+
+      css = File.read!(HTMLRenderer.stylesheet_path())
+      assert rule(css, ".lvn-hotkey") =~ ~r/(^|[\s;])color:\s*inherit\s*;/
+      c = Contrast.colors(css)
+      assert Contrast.ratio(c["--lvn-color-on-primary"], c["--lvn-color-primary"]) >= 4.5
+      assert Contrast.ratio(c["--lvn-color-primary"], c["--lvn-color-background"]) >= 4.5
+      assert Contrast.ratio(c["--lvn-color-text"], c["--lvn-color-background"]) >= 4.5
+    end
   end
 
   describe "hotkeys: stylesheet" do

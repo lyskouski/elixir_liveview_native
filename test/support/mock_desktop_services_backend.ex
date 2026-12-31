@@ -32,12 +32,20 @@ defmodule LiveViewNative.UI.Desktop.Services.MockBackend do
 
   @impl true
   def set_menu(handle, menus, reply) do
-    respond(:set_menu, [handle, menus, reply], fn -> store({handle, :menu}, reply) end)
+    respond(:set_menu, [handle, menus, reply], fn ->
+      store({handle, :menu}, reply)
+      # R-064: the item maps, so simulate_accelerator/2 can check that a
+      # real accelerator exists for the item.
+      store({handle, :menu_items}, for(menu <- menus, %{} = item <- menu.items, do: item))
+    end)
   end
 
   @impl true
   def clear_menu(handle) do
-    respond(:clear_menu, [handle], fn -> delete({handle, :menu}) end)
+    respond(:clear_menu, [handle], fn ->
+      delete({handle, :menu})
+      delete({handle, :menu_items})
+    end)
   end
 
   @impl true
@@ -75,6 +83,30 @@ defmodule LiveViewNative.UI.Desktop.Services.MockBackend do
 
   def simulate_menu_select(handle, action_id),
     do: deliver({handle, :menu}, {:select, :menu, action_id})
+
+  # R-064 (docs/adr/R-064.md, D10): what a native menu accelerator sends.
+  # It is the same message as a selection, and raises when the latest menu
+  # has no item for the action or the item has `hotkey: nil`, because no
+  # real accelerator could fire then.
+  def simulate_accelerator(handle, action_id) do
+    case Enum.find(menu_items(handle), &(&1.id == action_id)) do
+      %{hotkey: %LiveViewNative.UI.Action.Hotkey{}} ->
+        deliver({handle, :menu}, {:select, :menu, action_id})
+
+      _none ->
+        raise ArgumentError,
+              "the menu has no item #{inspect(action_id)} with a hotkey, so no accelerator can fire"
+    end
+  end
+
+  def menu_items(handle) do
+    ensure_table()
+
+    case :ets.lookup(@table, {handle, :menu_items}) do
+      [{_key, items}] -> items
+      [] -> []
+    end
+  end
 
   def simulate_tray_select(handle, action_id),
     do: deliver({handle, :tray}, {:select, :tray, action_id})

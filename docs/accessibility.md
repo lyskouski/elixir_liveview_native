@@ -103,9 +103,13 @@ Today's checks run on the Web renderer, `LiveViewNative.UI.HTMLRenderer`,
 which the desktop app also uses in its WebView (ADR 0001), and on the
 platform-neutral `LiveViewNative.UI.TestRenderer`. The browser engine maps
 the HTML to UIA, `NSAccessibility` and AT-SPI on the desktop; that mapping
-is not verified here, and no check runs with a real screen reader. Native
-desktop menu hotkeys are added by R-064, and SwiftUI and Jetpack Compose
-semantics by R-065, which run the same catalog against those renderers.
+is not verified here, and no check runs with a real screen reader. On
+desktop, hotkeys follow the platform's modifier keys, native menu items
+carry the same hotkey as the on-screen hint, and hotkeys that the system or
+a screen reader owns are turned off and reported by `assert_accessible/1`
+as `:system_shortcut` (2.1.4; [R-064](implementation-flow/R-064.md)).
+SwiftUI and Jetpack Compose semantics are added by R-065, which runs the
+same catalog against those renderers.
 
 ## Composite widgets
 

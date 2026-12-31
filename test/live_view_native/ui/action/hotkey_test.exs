@@ -256,4 +256,97 @@ defmodule LiveViewNative.UI.Action.HotkeyTest do
       assert is_binary(Hotkey.to_string(Hotkey.parse!("Ctrl+" <> key), platform))
     end
   end
+
+  # R-064 (docs/adr/R-064.md, D1): the platform-neutral Mod modifier.
+  describe "Mod (R-064)" do
+    test "Mod, CmdOrCtrl and Primary parse to the same stored :primary modifier" do
+      assert {:ok, %Hotkey{modifiers: [:primary], key: "S"} = mod} = Hotkey.parse("Mod+S")
+      assert Hotkey.parse("CmdOrCtrl+S") == {:ok, mod}
+      assert Hotkey.parse("primary+s") == {:ok, mod}
+
+      assert Hotkey.parse("Shift+mod+Z") ==
+               {:ok, %Hotkey{modifiers: [:primary, :shift], key: "Z"}}
+    end
+
+    test "resolve/2 gives Command on :macos and :ios and Ctrl elsewhere" do
+      mod = Hotkey.parse!("Mod+S")
+
+      for platform <- [:macos, :ios] do
+        assert Hotkey.resolve(mod, platform) == {:ok, %Hotkey{modifiers: [:meta], key: "S"}}
+      end
+
+      for platform <- [:linux, :windows, :web, :android] do
+        assert Hotkey.resolve(mod, platform) == {:ok, %Hotkey{modifiers: [:ctrl], key: "S"}}
+      end
+
+      assert Hotkey.resolve!(Hotkey.parse!("Mod+Alt+Shift+K"), :macos) ==
+               %Hotkey{modifiers: [:alt, :shift, :meta], key: "K"}
+    end
+
+    test "resolve/2 leaves a hotkey without Mod unchanged, so explicit Ctrl and Cmd keep their meaning" do
+      for input <- ["Ctrl+S", "Cmd+S", "F5"], platform <- @platforms do
+        hotkey = Hotkey.parse!(input)
+        assert Hotkey.resolve(hotkey, platform) == {:ok, hotkey}
+      end
+    end
+
+    test "Mod+Ctrl+S parses, is :duplicate_modifier on :linux and valid on :macos" do
+      hotkey = Hotkey.parse!("Mod+Ctrl+S")
+
+      assert {:error, %{reason: :duplicate_modifier, input: ^hotkey, message: message}} =
+               Hotkey.resolve(hotkey, :linux)
+
+      assert message =~ "Ctrl"
+      assert Hotkey.resolve(hotkey, :macos) == {:ok, %Hotkey{modifiers: [:ctrl, :meta], key: "S"}}
+
+      assert {:error, %{reason: :duplicate_modifier}} =
+               Hotkey.resolve(Hotkey.parse!("Mod+Cmd+S"), :ios)
+
+      assert_raise ArgumentError, fn -> Hotkey.resolve!(hotkey, :windows) end
+      assert_raise ArgumentError, ~r/unknown platform/, fn -> Hotkey.resolve(hotkey, :tv) end
+    end
+
+    test "resolved?/1, modifiers/0 and stored_modifiers/0" do
+      refute Hotkey.resolved?(Hotkey.parse!("Mod+S"))
+      assert Hotkey.resolved?(Hotkey.parse!("Ctrl+S"))
+      assert Hotkey.modifiers() == [:ctrl, :alt, :shift, :meta]
+      assert Hotkey.stored_modifiers() == [:primary, :ctrl, :alt, :shift, :meta]
+    end
+
+    test "to_aria/1 raises for an unresolved hotkey; to_string/2 never prints Mod" do
+      assert_raise ArgumentError, ~r/Hotkey.resolve\/2/, fn ->
+        Hotkey.to_aria(Hotkey.parse!("Mod+S"))
+      end
+
+      for platform <- @platforms,
+          key <- Hotkey.keys(),
+          mods <- ["Mod+", "Mod+Shift+", "Mod+Alt+"] do
+        text = Hotkey.to_string(Hotkey.parse!(mods <> key), platform)
+        refute text =~ "Mod", "#{platform} #{mods}#{key}: #{text}"
+
+        aria = Hotkey.to_aria(Hotkey.resolve!(Hotkey.parse!(mods <> key), platform))
+        refute aria =~ "Mod"
+        assert {:ok, _} = Hotkey.parse(aria)
+      end
+
+      assert Hotkey.to_string(Hotkey.parse!("Mod+S"), :macos) == "⌘S"
+      assert Hotkey.to_string(Hotkey.parse!("Mod+S"), :linux) == "Ctrl+S"
+      assert_raise ArgumentError, fn -> Hotkey.to_string(Hotkey.parse!("Mod+Ctrl+S"), :linux) end
+    end
+
+    test "cast/1 accepts a :primary struct and validates it without to_aria/1" do
+      assert Hotkey.cast(%Hotkey{modifiers: [:shift, :primary], key: "s"}) ==
+               {:ok, %Hotkey{modifiers: [:primary, :shift], key: "S"}}
+
+      assert {:error, %{reason: :duplicate_modifier}} =
+               Hotkey.cast(%Hotkey{modifiers: [:primary, :primary], key: "S"})
+
+      assert {:error, %{reason: :reserved_key}} =
+               Hotkey.cast(%Hotkey{modifiers: [:shift], key: "tab"})
+    end
+
+    test "Mod hotkeys are never single-character" do
+      refute Hotkey.single_character?(Hotkey.parse!("Mod+K"))
+    end
+  end
 end

@@ -22,8 +22,9 @@ defmodule LiveViewNative.UI.Window.Backend do
       so it cannot override app, system or screen reader shortcuts. It
       registers no menu bar or tray icon unless one is requested through
       `LiveViewNative.UI.Services` (`docs/adr/R-040.md`), and then through
-      `LiveViewNative.UI.Desktop.Services.Backend`. Desktop hotkeys belong
-      to R-064.
+      `LiveViewNative.UI.Desktop.Services.Backend`. It registers no
+      accelerator table or hotkey of its own; menu shortcuts come only from
+      a `set_menu` command (`docs/adr/R-064.md`).
   """
 
   @typedoc """

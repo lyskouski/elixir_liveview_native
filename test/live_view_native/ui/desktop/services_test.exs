@@ -28,7 +28,11 @@ defmodule LiveViewNative.UI.Desktop.ServicesTest do
     :mock_desktop_services_supported,
     :mock_desktop_services_result,
     :mock_window_backend_pid,
-    :window_backend
+    :window_backend,
+    :hotkey_clock,
+    :hotkey_test_now,
+    :hotkey_dedupe_ms,
+    :hotkey_menu_observer
   ]
 
   @modes [app: Support.AppLive, host: Support.HostLive]
@@ -418,5 +422,361 @@ defmodule LiveViewNative.UI.Desktop.ServicesTest do
     refute log =~ @token
     refute log =~ "127.0.0.1:4555"
     refute log =~ "/tmp/a.txt"
+  end
+
+  # R-064 (docs/adr/R-064.md): native menus carry the effective hotkey of
+  # each action, and one key press runs its action exactly once.
+  describe "R-064 menu hotkeys" do
+    alias LiveViewNative.UI.{Action, Command}
+    alias LiveViewNative.UI.Action.{Hotkey, Keymap}
+    alias LiveViewNative.UI.Desktop.Services, as: DesktopServices
+    alias LiveViewNativeTest.UI.HotkeyMenu
+
+    @hotkey_modes [app: HotkeyMenu.AppLive, host: HotkeyMenu.HostLive]
+
+    defp calls(view, :app), do: assigns(view).calls
+    defp calls(view, :host), do: ScreenHost.current_screen(assigns(view)).assigns.calls
+
+    defp menu_items!(view, handle) do
+      press(view, "set-menu")
+      assert_receive {:mock_desktop_services, :set_menu, [^handle, [menu], reply]}
+      assert menu.label == "File"
+      {menu.items, reply}
+    end
+
+    defp item(items, id), do: Enum.find(items, &(is_map(&1) and &1.id == id))
+
+    defp hk(modifiers, key), do: %Hotkey{modifiers: modifiers, key: key}
+
+    test "set_menu items carry the effective hotkey on :linux, :windows and :macos (4.1.2, 2.1.4)",
+         %{conn: conn} do
+      {_window, handle} = open_window!()
+
+      for target <- [:linux, :windows, :macos] do
+        Application.put_env(:live_view_native, :target, target)
+        mod = if target == :macos, do: :meta, else: :ctrl
+        view = mount!(conn, HotkeyMenu.AppLive)
+        {items, _reply} = menu_items!(view, handle)
+
+        # The order and the separator are kept.
+        assert Enum.map(items, &if(is_map(&1), do: &1.id, else: &1)) ==
+                 [
+                   :open,
+                   :save,
+                   :find,
+                   :separator,
+                   :quit,
+                   :plain,
+                   :off,
+                   :close_window,
+                   :voiceover,
+                   :locked
+                 ]
+
+        assert item(items, :open) ==
+                 %{id: :open, label: "Open", enabled: true, hotkey: hk([mod], "O")},
+               inspect(target)
+
+        # No hotkey, a single character, turned off with Keymap.disable/3.
+        assert item(items, :plain).hotkey == nil
+        assert item(items, :find).hotkey == nil
+        assert item(items, :off).hotkey == nil
+
+        # Reserved where the OS or the screen reader owns the key.
+        if target == :macos do
+          assert item(items, :close_window).hotkey == hk([:alt], "F4")
+          assert item(items, :voiceover).hotkey == nil
+          assert item(items, :quit).hotkey == hk([:meta], "Q")
+        else
+          assert item(items, :close_window).hotkey == nil
+          assert item(items, :voiceover).hotkey == hk([:ctrl, :alt], "A")
+          assert item(items, :quit).hotkey == hk([:ctrl], "Q")
+        end
+
+        # A disabled action keeps its hotkey and is a disabled item.
+        assert %{enabled: false, hotkey: locked} = item(items, :locked)
+        assert locked == hk([mod], "L")
+      end
+    end
+
+    test "the <kbd> hint, aria-keyshortcuts and the menu hotkey come from one effective hotkey (2.1.4)",
+         %{conn: conn} do
+      {_window, handle} = open_window!()
+      keymap = HotkeyMenu.keymap()
+
+      for target <- [:linux, :windows, :macos] do
+        Application.put_env(:live_view_native, :target, target)
+        view = mount!(conn, HotkeyMenu.AppLive)
+        {items, _reply} = menu_items!(view, handle)
+        {:ok, doc} = Floki.parse_document(render(view))
+
+        for %{id: id, hotkey: menu_hotkey} <- items do
+          description = Keymap.describe(keymap, id, target)
+          [button] = Floki.find(doc, "button##{id}")
+          aria = button |> Floki.attribute("aria-keyshortcuts") |> List.first()
+          hint = button |> Floki.find("kbd.lvn-hotkey") |> Floki.text()
+
+          # The page shows exactly what describe/3 gives.
+          assert aria == description.aria_keyshortcuts, "#{target} #{id}"
+          assert hint == (description.hotkey_text || ""), "#{target} #{id}"
+
+          if id == :find do
+            # A single-character hotkey is shown on the page but is never a
+            # native accelerator, which would fire while the user types.
+            assert description.aria_keyshortcuts == "/"
+            assert menu_hotkey == nil
+          else
+            assert (menu_hotkey && Hotkey.to_aria(menu_hotkey)) == description.aria_keyshortcuts,
+                   "#{target} #{id}"
+          end
+        end
+      end
+    end
+
+    test "after Keymap.remap/4 and a new set_menu the item has the new hotkey; the old reply gets nothing",
+         %{conn: conn} do
+      {_window, handle} = open_window!()
+      view = mount!(conn, HotkeyMenu.AppLive)
+      {_items, {_pid, old_ref}} = menu_items!(view, handle)
+
+      send(view.pid, {:remap, :open, :all, "Mod+Shift+O", self()})
+      assert_receive {:remapped, {:ok, _keymap}}
+      send(view.pid, :set_menu)
+      settle(view)
+
+      assert_receive {:mock_desktop_services, :set_menu, [^handle, [menu], {_pid, new_ref}]}
+      assert new_ref != old_ref
+      assert item(menu.items, :open).hotkey == hk([:ctrl, :shift], "O")
+
+      # R-040 "last one wins": a selection for the old menu is ignored.
+      send(view.pid, {:lvn_service, old_ref, {:select, :menu, :open}})
+      settle(view)
+      assert calls(view, :app) == 0
+
+      MockBackend.simulate_accelerator(handle, :open)
+      settle(view)
+      assert calls(view, :app) == 1
+    end
+
+    test "set_tray items never get a hotkey, even for actions that have one" do
+      {_window, handle} = open_window!()
+      icon = Application.fetch_env!(:live_view_native, :services_test_icon)
+      actions = Keymap.actions(HotkeyMenu.keymap())
+
+      {:ok, command} =
+        Command.set_tray(reply: "tray", icon: icon, tooltip: "Notes", items: actions)
+
+      assert DesktopServices.run(command, {self(), make_ref()}) == :ok
+      assert_receive {:mock_desktop_services, :set_tray, [^handle, %{items: items}, _reply]}
+
+      assert length(items) == length(actions)
+      assert Enum.all?(items, &(&1.hotkey == nil))
+      assert Enum.find(items, &(&1.id == :open)).label == "Open"
+    end
+
+    test "a disabled action's accelerator delivers nothing and logs :disabled (4.1.2)",
+         %{conn: conn} do
+      {_window, handle} = open_window!()
+
+      for {mode, module} <- @hotkey_modes do
+        view = mount!(conn, module)
+        {items, _reply} = menu_items!(view, handle)
+        assert %{enabled: false, hotkey: %Hotkey{}} = item(items, :locked)
+
+        log =
+          capture_log(fn ->
+            MockBackend.simulate_accelerator(handle, :locked)
+            settle(view)
+          end)
+
+        assert log =~ ":disabled"
+        assert calls(view, mode) == 0
+
+        # No accelerator exists for an item without a hotkey.
+        assert_raise ArgumentError, fn -> MockBackend.simulate_accelerator(handle, :find) end
+      end
+    end
+
+    test "set_menu refuses a keymap that is not one, and menu actions missing from the keymap" do
+      open = Action.new!(id: :open, label: "Open", hotkeys: %{default: "Mod+O"})
+      other = Action.new!(id: :other, label: "Other", hotkeys: %{default: "Mod+T"})
+      {:ok, keymap} = Keymap.new([open])
+
+      assert {:error, [%{field: :keymap, reason: :invalid_keymap}]} =
+               Command.set_menu(reply: "m", keymap: %{}, menus: [%{label: "F", items: [open]}])
+
+      assert {:error, [%{field: {:menus, 1}, reason: :not_in_keymap, message: message}]} =
+               Command.set_menu(
+                 reply: "m",
+                 keymap: keymap,
+                 menus: [%{label: "F", items: [open]}, %{label: "G", items: [other]}]
+               )
+
+      refute message =~ "other"
+
+      assert {:ok, %Command{params: %{keymap: nil}}} =
+               Command.set_menu(reply: "m", menus: [%{label: "F", items: [open, other]}])
+    end
+
+    test "without a keymap the item hotkey comes from the action, reserved and single-character ones dropped" do
+      {_window, handle} = open_window!()
+
+      actions = [
+        Action.new!(id: :open, label: "Open", hotkeys: %{default: "Mod+O"}),
+        Action.new!(id: :find, label: "Find", hotkeys: %{default: "/"}),
+        Action.new!(id: :close_window, label: "Close", hotkeys: %{default: "Alt+F4"})
+      ]
+
+      {:ok, command} = Command.set_menu(reply: "m", menus: [%{label: "F", items: actions}])
+      assert DesktopServices.run(command, {self(), make_ref()}) == :ok
+      assert_receive {:mock_desktop_services, :set_menu, [^handle, [%{items: items}], _]}
+
+      assert Enum.map(items, & &1.hotkey) == [hk([:ctrl], "O"), nil, nil]
+    end
+  end
+
+  describe "R-064 exactly one trigger per key press (2.1.1)" do
+    alias LiveViewNativeTest.UI.{HotkeyClock, HotkeyMenu}
+
+    @hotkey_modes [app: HotkeyMenu.AppLive, host: HotkeyMenu.HostLive]
+
+    setup do
+      Application.put_env(:live_view_native, :hotkey_clock, {HotkeyClock, :now})
+      HotkeyClock.set(10_000)
+      :ok
+    end
+
+    defp dd_calls(view, :app), do: assigns(view).calls
+    defp dd_calls(view, :host), do: ScreenHost.current_screen(assigns(view)).assigns.calls
+
+    defp with_menu!(conn, module, handle) do
+      view = mount!(conn, module)
+      press(view, "set-menu")
+      assert_receive {:mock_desktop_services, :set_menu, [^handle, _menus, _reply]}
+      view
+    end
+
+    # What the LvnHotkeys hook pushes for Ctrl+O on the open button.
+    defp push_hotkey(view, id \\ "open", aria \\ "Control+O") do
+      render_hook(view, "act", %{
+        "lvn_widget" => id,
+        "lvn_event" => "on_press",
+        "lvn_hotkey" => aria
+      })
+
+      settle(view)
+    end
+
+    defp accelerator(view, handle, id \\ :open) do
+      MockBackend.simulate_accelerator(handle, id)
+      settle(view)
+    end
+
+    test "a hook push and an accelerator for the same press call the handler once, in either order",
+         %{conn: conn} do
+      {_window, handle} = open_window!()
+
+      for {mode, module} <- @hotkey_modes do
+        view = with_menu!(conn, module, handle)
+
+        HotkeyClock.set(10_000)
+        push_hotkey(view)
+        HotkeyClock.set(10_120)
+        accelerator(view, handle)
+        assert dd_calls(view, mode) == 1, "#{mode}: hook, then accelerator"
+
+        HotkeyClock.set(20_000)
+        accelerator(view, handle)
+        HotkeyClock.set(20_300)
+        push_hotkey(view)
+        assert dd_calls(view, mode) == 2, "#{mode}: accelerator, then hook"
+      end
+    end
+
+    test "a menu selection with no hotkey before it runs; events more than the window apart both run",
+         %{conn: conn} do
+      {_window, handle} = open_window!()
+
+      for {mode, module} <- @hotkey_modes do
+        view = with_menu!(conn, module, handle)
+
+        HotkeyClock.set(10_000)
+        MockBackend.simulate_menu_select(handle, :open)
+        settle(view)
+        assert dd_calls(view, mode) == 1
+
+        # More than 300 ms after the menu selection.
+        HotkeyClock.set(10_301)
+        push_hotkey(view)
+        assert dd_calls(view, mode) == 2
+
+        HotkeyClock.set(10_700)
+        accelerator(view, handle)
+        assert dd_calls(view, mode) == 3
+      end
+    end
+
+    test "a different action within the window is never dropped, nor are two events of one source",
+         %{conn: conn} do
+      {_window, handle} = open_window!()
+
+      for {mode, module} <- @hotkey_modes do
+        view = with_menu!(conn, module, handle)
+
+        HotkeyClock.set(10_000)
+        push_hotkey(view)
+        HotkeyClock.set(10_010)
+        accelerator(view, handle, :save)
+        assert dd_calls(view, mode) == 2
+
+        # Key repeat: the same source twice.
+        HotkeyClock.set(10_020)
+        push_hotkey(view)
+        HotkeyClock.set(10_030)
+        push_hotkey(view)
+        assert dd_calls(view, mode) == 4
+
+        # Clicks never take part.
+        view |> tap("open") |> settle()
+        HotkeyClock.set(10_040)
+        accelerator(view, handle)
+        assert dd_calls(view, mode) == 5
+      end
+    end
+
+    test "the window length is config :hotkey_dedupe_ms", %{conn: conn} do
+      {_window, handle} = open_window!()
+      Application.put_env(:live_view_native, :hotkey_dedupe_ms, 50)
+      view = with_menu!(conn, HotkeyMenu.AppLive, handle)
+
+      HotkeyClock.set(10_000)
+      push_hotkey(view)
+      HotkeyClock.set(10_100)
+      accelerator(view, handle)
+      assert dd_calls(view, :app) == 2
+    end
+
+    test "the dropped duplicate logs one :debug line without the hotkey or the label",
+         %{conn: conn} do
+      {_window, handle} = open_window!()
+      view = with_menu!(conn, HotkeyMenu.AppLive, handle)
+
+      log =
+        capture_log([level: :debug], fn ->
+          HotkeyClock.set(10_000)
+          push_hotkey(view)
+          HotkeyClock.set(10_050)
+          accelerator(view, handle)
+        end)
+
+      assert dd_calls(view, :app) == 1
+      lines = log |> String.split("\n") |> Enum.filter(&(&1 =~ ":duplicate_hotkey"))
+      assert [line] = lines
+      assert line =~ "[debug]"
+
+      for secret <- ["Control+O", "Ctrl+O", "Mod+O", "Open"] do
+        refute line =~ secret
+      end
+    end
   end
 end

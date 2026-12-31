@@ -17,8 +17,10 @@ defmodule LiveViewNative.UI.Window.WxBackend do
     * sends `{:lvn_window_backend, pid, :closed}` to the owner when the user
       closes the frame, then destroys it and exits normally.
 
-  It registers no accelerator table or hotkey, and no menu bar or tray icon
-  unless one is requested through `LiveViewNative.UI.Services`. It never
+  It registers no accelerator table or hotkey of its own; menu shortcuts
+  come only from a `set_menu` command (`docs/adr/R-064.md`). It registers
+  no menu bar or tray icon unless one is requested through
+  `LiveViewNative.UI.Services`. It never
   shows or logs the URL, and does not copy the page `<title>` into the
   frame title.
 

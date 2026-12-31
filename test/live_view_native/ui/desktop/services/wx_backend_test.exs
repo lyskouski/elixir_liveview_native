@@ -10,6 +10,7 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackendTest do
   use ExUnit.Case, async: false
 
   alias LiveViewNative.UI.{Action, Command, Desktop, Window}
+  alias LiveViewNative.UI.Action.{Hotkey, Keymap}
   alias LiveViewNative.UI.Desktop.Services, as: DesktopServices
   alias LiveViewNative.UI.Desktop.Services.WxBackend
   alias LiveViewNativeTest.DesktopEndpoint
@@ -156,6 +157,133 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackendTest do
 
     table = wx(:wxWindow, :getAcceleratorTable, [ctx.frame])
     assert wx(:wx, :is_null, [table]) or not wx(:wxAcceleratorTable, :isOk, [table])
+  end
+
+  # R-064 (docs/adr/R-064.md, D6). OTP's :wx binds neither
+  # wxMenuItem::GetAccel nor wxAcceleratorEntry::FromString, so the
+  # accelerator is checked through the label: wx keeps the "\t<accel>"
+  # suffix only when its accelerator parser accepted it ("Open\tCtrl+Foo"
+  # reads back as "Open"), and registers the shortcut from that parse.
+  defp host_platform do
+    case :os.type() do
+      {:win32, _} -> :windows
+      {:unix, :darwin} -> :macos
+      _ -> :linux
+    end
+  end
+
+  defp entry(id, label, hotkey, enabled \\ true),
+    do: %{id: id, label: label, enabled: enabled, hotkey: hotkey}
+
+  defp label(item), do: to_string(wx(:wxMenuItem, :getItemLabel, [item]))
+  defp label_text(item), do: to_string(wx(:wxMenuItem, :getItemLabelText, [item]))
+
+  test "R-064 W1: an item with a hotkey ends in \\tCtrl+O and its name is the label (4.1.2, 2.1.4)",
+       ctx do
+    platform = host_platform()
+    Application.put_env(:live_view_native, :target, platform)
+    open = Hotkey.resolve!(Hotkey.parse!("Mod+O"), platform)
+
+    menus = [
+      %{
+        label: "File",
+        items: [
+          entry(:open, "Open", open),
+          :separator,
+          entry(:save, "Save & Close", nil),
+          entry(:quit, "Quit", nil, false)
+        ]
+      }
+    ]
+
+    assert WxBackend.set_menu(ctx.handle, menus, reply()) == :ok
+    [open_item, _separator, save, quit] = items(wx(:wxFrame, :getMenuBar, [ctx.frame]), 0)
+
+    # wx accepted the accelerator: the suffix is kept. On macOS "Ctrl" is
+    # the Command key, so the same text means ⌘O there.
+    assert label(open_item) == "Open\tCtrl+O"
+    assert String.ends_with?(label(open_item), "\tCtrl+O")
+    assert label_text(open_item) == "Open"
+    refute wx(:wxMenuItem, :getId, [open_item]) in @stock_ids
+
+    # Items without a hotkey get no suffix; & still reads back as the label.
+    for item <- [save, quit], do: refute(label(item) =~ "\t")
+    assert label(save) == "Save && Close"
+    assert label_text(save) == "Save & Close"
+    refute wx(:wxMenuItem, :isEnabled, [quit])
+
+    # Still no accelerator table: wx registers menu shortcuts itself.
+    table = wx(:wxWindow, :getAcceleratorTable, [ctx.frame])
+    assert wx(:wx, :is_null, [table]) or not wx(:wxAcceleratorTable, :isOk, [table])
+  end
+
+  test "R-064 W2: set_menu with a keymap through Desktop.Services draws each effective hotkey",
+       ctx do
+    platform = host_platform()
+    Application.put_env(:live_view_native, :target, platform)
+    keymap = LiveViewNativeTest.UI.HotkeyMenu.keymap()
+    actions = Keymap.actions(keymap)
+
+    {:ok, command} =
+      Command.set_menu(reply: "menu", keymap: keymap, menus: [%{label: "File", items: actions}])
+
+    ref = make_ref()
+    assert DesktopServices.run(command, {self(), ref}) == :ok
+    refute_receive {:lvn_service, ^ref, _}, 200
+
+    wx_items = items(wx(:wxFrame, :getMenuBar, [ctx.frame]), 0)
+    assert length(wx_items) == length(actions)
+
+    for {action, item} <- Enum.zip(actions, wx_items) do
+      assert label_text(item) == action.label
+
+      case DesktopServices.menu_hotkey(action, keymap, platform) do
+        nil ->
+          refute label(item) =~ "\t", "#{action.id}"
+
+        hotkey ->
+          assert label(item) == action.label <> "\t" <> WxBackend.accelerator(hotkey, platform),
+                 "#{action.id}"
+      end
+    end
+
+    open = Enum.at(wx_items, 0)
+    assert label(open) == "Open\tCtrl+O"
+  end
+
+  test "R-064 W3: wx accepts the accelerator of every key with the primary modifier", ctx do
+    platform = host_platform()
+    # WxBackend.set_menu/3 writes the accelerator for current_platform/0, so
+    # the target must be the host, as in W1 and W2. Without it the setup's
+    # :linux target meets the :meta hotkeys resolved for :macos.
+    Application.put_env(:live_view_native, :target, platform)
+    assert LiveViewNative.UI.Action.current_platform() == platform
+
+    # Every Mod+<key> that Desktop.Services can hand to the backend on this
+    # platform. A reserved one (Ctrl+Tab on :linux, which GTK refuses as an
+    # accelerator) never reaches it: menu_hotkey/3 gives nil.
+    entries =
+      Hotkey.keys()
+      |> Enum.map(&Hotkey.resolve!(Hotkey.parse!("Mod+" <> &1), platform))
+      |> Enum.reject(&LiveViewNative.UI.Action.SystemShortcuts.reserved?(&1, platform))
+      |> Enum.with_index()
+      |> Enum.map(fn {hotkey, i} -> entry(:"key_#{i}", "Key #{i}", hotkey) end)
+
+    # At most a handful are reserved: Tab and Insert on :linux, Insert on
+    # :windows, Q, H, M, Tab, Space and F5 with Cmd on :macos.
+    assert length(entries) >= length(Hotkey.keys()) - 6
+
+    :ok = WxBackend.set_menu(ctx.handle, [%{label: "Keys", items: entries}], reply())
+    wx_items = items(wx(:wxFrame, :getMenuBar, [ctx.frame]), 0)
+
+    rejected =
+      for {entry, item} <- Enum.zip(entries, wx_items),
+          label(item) != entry.label <> "\t" <> WxBackend.accelerator(entry.hotkey, platform),
+          do: entry.hotkey.key
+
+    # No exceptions: every shortcut the framework draws is a real one, so the
+    # page hint and the native menu never disagree.
+    assert rejected == [], "wx did not accept the accelerator for #{inspect(rejected)}"
   end
 
   test "a later set_menu replaces the bar, and clear_menu removes it", ctx do

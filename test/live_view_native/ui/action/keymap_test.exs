@@ -501,4 +501,218 @@ defmodule LiveViewNative.UI.Action.KeymapTest do
       assert Keymap.describe(keymap(), :save, :default) == nil
     end
   end
+
+  # R-064 (docs/adr/R-064.md, D3).
+  describe "Mod hotkeys per platform (R-064)" do
+    defp mod_keymap(extra \\ []) do
+      {:ok, keymap} =
+        Keymap.new([Action.new!(id: :save, label: "Save", hotkeys: %{default: "Mod+S"}) | extra])
+
+      keymap
+    end
+
+    test "describe/3 shows and exposes the platform's modifier (2.1.4 shown and exposed)" do
+      km = mod_keymap()
+
+      assert %{hotkey_text: "⌘S", aria_keyshortcuts: "Meta+S"} =
+               Keymap.describe(km, :save, :macos)
+
+      assert %{hotkey_text: "⌘S", aria_keyshortcuts: "Meta+S"} = Keymap.describe(km, :save, :ios)
+
+      for platform <- [:windows, :linux, :web, :android] do
+        assert %{hotkey_text: "Ctrl+S", aria_keyshortcuts: "Control+S"} =
+                 Keymap.describe(km, :save, platform)
+      end
+    end
+
+    test "an explicit Ctrl stays Control on macOS" do
+      {:ok, km} =
+        Keymap.new([Action.new!(id: :save, label: "Save", hotkeys: %{default: "Ctrl+S"})])
+
+      assert %{hotkey_text: "⌃S", aria_keyshortcuts: "Control+S"} =
+               Keymap.describe(km, :save, :macos)
+    end
+
+    test "hotkey/3 and lookup/3 work on resolved hotkeys" do
+      km = mod_keymap()
+
+      assert Keymap.hotkey(km, :save, :macos) == hk("Cmd+S")
+      assert Keymap.hotkey(km, :save, :linux) == hk("Ctrl+S")
+      assert Keymap.lookup(km, :linux, "Control+S") == {:ok, :save}
+      assert Keymap.lookup(km, :linux, "Mod+S") == {:ok, :save}
+      assert Keymap.lookup(km, :macos, "Meta+S") == {:ok, :save}
+      assert Keymap.lookup(km, :macos, "Control+S") == :error
+      assert Keymap.lookup(km, :linux, "Mod+Ctrl+S") == :error
+    end
+
+    test "conflicts compare resolved hotkeys: Mod+S and Cmd+S clash only on macOS" do
+      store = Action.new!(id: :store, label: "Store", hotkeys: %{macos: "Cmd+S"})
+
+      assert {:error, [%{reason: :conflict, platform: :macos, conflicts_with: :store}]} =
+               Keymap.new([
+                 Action.new!(id: :save, label: "Save", hotkeys: %{default: "Mod+S"}),
+                 store
+               ])
+
+      # Win+S on Linux is not Ctrl+S, so no clash there.
+      linux_store = Action.new!(id: :store, label: "Store", hotkeys: %{linux: "Ctrl+Shift+S"})
+      km = mod_keymap([linux_store])
+      assert Keymap.conflicts(km) == []
+
+      assert {:error, %{reason: :conflict, platform: :linux, conflicts_with: :save}} =
+               Keymap.remap(km, :store, :linux, "Mod+S")
+    end
+
+    test "overrides/1 never contains Mod, and apply_overrides/2 accepts it" do
+      km = mod_keymap()
+      {:ok, km} = Keymap.remap(km, :save, :all, "Mod+Shift+S")
+
+      overrides = Keymap.overrides(km)
+      refute inspect(overrides) =~ "Mod"
+      assert overrides.save.macos == "Meta+Shift+S"
+      assert overrides.save.linux == "Control+Shift+S"
+
+      assert {:ok, loaded} = Keymap.apply_overrides(mod_keymap(), %{save: %{all: "Mod+Shift+S"}})
+      assert loaded == km
+      assert Keymap.describe(loaded, :save, :macos).hotkey_text == "⇧⌘S"
+      assert Keymap.describe(loaded, :save, :windows).hotkey_text == "Ctrl+Shift+S"
+      refute inspect(Keymap.overrides(loaded)) =~ "Mod"
+    end
+
+    test "remap/4 with Mod+Ctrl on a platform where it clashes is :invalid_hotkey" do
+      km = mod_keymap()
+
+      assert {:error,
+              %{reason: :invalid_hotkey, hotkey_reason: :duplicate_modifier, platform: :web}} =
+               Keymap.remap(km, :save, :all, "Mod+Ctrl+S")
+
+      assert {:ok, km2} = Keymap.remap(km, :save, :macos, "Mod+Ctrl+S")
+      assert Keymap.hotkey(km2, :save, :macos) == hk("Ctrl+Cmd+S")
+    end
+  end
+
+  describe "system and screen reader shortcuts (R-064, 2.1.4, 2.1.1)" do
+    test "remap/4 refuses Alt+F4 on :windows and leaves the keymap unchanged" do
+      km = mod_keymap_with_save()
+
+      assert {:error, error} = Keymap.remap(km, :save, :windows, "Alt+F4")
+
+      assert %{
+               reason: :system_shortcut,
+               owner: :system,
+               platform: :windows,
+               action: :save,
+               hotkey: hotkey,
+               message: message
+             } = error
+
+      assert hotkey == hk("Alt+F4")
+      assert message =~ "Alt+F4" and message =~ ":windows" and message =~ "operating system"
+      assert Keymap.remap(km, :save, :windows, "Alt+F4") |> elem(0) == :error
+      assert Keymap.hotkey(km, :save, :windows) == hk("Ctrl+S")
+    end
+
+    test "remap/4 with :all names the first platform in Action.platforms/0 order" do
+      km = mod_keymap_with_save()
+
+      # Win+E is reserved too, and :windows comes before :linux (ADR departure).
+      assert {:error, %{reason: :system_shortcut, platform: :windows, owner: :system}} =
+               Keymap.remap(km, :save, :all, "Super+E")
+
+      # Ctrl+Alt+T is reserved only on Linux before macOS in the order.
+      assert {:error, %{reason: :system_shortcut, platform: :linux}} =
+               Keymap.remap(km, :save, :all, "Ctrl+Alt+T")
+
+      assert {:error, %{reason: :system_shortcut, platform: :macos, owner: :screen_reader}} =
+               Keymap.remap(km, :save, :all, "Ctrl+Option+A")
+
+      assert Keymap.overrides(km) == %{}
+    end
+
+    test "apply_overrides/2 refuses a reserved hotkey with :system_shortcut" do
+      km = mod_keymap_with_save()
+
+      assert {:error, %{reason: :system_shortcut, platform: :macos, owner: :screen_reader}} =
+               Keymap.apply_overrides(km, %{save: %{macos: "Ctrl+Option+S"}})
+    end
+
+    test "a declared reserved hotkey is accepted but off on that platform and listed by system_conflicts/1" do
+      vo = Action.new!(id: :speak, label: "Speak", hotkeys: %{default: "Ctrl+Option+A"})
+      assert {:ok, km} = Keymap.new([vo])
+
+      assert Keymap.hotkey(km, :speak, :macos) == nil
+      assert Keymap.describe(km, :speak, :macos).hotkey_text == nil
+      assert Keymap.describe(km, :speak, :macos).aria_keyshortcuts == nil
+      assert Keymap.lookup(km, :macos, "Control+Alt+A") == :error
+
+      assert Keymap.hotkey(km, :speak, :windows) == hk("Ctrl+Alt+A")
+      assert Keymap.lookup(km, :windows, "Control+Alt+A") == {:ok, :speak}
+
+      assert Keymap.system_conflicts(km) == [
+               %{
+                 action: :speak,
+                 platform: :macos,
+                 owner: :screen_reader,
+                 hotkey: hk("Ctrl+Alt+A")
+               }
+             ]
+    end
+
+    test "two actions on one reserved hotkey do not conflict where it is off" do
+      a = Action.new!(id: :a, label: "A", hotkeys: %{macos: "Cmd+Tab"})
+      b = Action.new!(id: :b, label: "B", hotkeys: %{macos: "Cmd+Tab"})
+      assert {:ok, km} = Keymap.new([a, b])
+      assert Keymap.conflicts(km) == []
+      assert [%{action: :a}, %{action: :b}] = Keymap.system_conflicts(km)
+    end
+
+    test "Cmd+Q on macOS is allowed only for the action :quit" do
+      quit = Action.new!(id: :quit, label: "Quit", hotkeys: %{default: "Mod+Q"})
+      other = Action.new!(id: :queue, label: "Queue", hotkeys: %{default: "Mod+Q"})
+
+      {:ok, km} = Keymap.new([quit])
+      assert Keymap.hotkey(km, :quit, :macos) == hk("Cmd+Q")
+      assert Keymap.system_conflicts(km) == []
+
+      {:ok, km} = Keymap.new([other])
+      assert Keymap.hotkey(km, :queue, :macos) == nil
+      assert Keymap.hotkey(km, :queue, :linux) == hk("Ctrl+Q")
+      assert [%{action: :queue, platform: :macos, owner: :system}] = Keymap.system_conflicts(km)
+
+      {:ok, km} = Keymap.new([Action.new!(id: :queue, label: "Queue")])
+      assert {:error, %{reason: :system_shortcut}} = Keymap.remap(km, :queue, :macos, "Cmd+Q")
+
+      {:ok, km} = Keymap.new([Action.new!(id: :quit, label: "Quit")])
+      assert {:ok, _} = Keymap.remap(km, :quit, :macos, "Cmd+Q")
+    end
+
+    test "F10 and Shift+F10 are never effective on :linux and :windows, so the menu bar stays reachable" do
+      menu = Action.new!(id: :menu, label: "Menu", hotkeys: %{default: "F10"})
+      ctx = Action.new!(id: :ctx, label: "Context", hotkeys: %{default: "Shift+F10"})
+      {:ok, km} = Keymap.new([menu, ctx])
+
+      for platform <- [:linux, :windows], id <- [:menu, :ctx] do
+        assert Keymap.hotkey(km, id, platform) == nil
+        assert {:error, %{reason: :system_shortcut}} = Keymap.remap(km, :ctx, platform, "F10")
+      end
+
+      assert Keymap.hotkey(km, :menu, :macos) == hk("F10")
+    end
+
+    test "Tab, Shift+Tab, Enter and Space can never be a hotkey (R-060 reserved keys)" do
+      km = mod_keymap_with_save()
+
+      for key <- ["Tab", "Shift+Tab", "Enter", "Space"] do
+        assert {:error, %{reason: :invalid_hotkey, hotkey_reason: :reserved_key}} =
+                 Keymap.remap(km, :save, :all, key)
+      end
+    end
+
+    defp mod_keymap_with_save do
+      {:ok, km} =
+        Keymap.new([Action.new!(id: :save, label: "Save", hotkeys: %{default: "Mod+S"})])
+
+      km
+    end
+  end
 end

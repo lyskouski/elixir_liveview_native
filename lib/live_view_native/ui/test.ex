@@ -138,6 +138,7 @@ defmodule LiveViewNative.UI.Test do
   | `:unreachable` | 2.1.1, 2.4.3 | the node is a control, is hidden (so `LiveViewNative.UI.TestRenderer.focus/2` returns `{:error, :not_focusable}`) and is not disabled; not reported when the only reason is an ancestor hidden per instance (its `hidden:` holds, for example an `AnimatedOpacity` at `opacity: 0`), because that subtree is inert for every input, not only the keyboard (`docs/adr/R-033.md`) |
   | `:pointer_only` | 2.1.1, 2.5.1 | one problem per bound event that no keyboard can trigger for the node's role (table below) |
   | `:hotkey_conflict` | 2.1.4, 2.1.1 | see "Hotkeys" below; checked only when there is a keymap |
+  | `:system_shortcut` | 2.1.4 | a declared or remapped hotkey that the OS or a screen reader owns on a platform (`LiveViewNative.UI.Action.Keymap.system_conflicts/1`); checked only when there is a keymap |
 
   A node without a definition gets only `:missing_role` and, for each
   bound event, `:pointer_only`. Disabled controls are never reported as
@@ -213,6 +214,14 @@ defmodule LiveViewNative.UI.Test do
   string. The others are sorted by platform order, then by
   `LiveViewNative.UI.Action.Hotkey.to_aria/1`.
 
+  `:system_shortcut` (WCAG 2.1.4) comes last: one problem per entry of
+  `LiveViewNative.UI.Action.Keymap.system_conflicts/1`, a hotkey such as
+  `Alt+F4`, NVDA's `Insert+…` or VoiceOver's `Ctrl+Option+…` that the
+  keymap turns off on that platform because the OS or a screen reader owns
+  it (`LiveViewNative.UI.Action.SystemShortcuts`). They are sorted by
+  platform order, then by declaration order. Remap the hotkey, for example
+  to `Mod+Shift+A`, to fix it (`docs/adr/R-064.md`).
+
   See `docs/adr/R-062.md`.
   """
 
@@ -228,7 +237,7 @@ defmodule LiveViewNative.UI.Test do
     WidgetDef
   }
 
-  alias LiveViewNative.UI.Action.{Hotkey, Keymap}
+  alias LiveViewNative.UI.Action.{Hotkey, Keymap, SystemShortcuts}
 
   @typedoc "What a helper acts on. See \"Targets\" in the module documentation."
   @type target :: %Phoenix.LiveViewTest.View{} | TestRenderer.t()
@@ -248,7 +257,8 @@ defmodule LiveViewNative.UI.Test do
             | :adjacent_text
             | :unreachable
             | :pointer_only
-            | :hotkey_conflict,
+            | :hotkey_conflict
+            | :system_shortcut,
           path: Widget.path() | nil,
           id: String.t() | nil,
           type: String.t() | nil,
@@ -325,7 +335,8 @@ defmodule LiveViewNative.UI.Test do
     adjacent_text: ["1.3.1", "2.5.3"],
     unreachable: ["2.1.1", "2.4.3"],
     pointer_only: ["2.1.1", "2.5.1"],
-    hotkey_conflict: ["2.1.4", "2.1.1"]
+    hotkey_conflict: ["2.1.4", "2.1.1"],
+    system_shortcut: ["2.1.4"]
   }
 
   @doc """
@@ -1967,7 +1978,30 @@ defmodule LiveViewNative.UI.Test do
   defp hotkey_problems(_tree, _index, nil), do: []
 
   defp hotkey_problems(tree, index, %Keymap{} = keymap) do
-    shared_action_problems(tree, index, keymap) ++ platform_problems(tree, index, keymap)
+    shared_action_problems(tree, index, keymap) ++
+      platform_problems(tree, index, keymap) ++ system_shortcut_problems(keymap)
+  end
+
+  # Declared or remapped hotkeys that the OS or a screen reader owns on a
+  # platform (docs/adr/R-064.md, D9). The keymap already treats them as off
+  # there, so they are reported, not counted as conflicts.
+  defp system_shortcut_problems(keymap) do
+    wcag = Map.fetch!(@reason_wcag, :system_shortcut)
+
+    for %{action: id, platform: platform, owner: owner, hotkey: hotkey} <-
+          Keymap.system_conflicts(keymap) do
+      %{
+        reason: :system_shortcut,
+        path: nil,
+        id: nil,
+        type: nil,
+        wcag: wcag,
+        message:
+          ":system_shortcut keymap: #{inspect(platform)} hotkey #{Hotkey.to_aria(hotkey)} of " <>
+            "#{inspect(id)} belongs to #{SystemShortcuts.owner_text(owner)}, so it is turned off " <>
+            "there; remap it with Keymap.remap/4 (WCAG #{Enum.join(wcag, ", ")})"
+      }
+    end
   end
 
   # Two or more widgets that name the same keymap action.

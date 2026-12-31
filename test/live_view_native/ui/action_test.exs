@@ -170,4 +170,49 @@ defmodule LiveViewNative.UI.ActionTest do
   test "platforms/0" do
     assert Action.platforms() == [:web, :windows, :linux, :macos, :ios, :android]
   end
+
+  # R-064 (docs/adr/R-064.md, D3).
+  describe "Mod hotkeys (R-064)" do
+    test "default: \"Mod+Ctrl+S\" is refused, macos: \"Mod+Ctrl+S\" is accepted" do
+      assert {:error, [error]} =
+               Action.new(id: :save, label: "Save", hotkeys: %{default: "Mod+Ctrl+S"})
+
+      assert %{reason: :invalid_hotkey, hotkey_reason: :duplicate_modifier, platform: :web} =
+               error
+
+      assert {:error, [%{platform: :linux, hotkey_reason: :duplicate_modifier}]} =
+               Action.new(id: :save, label: "Save", hotkeys: %{linux: "Mod+Ctrl+S"})
+
+      assert {:ok, action} = Action.new(id: :save, label: "Save", hotkeys: %{macos: "Mod+Ctrl+S"})
+      assert Action.hotkey(action, :macos) == %Hotkey{modifiers: [:ctrl, :meta], key: "S"}
+
+      # A :default that every platform overrides is never resolved there.
+      assert {:ok, _} =
+               Action.new(
+                 id: :save,
+                 label: "Save",
+                 hotkeys: %{default: "Mod+Cmd+S", macos: nil, ios: nil}
+               )
+    end
+
+    test "hotkey/2 resolves for a platform and returns :default as stored" do
+      action = Action.new!(id: :save, label: "Save", hotkeys: %{default: "Mod+S"})
+
+      assert Action.hotkey(action, :macos) == %Hotkey{modifiers: [:meta], key: "S"}
+      assert Action.hotkey(action, :ios) == %Hotkey{modifiers: [:meta], key: "S"}
+
+      for platform <- [:web, :windows, :linux, :android] do
+        assert Action.hotkey(action, platform) == %Hotkey{modifiers: [:ctrl], key: "S"}
+      end
+
+      assert Action.hotkey(action, :default) == %Hotkey{modifiers: [:primary], key: "S"}
+    end
+
+    # Read only: this module is async, so it must not write :target. The
+    # targets are set in desktop/services_test.exs and app_test.exs.
+    test "current_platform/0 is the build target, and every target is a hotkey platform" do
+      assert Action.current_platform() == LiveViewNative.UI.Target.current()
+      assert Enum.sort(LiveViewNative.UI.Target.all()) == Enum.sort(Action.platforms())
+    end
+  end
 end
