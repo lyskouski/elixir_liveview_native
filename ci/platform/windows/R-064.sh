@@ -4,8 +4,9 @@
 # 1. `mix test --only wx`: the real wx menu gets "\tCtrl+O" for Mod+O and wx
 #    accepts every accelerator the framework draws (R-064 W1-W3).
 # 2. `mix test --only platform_e2e`: a real window titled "R-064 hotkeys"
-#    with a native menu; PowerShell (WScript.Shell.SendKeys) presses Ctrl+O
-#    in it; the test asserts the handler ran exactly once and the page reads
+#    with a native menu; PowerShell brings it to the front (checked with
+#    GetForegroundWindow) and presses Ctrl+O with user32 keybd_event; the
+#    test asserts the handler ran exactly once and the page reads
 #    "Calls: 1".
 #
 # Runs in Git Bash on a clean Windows machine. It installs Elixir with
@@ -84,18 +85,116 @@ set -e
 check "$OUT/R-064-windows-wx.log" 10 "R-064 W1" "R-064 W2" "R-064 W3"
 
 echo "R-064: end-to-end key press"
-# Brings the window titled "R-064 hotkeys" to the front and sends Ctrl+O.
+# Brings the window titled "R-064 hotkeys" to the front and presses Ctrl+O.
+# WScript.Shell.AppActivate returns true even when Windows refuses to move
+# the window to the foreground (the foreground lock), and SendKeys then
+# types into whatever window is in front. So the script finds the window
+# with user32, makes it the foreground window, checks that it is, and only
+# then presses Ctrl+O with keybd_event. If it cannot make the window the
+# foreground window, it exits 1 and names the window that is in front.
 cat >"$OUT/R-064-sendkeys.ps1" <<'PS1'
 $ErrorActionPreference = 'Stop'
-$shell = New-Object -ComObject WScript.Shell
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Threading;
+using System.Runtime.InteropServices;
+public static class R064Keys {
+  public delegate bool EnumProc(IntPtr hwnd, IntPtr lparam);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr lparam);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr pid);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+  const uint KEYUP = 2;
+
+  public static string Title(IntPtr hwnd) {
+    var text = new StringBuilder(256);
+    GetWindowText(hwnd, text, 256);
+    return text.ToString();
+  }
+
+  public static IntPtr Find(string title) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((hwnd, l) => {
+      if (IsWindowVisible(hwnd) && Title(hwnd) == title) { found = hwnd; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+
+  static void Key(byte vk, uint flags) {
+    keybd_event(vk, (byte)MapVirtualKey(vk, 0), flags, UIntPtr.Zero);
+  }
+
+  // SetForegroundWindow succeeds for a thread that shares input with the
+  // current foreground thread, so attach to it for the call.
+  static void TryActivate(IntPtr hwnd) {
+    ShowWindow(hwnd, 9); // SW_RESTORE
+    uint me = GetCurrentThreadId();
+    uint front = GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero);
+    uint target = GetWindowThreadProcessId(hwnd, IntPtr.Zero);
+    if (front != 0 && front != me) AttachThreadInput(me, front, true);
+    if (target != me) AttachThreadInput(me, target, true);
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    if (target != me) AttachThreadInput(me, target, false);
+    if (front != 0 && front != me) AttachThreadInput(me, front, false);
+  }
+
+  public static bool Activate(IntPtr hwnd) {
+    if (GetForegroundWindow() == hwnd) return true;
+    TryActivate(hwnd);
+    Thread.Sleep(200);
+    if (GetForegroundWindow() == hwnd) return true;
+    // A key event from this process lifts the foreground lock. Shift is
+    // used because Alt would open the menu bar of the window in front.
+    Key(0x10, 0); Key(0x10, KEYUP);
+    TryActivate(hwnd);
+    Thread.Sleep(200);
+    return GetForegroundWindow() == hwnd;
+  }
+
+  public static void CtrlO() {
+    Key(0x11, 0);      // VK_CONTROL down
+    Key(0x4F, 0);      // O down
+    Thread.Sleep(50);
+    Key(0x4F, KEYUP);
+    Key(0x11, KEYUP);
+  }
+}
+'@
+
+$title = 'R-064 hotkeys'
 $deadline = (Get-Date).AddSeconds(20)
-while (-not $shell.AppActivate('R-064 hotkeys')) {
-  if ((Get-Date) -gt $deadline) { Write-Error 'no window titled R-064 hotkeys'; exit 1 }
+$hwnd = [IntPtr]::Zero
+while ($hwnd -eq [IntPtr]::Zero) {
+  $hwnd = [R064Keys]::Find($title)
+  if ($hwnd -ne [IntPtr]::Zero) { break }
+  if ((Get-Date) -gt $deadline) { Write-Output "R-064 sendkeys: no window titled $title"; exit 1 }
   Start-Sleep -Milliseconds 200
 }
+
+$activated = $false
+for ($i = 0; $i -lt 10 -and -not $activated; $i++) {
+  $activated = [R064Keys]::Activate($hwnd)
+  if (-not $activated) { Start-Sleep -Milliseconds 300 }
+}
+$front = [R064Keys]::GetForegroundWindow()
+if (-not $activated) {
+  Write-Output ("R-064 sendkeys: could not bring '$title' to the front; the foreground window is '" + [R064Keys]::Title($front) + "'")
+  exit 1
+}
 Start-Sleep -Milliseconds 500
-$shell.SendKeys('^o')
-Write-Output 'R-064 sendkeys: pressed Ctrl+O'
+[R064Keys]::CtrlO()
+Write-Output ("R-064 sendkeys: pressed Ctrl+O in the foreground window '" + [R064Keys]::Title($front) + "'")
 PS1
 ps1="$(cygpath -w "$PWD/$OUT/R-064-sendkeys.ps1" 2>/dev/null || echo "$PWD/$OUT/R-064-sendkeys.ps1")"
 # Unquoted: quotes would be escaped on their way through System.cmd to cmd /c,

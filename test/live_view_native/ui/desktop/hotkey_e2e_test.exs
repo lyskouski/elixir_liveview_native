@@ -148,6 +148,34 @@ defmodule LiveViewNative.UI.Desktop.HotkeyE2ETest do
     end
   end
 
+  # Diagnostics only: records the keydown events the page sees, so that a
+  # failure says whether the key press reached the WebView at all.
+  @record_keys """
+  window.__lvnE2EKeys = [];
+  window.addEventListener('keydown', function (e) {
+    window.__lvnE2EKeys.push((e.ctrlKey ? 'Control+' : '') + (e.metaKey ? 'Meta+' : '') + e.key);
+  }, true);
+  'recording'
+  """
+
+  defp page_focus(webview) do
+    script = """
+    JSON.stringify({
+      hasFocus: document.hasFocus(),
+      active: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : null,
+      keys: window.__lvnE2EKeys || null,
+      text: document.body ? document.body.innerText.slice(0, 40) : ''
+    })
+    """
+
+    case wx(:wxWebView, :runScript, [webview, script]) do
+      {true, text} -> to_string(text)
+      other -> "runScript gave #{inspect(other)}"
+    end
+  catch
+    kind, reason -> "no page state (#{inspect(kind)} #{inspect(reason)})"
+  end
+
   # Evidence for the CI log: a PNG of the window, taken from the screen.
   # Never fails the test; the assertions above are the proof.
   defp screenshot(frame, name) do
@@ -182,13 +210,36 @@ defmodule LiveViewNative.UI.Desktop.HotkeyE2ETest do
 
     # Let the LvnHotkeys hook mount after the LiveView connected.
     Process.sleep(1_000)
+
+    # A user who presses a key has the window focused. Raise the frame and
+    # give the WebView keyboard focus, as the window does after it loads,
+    # so the press reaches this window whichever way the OS restores focus.
+    wx(:wxWindow, :raise, [ctx.frame])
+    wx(:wxWindow, :setFocus, [ctx.webview])
+    _ = wx(:wxWebView, :runScript, [ctx.webview, @record_keys])
+    Process.sleep(500)
+    IO.puts("R-064 e2e: before the press: #{page_focus(ctx.webview)}")
     screenshot(ctx.frame, "R-064-before.png")
 
     {out, status} = run_shell(command)
     IO.puts("R-064 e2e: key command exited #{status}: #{out}")
     assert status == 0, "the key command failed (#{status}): #{out}"
 
-    assert_receive {:hotkey_menu_call, source, "open"}, 5_000
+    source =
+      receive do
+        {:hotkey_menu_call, source, "open"} -> source
+      after
+        5_000 ->
+          screenshot(ctx.frame, "R-064-no-handler.png")
+
+          flunk("""
+          no handler ran within 5 s of the key press.
+          Page after the press: #{page_focus(ctx.webview)}
+          (keys = the keydown events the page saw; none means the key never
+          reached the WebView, and no menu event means wx did not see it)
+          """)
+      end
+
     IO.puts("R-064 e2e: the handler ran through #{inspect(source)}")
 
     # A second delivery of the same press would arrive within this second.
