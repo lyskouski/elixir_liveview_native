@@ -13,6 +13,7 @@ MAX_PER_HOUR="${FACTORY_MAX_PER_HOUR:-6}"
 MAX_ATTEMPTS="${FACTORY_MAX_ATTEMPTS:-3}"
 EFFORT="${FACTORY_EFFORT:-medium}"
 MAX_SESSION="${FACTORY_MAX_SESSION:-80}"       # % of the 5-hour Claude limit; 100 = no check
+MAX_WEEK="${FACTORY_MAX_WEEK:-80}"             # % of the weekly Claude limit; 100 = no check
 MODEL="${FACTORY_MODEL:-}"                    # empty = your Claude Code default
 MAX_TURNS="${FACTORY_MAX_TURNS:-200}"
 MAX_CONTINUES="${FACTORY_MAX_CONTINUES:-3}"   # how often one stage may be continued
@@ -58,36 +59,50 @@ on_base()   { g checkout -q -B "$BASE" "origin/$BASE"; }
 on_branch() { g checkout -q -B "$(get BRANCH)" "origin/$(get BRANCH)"; }
 
 # --- Claude plan limits -----------------------------------------------------
-# Prints "<percent> <reset text>" for the 5-hour session, or nothing if unknown.
-session_usage() {
-  local text pct at
-  # Current figure, your own Claude Code and claude.ai use included. Costs no tokens.
-  text="$(cd "$HOME_DIR" && timeout 60 claude -p "/usage" --output-format json --setting-sources user \
-    --strict-mcp-config --no-session-persistence 2>/dev/null </dev/null | jq -r '.result // empty' 2>/dev/null || true)"
-  pct="$(sed -nE 's/^ *Current session: *([0-9]+)(\.[0-9]+)?% used.*/\1/p' <<<"$text" | head -n1)"
-  if [[ -n "$pct" ]]; then
-    echo "$pct $(sed -nE 's/^ *Current session:.*resets (.*)$/\1/p' <<<"$text" | head -n1)"; return
+# Current figures, your own Claude Code and claude.ai use included. Costs no tokens.
+usage_text() {
+  (cd "$HOME_DIR" && timeout 60 claude -p "/usage" --output-format json --setting-sources user \
+    --strict-mcp-config --no-session-persistence 2>/dev/null </dev/null | jq -r '.result // empty' 2>/dev/null) || true
+}
+# usage_of <usage text> <line label> <state key>
+# Prints "<percent> <reset text>" for one limit, or nothing if it is unknown.
+usage_of() {
+  local line pct at; line="$(grep -iE "^ *$2: *[0-9.]+% used" <<<"$1" | head -n1 || true)"
+  if [[ -n "$line" ]]; then
+    pct="$(sed -E 's/^[^:]*: *([0-9]+).*/\1/' <<<"$line")"
+    echo "$pct $(sed -nE 's/.*resets (.*)$/\1/p' <<<"$line")"; return
   fi
-  # Fallback: what the last factory request reported, until that session resets.
-  read -r pct at <<<"$(get SESSION)" || true
+  # Fallback: what the last factory request reported, until that limit resets.
+  read -r pct at <<<"$(get "$3")" || true
   if [[ "$pct" =~ ^[0-9]+$ && "$at" =~ ^[0-9]+$ ]] && (( at > $(date +%s) )); then
     echo "$pct $(date -d "@$at" '+%F %H:%M')"
   fi
 }
-session_ok() {
-  local now until pct reset; now=$(date +%s); until="$(get WAIT_UNTIL 0)"
+session_usage() { usage_of "$1" 'Current session' SESSION; }
+week_usage()    { usage_of "$1" 'Current week \(all models\)' WEEK; }
+under_limit() {  # under_limit <name> <maximum> <usage>
+  local pct reset; (( $2 < 100 )) || return 0
+  read -r pct reset <<<"$3" || true
+  if [[ -z "$pct" ]]; then say "$1 usage is unknown, continuing"; return 0; fi
+  if (( pct > $2 )); then say "$1 limit is ${pct}% used (over $2%), waiting for the reset: ${reset:-time unknown}"; return 1; fi
+}
+limits_ok() {
+  local now until text; now=$(date +%s); until="$(get WAIT_UNTIL 0)"
   if (( until > now )); then say "Claude limit reached, waiting until $(date -d "@$until" '+%F %H:%M')"; return 1; fi
-  (( MAX_SESSION < 100 )) || return 0
-  read -r pct reset <<<"$(session_usage)" || true
-  if [[ -z "$pct" ]]; then say "session usage is unknown, continuing"; return 0; fi
-  if (( pct > MAX_SESSION )); then say "session limit is ${pct}% used (over ${MAX_SESSION}%), waiting for the reset: ${reset:-time unknown}"; return 1; fi
+  (( MAX_SESSION < 100 || MAX_WEEK < 100 )) || return 0
+  text="$(usage_text)"
+  under_limit weekly "$MAX_WEEK" "$(week_usage "$text")" && under_limit session "$MAX_SESSION" "$(session_usage "$text")"
 }
 # Remember the limits that a request reported. Returns 1 if it was refused by a limit.
 note_limits() {
   local info; info="$(jq -Rc 'fromjson? | select(.type=="rate_limit_event") | .rate_limit_info' "$1" 2>/dev/null | tail -n1)"
   [[ -n "$info" ]] || return 0
-  local five; five="$(jq -r '.unifiedWindows.five_hour // empty | "\(.utilization*100|floor) \(.resetsAt|floor)"' <<<"$info" 2>/dev/null || true)"
-  if [[ -n "$five" ]]; then put SESSION "$five"; fi
+  local pair w v
+  for pair in five_hour:SESSION seven_day:WEEK; do
+    w="${pair%:*}"
+    v="$(jq -r --arg w "$w" '.unifiedWindows[$w] // empty | "\(.utilization*100|floor) \(.resetsAt|floor)"' <<<"$info" 2>/dev/null || true)"
+    if [[ -n "$v" ]]; then put "${pair#*:}" "$v"; fi
+  done
   local at; at="$(jq -r 'select(.status=="rejected" and .isUsingOverage!=true) | .resetsAt // empty | floor' <<<"$info" 2>/dev/null || true)"
   if [[ -n "$at" ]] && (( at > $(date +%s) )); then put WAIT_UNTIL "$at"; return 1; fi
 }
@@ -347,7 +362,7 @@ tick() {
   if [[ -f "$STATE/HALT" ]]; then say "halted: $(cat "$STATE/HALT")"; exit 0; fi
   local before rc n; before="$(get STAGE 1)"
   # Stage 7 only waits for CI and merges, so it does not need Claude.
-  if [[ "$before" != 7 ]] && ! session_ok; then exit 0; fi
+  if [[ "$before" != 7 ]] && ! limits_ok; then exit 0; fi
   set +e; ( set -e; need_token; adopt_wip; sync_repo; "stage_$before" ); rc=$?; set -e
   if [[ $rc == 0 ]]; then
     # Validation retries keep counting when CI sends a task back from the merge gate.
@@ -389,8 +404,10 @@ doctor() {
 status() {
   echo "stage:    $(get STAGE 1)   attempts: $(get ATTEMPTS 0)/$MAX_ATTEMPTS"
   echo "ticket:   $(get ID -)  issue #$(get ISSUE -)  PR #$(get PR -)"
-  local u; u="$(session_usage)"
-  if [[ -n "$u" ]]; then echo "session:  ${u%% *}% used (waits over ${MAX_SESSION}%), resets ${u#* }"; else echo "session:  unknown"; fi
+  local text; text="$(usage_text)"
+  show() { if [[ -n "$3" ]]; then echo "$1 ${3%% *}% used (waits over $2%), resets ${3#* }"; else echo "$1 unknown"; fi; }
+  show "session: " "$MAX_SESSION" "$(session_usage "$text")"
+  show "week:    " "$MAX_WEEK" "$(week_usage "$text")"
   if [[ -f "$STATE/HALT" ]]; then echo "HALTED:   $(cat "$STATE/HALT")"; fi
   tail -n 8 "$LOGS/factory.log" 2>/dev/null || true
 }
