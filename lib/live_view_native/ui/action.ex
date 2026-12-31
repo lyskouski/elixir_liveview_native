@@ -32,6 +32,16 @@ defmodule LiveViewNative.UI.Action do
   Strings are parsed with `LiveViewNative.UI.Action.Hotkey.parse/1` and stored
   as `%Hotkey{}`.
 
+  `Mod` (also `CmdOrCtrl` or `Primary`) is Command on `:macos` and `:ios`
+  and Ctrl everywhere else, so one entry covers every platform:
+
+      hotkeys: %{default: "Mod+S"}
+
+  It is stored as written and resolved by `hotkey/2`. A stored hotkey must
+  resolve on every platform it applies to, so `default: "Mod+Ctrl+S"` is
+  `:invalid_hotkey` with `hotkey_reason: :duplicate_modifier`, while
+  `macos: "Mod+Ctrl+S"` is accepted (`docs/adr/R-064.md`).
+
   ## Errors
 
   `new/1` never raises. It collects every problem at once and returns
@@ -166,6 +176,7 @@ defmodule LiveViewNative.UI.Action do
         {enabled, enabled_errors} = check_enabled(map, action)
         {description, description_errors} = check_description(map, action)
         {hotkeys, hotkey_errors} = check_hotkeys(map, action)
+        hotkey_errors = hotkey_errors ++ resolve_errors(hotkeys, action)
 
         errors =
           field_errors(map, duplicates, action) ++
@@ -207,24 +218,95 @@ defmodule LiveViewNative.UI.Action do
   Returns the declared hotkey of `action` on `platform`, or `nil`.
 
   The platform's own entry wins when present, even when it is `nil`;
-  otherwise the `:default` entry applies. `hotkey(action, :default)` returns
-  the `:default` entry. Any other platform value returns `nil`.
+  otherwise the `:default` entry applies. For a platform the result is
+  resolved (`LiveViewNative.UI.Action.Hotkey.resolve/2`), so `Mod+S` is
+  `⌘S` on `:macos` and `Ctrl+S` on `:linux`. `hotkey(action, :default)`
+  returns the `:default` entry as stored, possibly with `Mod`. Any other
+  platform value returns `nil`.
 
       iex> alias LiveViewNative.UI.Action
       iex> action = Action.new!(id: :save, label: "Save", hotkeys: %{default: "Ctrl+S", ios: nil})
       iex> Action.hotkey(action, :ios)
       nil
+      iex> action = Action.new!(id: :save, label: "Save", hotkeys: %{default: "Mod+S"})
+      iex> Action.hotkey(action, :macos)
+      %LiveViewNative.UI.Action.Hotkey{modifiers: [:meta], key: "S"}
   """
   @spec hotkey(t(), platform() | :default) :: Hotkey.t() | nil
-  def hotkey(%__MODULE__{hotkeys: hotkeys}, platform)
-      when platform in @platforms or platform == :default do
+  def hotkey(%__MODULE__{hotkeys: hotkeys}, :default), do: Map.get(hotkeys, :default)
+
+  def hotkey(%__MODULE__{hotkeys: hotkeys}, platform) when platform in @platforms do
+    case declared(hotkeys, platform) do
+      %Hotkey{} = hotkey ->
+        # `new/1` refuses a hotkey that cannot be resolved; a hand-built
+        # struct that still holds one has no hotkey on this platform.
+        case Hotkey.resolve(hotkey, platform) do
+          {:ok, resolved} -> resolved
+          {:error, _error} -> nil
+        end
+
+      nil ->
+        nil
+    end
+  end
+
+  def hotkey(%__MODULE__{}, _platform), do: nil
+
+  @doc """
+  Returns the platform whose hotkeys the running app uses: the build target
+  (`LiveViewNative.UI.Target.current/0`). Target atoms and `platforms/0`
+  are the same set.
+
+  Only the framework calls this, to pick the hotkey that renderers show,
+  that `aria-keyshortcuts` exposes, that native menus draw and that the
+  server accepts. Screens, widgets and examples must not branch on it, as
+  `LiveViewNative.UI.Target` says (`docs/adr/R-064.md`, D3).
+  """
+  @spec current_platform() :: platform()
+  def current_platform, do: LiveViewNative.UI.Target.current()
+
+  defp declared(hotkeys, platform) do
     case Map.fetch(hotkeys, platform) do
       {:ok, hotkey} -> hotkey
       :error -> Map.get(hotkeys, :default)
     end
   end
 
-  def hotkey(%__MODULE__{}, _platform), do: nil
+  # Every stored hotkey must resolve on every platform it applies to: a
+  # platform entry on its platform, `:default` on each platform without its
+  # own entry. `default: "Mod+Ctrl+S"` is refused, `macos: "Mod+Ctrl+S"` is
+  # accepted (docs/adr/R-064.md, D3).
+  defp resolve_errors(hotkeys, action) do
+    [:default | @platforms]
+    |> Enum.filter(&match?(%Hotkey{}, Map.get(hotkeys, &1)))
+    |> Enum.flat_map(fn entry ->
+      platforms =
+        if entry == :default,
+          do: Enum.reject(@platforms, &Map.has_key?(hotkeys, &1)),
+          else: [entry]
+
+      hotkey = Map.fetch!(hotkeys, entry)
+
+      Enum.find_value(platforms, [], fn platform ->
+        case Hotkey.resolve(hotkey, platform) do
+          {:ok, _resolved} ->
+            nil
+
+          {:error, hotkey_error} ->
+            [
+              action
+              |> error(
+                :hotkeys,
+                platform,
+                :invalid_hotkey,
+                "invalid hotkey for #{inspect(entry)}: #{hotkey_error.message}"
+              )
+              |> Map.put(:hotkey_reason, hotkey_error.reason)
+            ]
+        end
+      end)
+    end)
+  end
 
   ## Input shape
 

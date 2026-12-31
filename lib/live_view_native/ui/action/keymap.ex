@@ -11,6 +11,24 @@ defmodule LiveViewNative.UI.Action.Keymap do
   hint, the screen reader value, key matching and conflict checks never
   disagree. The design is recorded in `docs/adr/R-060.md`.
 
+  ## Per platform (`docs/adr/R-064.md`)
+
+  - Every read function works on **resolved** hotkeys: `Mod`
+    (`LiveViewNative.UI.Action.Hotkey`) is Command on `:macos` and `:ios`
+    and Ctrl elsewhere, so `default: "Mod+S"` describes as `⌘S` /
+    `Meta+S` on macOS and `Ctrl+S` / `Control+S` on Linux and Windows.
+    `lookup/3` accepts a `Mod` hotkey and resolves it for the platform.
+  - A hotkey that the OS or a screen reader owns on a platform
+    (`LiveViewNative.UI.Action.SystemShortcuts`) is **off** there:
+    `hotkey/3` and `describe/3` give `nil`, `lookup/3` gives `:error`, and
+    it never conflicts. `new/1` still accepts it, because a `:default`
+    hotkey is legal on other platforms; `system_conflicts/1` lists it.
+  - `remap/4` and `apply_overrides/2` refuse such a hotkey with
+    `:system_shortcut` and the `:owner` (`:system` or `:screen_reader`),
+    naming the first platform in `Action.platforms/0` order where it is
+    reserved. A `Mod` remap is stored resolved for each platform, so
+    `overrides/1` never contains `"Mod"`.
+
   A keymap is pure data; keep it in the LiveView's assigns. Build it only with
   `new/1`. The struct is documented so tests can build one by hand, but a
   hand-built keymap is not checked.
@@ -44,9 +62,10 @@ defmodule LiveViewNative.UI.Action.Keymap do
   `%{action: id | nil, field: atom | nil, platform: platform | nil,
   reason: atom, message: String.t()}`; `:conflict` errors also have
   `:conflicts_with` (the other action) and `:hotkey`, and `:invalid_hotkey`
-  errors have `:hotkey_reason`. Reasons: `:invalid_actions`,
-  `:duplicate_action`, `:conflict`, `:unknown_action`, `:unknown_platform`,
-  `:invalid_hotkey`, `:invalid_enabled`, `:invalid_overrides`.
+  errors have `:hotkey_reason`, and `:system_shortcut` errors have `:owner`
+  and `:hotkey`. Reasons: `:invalid_actions`, `:duplicate_action`,
+  `:conflict`, `:unknown_action`, `:unknown_platform`, `:invalid_hotkey`,
+  `:invalid_enabled`, `:invalid_overrides`, `:system_shortcut`.
 
   ## Accessibility
 
@@ -64,8 +83,11 @@ defmodule LiveViewNative.UI.Action.Keymap do
   - **Enabled state.** `lookup/3` returns `{:disabled, id}` for a disabled
     action, so a renderer can announce it instead of ignoring the key
     (WCAG 4.1.2).
-  - **Conflicts.** `conflicts/1` is used by
+  - **Conflicts.** `conflicts/1` and `system_conflicts/1` are used by
     `LiveViewNative.UI.Test.assert_accessible/1`.
+  - **Keys of the OS and of screen readers (2.1.1, 2.1.4).** They are never
+    effective, and `remap/4` refuses them, so an app cannot take
+    `Alt+F4`, NVDA's `Insert+…` or VoiceOver's `Ctrl+Option+…`.
   - **Not applicable here.** Contrast, text resize, reflow and focus
     visibility (WCAG 1.4.3, 1.4.4, 1.4.10, 1.4.11, 2.4.7) do not apply because
     this module renders nothing; every renderer must meet them.
@@ -85,7 +107,7 @@ defmodule LiveViewNative.UI.Action.Keymap do
   """
 
   alias LiveViewNative.UI.Action
-  alias LiveViewNative.UI.Action.Hotkey
+  alias LiveViewNative.UI.Action.{Hotkey, SystemShortcuts}
 
   defstruct actions: %{}, order: [], overrides: %{}
 
@@ -116,6 +138,7 @@ defmodule LiveViewNative.UI.Action.Keymap do
           | :invalid_hotkey
           | :invalid_enabled
           | :invalid_overrides
+          | :system_shortcut
 
   @typedoc """
   One keymap error. `message` is for people; match on the other keys.
@@ -126,6 +149,7 @@ defmodule LiveViewNative.UI.Action.Keymap do
           required(:platform) => Action.platform() | nil,
           required(:reason) => reason(),
           required(:message) => String.t(),
+          optional(:owner) => SystemShortcuts.owner(),
           optional(:conflicts_with) => atom(),
           optional(:hotkey) => Hotkey.t(),
           optional(:hotkey_reason) => Hotkey.reason()
@@ -259,9 +283,11 @@ defmodule LiveViewNative.UI.Action.Keymap do
 
   `hotkey` is a string or a `%Hotkey{}`; use `disable/3` to turn a hotkey off.
   Returns `{:error, error}` with `:unknown_action`, `:unknown_platform`,
-  `:invalid_hotkey` or `:conflict` (with `:conflicts_with` naming the other
-  action), and leaves the keymap unchanged. Remapping to the hotkey the action
-  already has returns the same keymap.
+  `:invalid_hotkey`, `:system_shortcut` (with `:owner`, when the OS or a
+  screen reader owns the hotkey on one of the platforms) or `:conflict`
+  (with `:conflicts_with` naming the other action), and leaves the keymap
+  unchanged. Remapping to the hotkey the action already has returns the same
+  keymap. A `Mod` hotkey is stored resolved for each platform.
   """
   @spec remap(t(), atom(), Action.platform() | :all, Hotkey.t() | String.t()) ::
           {:ok, t()} | {:error, error()}
@@ -269,8 +295,13 @@ defmodule LiveViewNative.UI.Action.Keymap do
     with {:ok, _action} <- fetch_action(keymap, id),
          {:ok, platforms} <- target_platforms(id, platform),
          {:ok, hotkey} <- cast_hotkey(id, hotkey, platform),
-         :ok <- check_free(keymap, id, platforms, hotkey) do
-      {:ok, Enum.reduce(platforms, keymap, &put_override(&2, id, &1, hotkey))}
+         {:ok, per_platform} <- resolve_all(id, hotkey, platforms),
+         :ok <- check_system(id, per_platform),
+         :ok <- check_free(keymap, id, per_platform) do
+      {:ok,
+       Enum.reduce(per_platform, keymap, fn {p, resolved}, acc ->
+         put_override(acc, id, p, resolved)
+       end)}
     end
   end
 
@@ -381,6 +412,7 @@ defmodule LiveViewNative.UI.Action.Keymap do
   def lookup(%__MODULE__{} = keymap, platform, hotkey) do
     with true <- platform in @platforms,
          {:ok, hotkey} <- Hotkey.cast(hotkey),
+         {:ok, hotkey} <- Hotkey.resolve(hotkey, platform),
          id when not is_nil(id) <-
            Enum.find(ids(keymap), &(effective(keymap, &1, platform) == hotkey)) do
       if keymap.actions[id].enabled, do: {:ok, id}, else: {:disabled, id}
@@ -431,15 +463,17 @@ defmodule LiveViewNative.UI.Action.Keymap do
   `overrides/1`. Platform keys may also be `:all`, applied before the specific
   platforms of the same action, and values may also be `%Hotkey{}`.
 
-  Every entry is validated first (`:unknown_action`, `:unknown_platform`,
-  `:invalid_hotkey`, the same errors as `remap/4`), then the result is checked
+  Values may use `Mod`, resolved for each platform. Every entry is validated
+  first (`:unknown_action`, `:unknown_platform`, `:invalid_hotkey`,
+  `:system_shortcut`, the same errors as `remap/4`), then the result is checked
   once for conflicts, so swapped hotkeys load correctly. A map that is not of
   this shape is `:invalid_overrides`. On error the keymap is unchanged.
   """
   @spec apply_overrides(t(), term()) :: {:ok, t()} | {:error, error()}
   def apply_overrides(%__MODULE__{} = keymap, overrides)
       when is_map(overrides) and not is_struct(overrides) do
-    with {:ok, entries} <- validate_overrides(keymap, overrides) do
+    with {:ok, entries} <- validate_overrides(keymap, overrides),
+         {:ok, entries} <- resolve_entries(entries) do
       candidate =
         Enum.reduce(entries, %{keymap | overrides: %{}}, fn {id, platform, value}, acc ->
           put_override(acc, id, platform, value)
@@ -480,6 +514,38 @@ defmodule LiveViewNative.UI.Action.Keymap do
     end
   end
 
+  @doc """
+  Returns every declared or overridden hotkey that the operating system or
+  a screen reader owns on its platform
+  (`LiveViewNative.UI.Action.SystemShortcuts`). Such a hotkey is treated as
+  turned off on that platform: `hotkey/3` and `describe/3` give `nil` and
+  `lookup/3` gives `:error`.
+
+  Each entry is `%{action: id, platform: platform, owner: :system |
+  :screen_reader, hotkey: hotkey}`, sorted by platform order, then by
+  declaration order. `LiveViewNative.UI.Test.assert_accessible/1` reports
+  each one as `:system_shortcut` (WCAG 2.1.4).
+  """
+  @spec system_conflicts(t()) :: [
+          %{
+            action: atom(),
+            platform: Action.platform(),
+            owner: SystemShortcuts.owner(),
+            hotkey: Hotkey.t()
+          }
+        ]
+  def system_conflicts(%__MODULE__{} = keymap) do
+    ids = ids(keymap)
+
+    for platform <- @platforms,
+        id <- ids,
+        %Hotkey{} = hotkey <- [declared_or_override(keymap, id, platform)],
+        owner = SystemShortcuts.owner(hotkey, platform, action: id),
+        owner != nil do
+      %{action: id, platform: platform, owner: owner, hotkey: hotkey}
+    end
+  end
+
   @doc "Returns the actions in declaration order."
   @spec actions(t()) :: [Action.t()]
   def actions(%__MODULE__{} = keymap), do: Enum.map(ids(keymap), &keymap.actions[&1])
@@ -490,11 +556,33 @@ defmodule LiveViewNative.UI.Action.Keymap do
 
   ## Effective hotkeys
 
+  # The effective hotkey: the override or the declared hotkey, resolved for
+  # `platform`, and `nil` when the OS or a screen reader owns it there
+  # (docs/adr/R-064.md, D3).
   defp effective(keymap, id, platform) do
+    case declared_or_override(keymap, id, platform) do
+      %Hotkey{} = hotkey ->
+        if SystemShortcuts.reserved?(hotkey, platform, action: id), do: nil, else: hotkey
+
+      nil ->
+        nil
+    end
+  end
+
+  defp declared_or_override(keymap, id, platform) do
     case keymap.overrides |> Map.get(id, %{}) |> Map.fetch(platform) do
       {:ok, :disabled} -> nil
-      {:ok, %Hotkey{} = hotkey} -> hotkey
+      {:ok, %Hotkey{} = hotkey} -> resolve_or_nil(hotkey, platform)
       :error -> Action.hotkey(keymap.actions[id], platform)
+    end
+  end
+
+  # Overrides stored by this module are resolved already; a hand-built
+  # keymap may hold a `Mod` one.
+  defp resolve_or_nil(hotkey, platform) do
+    case Hotkey.resolve(hotkey, platform) do
+      {:ok, resolved} -> resolved
+      {:error, _error} -> nil
     end
   end
 
@@ -539,15 +627,84 @@ defmodule LiveViewNative.UI.Action.Keymap do
     %{keymap | overrides: overrides}
   end
 
-  defp check_free(keymap, id, platforms, hotkey) do
+  # `per_platform` is `[{platform, resolved_hotkey}]`.
+  defp check_free(keymap, id, per_platform) do
     others = Enum.reject(ids(keymap), &(&1 == id))
 
-    Enum.find_value(platforms, :ok, fn platform ->
+    Enum.find_value(per_platform, :ok, fn {platform, hotkey} ->
       case Enum.find(others, &(effective(keymap, &1, platform) == hotkey)) do
         nil -> nil
         other -> {:error, conflict_error(id, other, platform, hotkey)}
       end
     end)
+  end
+
+  # Resolves `hotkey` for each platform: `{:ok, [{platform, resolved}]}` or
+  # the `:invalid_hotkey` error of the first platform where `Mod` clashes.
+  defp resolve_all(id, hotkey, platforms) do
+    Enum.reduce_while(platforms, {:ok, []}, fn platform, {:ok, acc} ->
+      case Hotkey.resolve(hotkey, platform) do
+        {:ok, resolved} ->
+          {:cont, {:ok, acc ++ [{platform, resolved}]}}
+
+        {:error, hotkey_error} ->
+          {:halt,
+           {:error,
+            id
+            |> error(
+              :hotkeys,
+              platform,
+              :invalid_hotkey,
+              "invalid hotkey for #{inspect(id)}: #{hotkey_error.message}"
+            )
+            |> Map.put(:hotkey_reason, hotkey_error.reason)}}
+      end
+    end)
+  end
+
+  # The first platform, in `Action.platforms/0` order, where the OS or a
+  # screen reader owns the hotkey.
+  defp check_system(id, per_platform) do
+    Enum.find_value(per_platform, :ok, fn {platform, hotkey} ->
+      case SystemShortcuts.match(hotkey, platform, action: id) do
+        nil -> nil
+        entry -> {:error, system_error(id, platform, hotkey, entry)}
+      end
+    end)
+  end
+
+  defp system_error(id, platform, hotkey, entry) do
+    id
+    |> error(
+      :hotkeys,
+      platform,
+      :system_shortcut,
+      "#{Hotkey.to_aria(hotkey)} on #{inspect(platform)} belongs to " <>
+        "#{SystemShortcuts.owner_text(entry.owner)} (#{entry.note}); choose another hotkey " <>
+        "for #{inspect(id)}"
+    )
+    |> Map.merge(%{owner: entry.owner, hotkey: hotkey})
+  end
+
+  # Resolves every `{id, platform, value}` entry of `apply_overrides/2` and
+  # refuses reserved hotkeys, with the errors of `remap/4`.
+  defp resolve_entries(entries) do
+    Enum.reduce_while(entries, {:ok, []}, fn
+      {id, platform, :disabled}, {:ok, acc} ->
+        {:cont, {:ok, [{id, platform, :disabled} | acc]}}
+
+      {id, platform, %Hotkey{} = hotkey}, {:ok, acc} ->
+        with {:ok, [{^platform, resolved}]} <- resolve_all(id, hotkey, [platform]),
+             :ok <- check_system(id, [{platform, resolved}]) do
+          {:cont, {:ok, [{id, platform, resolved} | acc]}}
+        else
+          {:error, error} -> {:halt, {:error, error}}
+        end
+    end)
+    |> case do
+      {:ok, acc} -> {:ok, Enum.reverse(acc)}
+      error -> error
+    end
   end
 
   defp conflict_errors(keymap) do

@@ -47,4 +47,7 @@ end)
 
 # The :release tests build and start a real release of examples/counter
 # (docs/adr/R-095.md). Run them with `mix test --only release`.
-ExUnit.start(exclude: [:release | wx_exclude])
+# The :platform_e2e tests press real keys in a real desktop window and need
+# a key-sending command from ci/platform/<platform>/R-064.sh
+# (docs/adr/R-064.md, D10). Run them with `mix test --only platform_e2e`.
+ExUnit.start(exclude: [:release, :platform_e2e | wx_exclude])

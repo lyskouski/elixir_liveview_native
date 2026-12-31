@@ -25,14 +25,18 @@ defmodule LiveViewNative.UI.Desktop.Services.Backend do
       selection, to the `reply` of the **latest** `c:set_menu/3` or
       `c:set_tray/3` only: one menu bar and one tray icon per window, and
       the last one wins.
-    * Every item is a native control whose text is `Action.label`, and an
-      action with `enabled: false` becomes a disabled item. There are no
+    * Every item is a native control whose text is the item's `label`, and
+      an item with `enabled: false` becomes a disabled item. There are no
       owner-drawn items, bitmaps, colors or fonts.
     * `&` in a label is escaped, so it never becomes a mnemonic and the
       accessible name equals the label.
-    * The backend adds no accelerator table, no `\\t<shortcut>` suffix and
-      no stock ids that bring their own shortcuts. Menu hotkeys belong to
-      R-064.
+    * An item with a non-nil `hotkey` gets exactly that native shortcut,
+      shown by the platform next to the label. No other item gets one. The
+      hotkey is resolved for the running platform and is never
+      single-character or reserved by the OS or a screen reader
+      (`LiveViewNative.UI.Desktop.Services` makes sure). There are no stock
+      ids, no accelerator table and no global shortcut
+      (`docs/adr/R-064.md`, D5). Tray items always have `hotkey: nil`.
     * Dialogs are modal to the window and parented to its frame.
       `c:restore_focus/1` puts keyboard focus back on the WebView.
     * A notification never moves focus and never raises the window.
@@ -43,11 +47,12 @@ defmodule LiveViewNative.UI.Desktop.Services.Backend do
   The rules of the contract above are the WCAG 2.1 AA rules of this item:
   native roles, names and states (1.3.1, 4.1.2), no keyboard trap and focus
   back on the page (2.1.2, 2.4.3), status messages that do not take focus
-  (4.1.3), no added hotkeys (2.1.4) and the system theme for colors and
-  text size (1.4.3, 1.4.4, 1.4.11).
+  (4.1.3), menu shortcuts that are the action's own remappable hotkey and
+  are exposed apart from the name (2.1.4, 4.1.2), and the system theme for
+  colors and text size (1.4.3, 1.4.4, 1.4.11).
   """
 
-  alias LiveViewNative.UI.Action
+  alias LiveViewNative.UI.Action.Hotkey
 
   @typedoc "The window backend handle of the window that shows the services."
   @type handle :: LiveViewNative.UI.Window.Backend.handle()
@@ -55,8 +60,15 @@ defmodule LiveViewNative.UI.Desktop.Services.Backend do
   @typedoc "Where results go: `send(pid, {:lvn_service, ref, result})`."
   @type reply :: {pid(), reference()}
 
+  @typedoc """
+  One menu or tray item. `id` is the action id, reported back on
+  selection; `hotkey` is the native shortcut, resolved for the running
+  platform, or `nil` for none.
+  """
+  @type item :: %{id: atom(), label: String.t(), enabled: boolean(), hotkey: Hotkey.t() | nil}
+
   @typedoc "A menu of the menu bar."
-  @type menu :: %{label: String.t(), items: [Action.t() | :separator]}
+  @type menu :: %{label: String.t(), items: [item() | :separator]}
 
   @doc "Whether `service` can be used in this window's session."
   @callback supported?(handle(), LiveViewNative.UI.Services.service()) :: boolean()
@@ -70,7 +82,7 @@ defmodule LiveViewNative.UI.Desktop.Services.Backend do
   @doc "Shows the tray icon with its menu, replacing any earlier one."
   @callback set_tray(
               handle(),
-              %{icon: Path.t(), tooltip: String.t(), items: [Action.t() | :separator]},
+              %{icon: Path.t(), tooltip: String.t(), items: [item() | :separator]},
               reply()
             ) :: :ok | {:error, term()}
 

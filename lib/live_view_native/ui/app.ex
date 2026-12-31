@@ -263,7 +263,7 @@ defmodule LiveViewNative.UI.App do
   A button widget (`Button`, `ElevatedButton`, `TextButton`,
   `OutlinedButton`, `IconButton` or `FloatingActionButton`) can name an
   action from a `LiveViewNative.UI.Action.Keymap` with its `action` prop.
-  Its effective `:web` hotkey then triggers the button's `on_press`,
+  Its effective hotkey then triggers the button's `on_press`,
   through the same `handle_event/3` clause as a click. See
   `docs/adr/R-061.md` and `docs/adr/R-025.md`.
 
@@ -297,8 +297,27 @@ defmodule LiveViewNative.UI.App do
   `Ctrl+S` hint. A remap or `Keymap.disable/3` changes or removes both on
   the next render. The rules:
 
-    * **Only `:web`.** HTML always uses the `:web` hotkey. There is no OS
-      detection, so a Mac browser shows and uses `Ctrl+S`, not `⌘S`.
+    * **The build target picks the platform.** HTML uses the effective
+      hotkey of `LiveViewNative.UI.Action.current_platform/0`, which is the
+      build target (`LiveViewNative.UI.Target`). Declare `Mod` once
+      (`hotkeys: %{default: "Mod+S"}`) and a macOS desktop app shows `⌘S`
+      and exposes `aria-keyshortcuts="Meta+S"`, while Linux and Windows
+      show `Ctrl+S`. On `:web` there is no OS detection, so a Mac browser
+      shows and uses `Ctrl+S`, not `⌘S`, exactly as before. A hotkey that
+      the OS or a screen reader owns on the target
+      (`LiveViewNative.UI.Action.SystemShortcuts`) is never shown or
+      accepted there. Screens and widgets never read the platform
+      (`docs/adr/R-064.md`).
+    * **Native menus show the same hotkey.** Pass the keymap to
+      `LiveViewNative.UI.Command.set_menu/1` (`keymap:`), and each menu item
+      gets the same effective hotkey as a native shortcut. After a remap,
+      send `set_menu` again with the new keymap.
+    * **Exactly once per key press.** On desktop one key press can arrive
+      both as a native menu accelerator and through `LvnHotkeys`. The
+      second event for the same action from the other path within
+      `config :live_view_native, :hotkey_dedupe_ms` (default 300) is
+      dropped, with one `Logger.debug` line naming `:duplicate_hotkey` but
+      not the hotkey or the label. Clicks are never dropped.
     * **Disabled actions.** A button widget whose action has `enabled: false`
       is rendered and decoded as `disabled: true`.
     * **One hotkey app per page.** When `c:keymap/1` returns a keymap, the
@@ -309,7 +328,8 @@ defmodule LiveViewNative.UI.App do
     * **Server check.** A hotkey message carries `"lvn_hotkey"`. It runs the
       handler only when that value equals
       `LiveViewNative.UI.Action.Hotkey.to_aria/1` of the widget's current
-      `:web` hotkey; otherwise it is rejected with `:stale_hotkey`. The
+      hotkey on that platform; otherwise it is rejected with
+      `:stale_hotkey`. The
       other checks are those of `LiveViewNative.UI.Event.decode/3`, so a
       hotkey for a disabled button is rejected with `:disabled`. A hotkey
       message for a disabled action is rejected with `:stale_hotkey`.
@@ -464,7 +484,9 @@ defmodule LiveViewNative.UI.App do
       for a key it does not handle and does not move focus, and its
       `destroyed()` removes its listener.
     * **Hotkeys (2.1.4).** With `c:keymap/1`, a `Button` bound to an action
-      shows its `:web` hotkey and exposes it as `aria-keyshortcuts`. A
+      shows its hotkey for the build target and exposes it as
+      `aria-keyshortcuts`; native menus get the same hotkey, and keys of
+      the OS and of screen readers are never used. A
       hotkey press sends the same message as a click, so it runs the same
       handler. Hotkeys can be remapped and turned off with the `Keymap`
       functions, and the change applies on the next render; a message for
@@ -545,10 +567,12 @@ defmodule LiveViewNative.UI.App do
 
   Not applicable here, or left to later items:
 
-    * Hotkeys for a Mac browser (`⌘` instead of `Ctrl`), non-US keyboard
-      layouts for digit and punctuation hotkeys, native desktop menu
-      accelerators and clashes with OS and screen reader keys: R-064.
-      Announcing a triggered action: no roadmap item covers this yet.
+    * Hotkeys for a Mac browser (`⌘` instead of `Ctrl`, `:web` has no OS
+      detection) and non-US keyboard layouts for digit and punctuation
+      hotkeys: no roadmap item covers these yet. Mobile hotkeys: R-065.
+      Checking with real screen readers that menu shortcuts are announced:
+      R-066. Announcing a triggered action: no roadmap item covers this
+      yet.
     * **Status messages (4.1.3).** A plain App renders no live region of
       its own, except while hot reload runs (see "Hot reload").
       `LiveViewNative.UI.ScreenHost` adds one that announces
@@ -576,6 +600,7 @@ defmodule LiveViewNative.UI.App do
   require Logger
 
   alias LiveViewNative.UI.{
+    Action,
     Adaptive,
     Composite,
     Display,
@@ -942,7 +967,13 @@ defmodule LiveViewNative.UI.App do
 
         case outcome do
           {:deliver, event} ->
-            {:halt, deliver_service_event(socket, origin, command.reply, event)}
+            case dedupe_hotkey(socket, menu_action(command, event), :menu) do
+              {:run, socket} ->
+                {:halt, deliver_service_event(socket, origin, command.reply, event)}
+
+              {:halt, socket} ->
+                {:halt, socket}
+            end
 
           {:drop, reason} when reason in [:disabled, :unknown_action] ->
             # Never the value or a label: only the command and the reason.
@@ -965,6 +996,27 @@ defmodule LiveViewNative.UI.App do
   end
 
   def __services_info__(_message, socket), do: {:cont, socket}
+
+  # The action of a native menu selection, for the duplicate check of
+  # `dedupe_hotkey/3`: `{:ok, id}` with the `Action.id` atom from the stored
+  # command (never an atom built from the result), or `true` for anything
+  # that is not a menu selection. A mouse selection cannot be told apart
+  # from an accelerator, so every menu selection counts.
+  defp menu_action(%{kind: :set_menu, params: %{menus: menus}}, %Event{
+         widget_type: "MenuItem",
+         widget_id: widget_id
+       }) do
+    case Enum.find(
+           Enum.flat_map(menus, & &1.items),
+           &(match?(%Action{}, &1) and
+               Atom.to_string(&1.id) == widget_id)
+         ) do
+      %Action{id: id} -> {:ok, id}
+      nil -> true
+    end
+  end
+
+  defp menu_action(_command, _event), do: true
 
   # Remembers what a result belongs to. The latest `set_menu`/`set_tray`
   # of this LiveView replaces the earlier one, and `clear_*` forgets it.
@@ -1077,14 +1129,18 @@ defmodule LiveViewNative.UI.App do
             {:error, reason} = selection
             reject(module, reason, event, params, socket)
 
-          not hotkey_ok?(params, tree, keymap, {payload, widgets}) ->
-            reject(module, :stale_hotkey, event, params, socket)
-
-          payload.widget_type == "Form" ->
-            submit_form(module, event, payload, tree, socket)
-
           true ->
-            call_handle_event(module, event, payload, socket)
+            case hotkey_ok?(params, tree, keymap, {payload, widgets}) do
+              false ->
+                reject(module, :stale_hotkey, event, params, socket)
+
+              hotkey ->
+                with {:run, socket} <- dedupe_hotkey(socket, hotkey, :web_hotkey) do
+                  if payload.widget_type == "Form",
+                    do: submit_form(module, event, payload, tree, socket),
+                    else: call_handle_event(module, event, payload, socket)
+                end
+            end
         end
 
       {:ok, _other_handler, _payload} ->
@@ -1117,10 +1173,12 @@ defmodule LiveViewNative.UI.App do
 
   defp environment_from_payload(_params), do: {:error, :payload}
 
-  # A message without `"lvn_hotkey"` is a click and always passes. A hotkey
-  # message passes only when the hotkey it claims is the current effective
-  # `:web` hotkey of the widget's action, so a message sent before a remap,
-  # or a forged one, never runs the handler.
+  # A message without `"lvn_hotkey"` is a click and always passes (`true`).
+  # A hotkey message passes (`{:ok, action_id}`) only when the hotkey it
+  # claims is the current effective hotkey of the widget's action on the
+  # current platform (`Action.current_platform/0`, docs/adr/R-064.md, D7),
+  # so a message sent before a remap, or a forged one, never runs the
+  # handler (`false`).
   defp hotkey_ok?(params, _tree, _keymap, _event) when not is_map_key(params, "lvn_hotkey"),
     do: true
 
@@ -1140,14 +1198,46 @@ defmodule LiveViewNative.UI.App do
          action when is_binary(action) <- Map.get(props, action_prop(widget, payload, widgets)),
          {:ok, id} <- HTMLRenderer.__resolve_action__(keymap, action),
          {:ok, %{enabled: true}} <- Keymap.action(keymap, id),
-         %Hotkey{} = hotkey <- Keymap.hotkey(keymap, id, :web) do
-      Hotkey.to_aria(hotkey) == claimed
+         %Hotkey{} = hotkey <- Keymap.hotkey(keymap, id, Action.current_platform()),
+         true <- Hotkey.to_aria(hotkey) == claimed do
+      {:ok, id}
     else
       _ -> false
     end
   end
 
   defp hotkey_ok?(_params, _tree, _keymap, _event), do: false
+
+  # Exactly one trigger per key press (docs/adr/R-064.md, D8). On desktop
+  # one press can arrive twice: as a native menu accelerator (`:menu`) and
+  # through the `LvnHotkeys` hook (`:web_hotkey`). The last hotkey-like
+  # event is kept as `{action_id, source, at_ms}`; an event for the same
+  # action from the other source within `:hotkey_dedupe_ms` (default 300)
+  # is dropped. Clicks (`true`) never touch the state. Returns `{:run,
+  # socket}` or `{:halt, socket}`.
+  defp dedupe_hotkey(socket, true, _source), do: {:run, socket}
+
+  defp dedupe_hotkey(socket, {:ok, id}, source) do
+    now = hotkey_now()
+    window = Application.get_env(:live_view_native, :hotkey_dedupe_ms, 300)
+
+    case socket.private[:lvn_last_hotkey] do
+      {^id, other, at} when other != source and now - at <= window ->
+        # Neither the hotkey nor the label: only the source and the reason.
+        Logger.debug("#{inspect(socket.view)} dropped a #{source} event (:duplicate_hotkey)")
+        {:halt, Phoenix.LiveView.put_private(socket, :lvn_last_hotkey, nil)}
+
+      _other ->
+        {:run, Phoenix.LiveView.put_private(socket, :lvn_last_hotkey, {id, source, now})}
+    end
+  end
+
+  defp hotkey_now do
+    {module, fun} =
+      Application.get_env(:live_view_native, :hotkey_clock, {System, :monotonic_time})
+
+    apply(module, fun, [:millisecond])
+  end
 
   # The prop of `widget` that holds the action of the decoded event. The
   # event was matched against the declared events, so no atom is created
@@ -1292,7 +1382,7 @@ defmodule LiveViewNative.UI.App do
     {filled, keymap, origins} = current_tree!(module, assigns)
     theme = theme!(module, assigns)
     {keymap, hot_reload} = hot_reload_render(module, assigns, keymap)
-    opts = [keymap: keymap, environment: environment(assigns), theme: theme]
+    opts = [keymap: keymap, environment: environment(assigns), theme: theme] ++ platform_opt()
     theme_attrs = HTMLRenderer.theme_attrs(theme)
 
     case HTMLRenderer.render(filled, opts) do
@@ -1383,6 +1473,18 @@ defmodule LiveViewNative.UI.App do
       ])
   end
 
+  # The hotkey platform of `HTMLRenderer`: the build target
+  # (docs/adr/R-064.md, D7). On `:web` the option is left out, so the call
+  # is exactly the one before R-064.
+  defp platform_opt do
+    case Action.current_platform() do
+      :web -> []
+      platform -> [platform: platform]
+    end
+  end
+
+  defp render_opts(keymap, theme), do: [keymap: keymap, theme: theme] ++ platform_opt()
+
   # One stream item: built by `list_item/3`, keyed by the stream's DOM id,
   # checked against the app's `:widgets`, rendered by `HTMLRenderer`.
   defp render_list_item(module, assigns, {keymap, theme}, info, dom_id, item) do
@@ -1399,7 +1501,7 @@ defmodule LiveViewNative.UI.App do
                {:ok, expanded, origins} <- Composite.expand_with_origins(filled, widgets) do
             expanded = %{expanded | id: dom_id}
 
-            case HTMLRenderer.render_list_item(info.list, expanded, keymap: keymap, theme: theme) do
+            case HTMLRenderer.render_list_item(info.list, expanded, render_opts(keymap, theme)) do
               {:error, errors} -> {:error, Composite.locate_errors(errors, origins)}
               ok -> ok
             end
@@ -1541,9 +1643,9 @@ defmodule LiveViewNative.UI.App do
   defp merge_action(keymap, action), do: Keymap.new(Keymap.actions(keymap) ++ [action])
 
   # `{aria_keyshortcuts, hint}` of the Hide action, or `nil` when it has no
-  # effective `:web` hotkey or is disabled.
+  # effective hotkey on the current platform or is disabled.
   defp hide_hotkey(keymap) do
-    case Keymap.describe(keymap, HotReload.hide_action().id, :web) do
+    case Keymap.describe(keymap, HotReload.hide_action().id, Action.current_platform()) do
       %{enabled: true, aria_keyshortcuts: aria, hotkey_text: text} when is_binary(aria) ->
         {aria, text}
 

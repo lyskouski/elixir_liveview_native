@@ -22,11 +22,27 @@ defmodule LiveViewNative.UI.Action.Hotkey do
   | `:alt` | `Alt`, `Option`, `Opt` |
   | `:shift` | `Shift` |
   | `:meta` | `Cmd`, `Command`, `Meta`, `Super`, `Win` |
+  | `:primary` | `Mod`, `CmdOrCtrl`, `Primary` |
 
   `:meta` is the Command key on macOS and iOS, and the Windows or Super key
   everywhere else. Modifiers are always stored without duplicates in the order
-  `[:ctrl, :alt, :shift, :meta]`, so two hotkeys are equal exactly when their
-  structs are equal.
+  `[:primary, :ctrl, :alt, :shift, :meta]`, so two hotkeys are equal exactly
+  when their structs are equal.
+
+  ## The platform-neutral `Mod` modifier
+
+  `:primary` (`Mod`, `CmdOrCtrl`, `Primary`) is the "primary shortcut
+  modifier": Command (`:meta`) on `:macos` and `:ios`, Ctrl (`:ctrl`) on
+  `:web`, `:windows`, `:linux` and `:android`. It is stored as written and
+  turned into the concrete key by `resolve/2`, so one declaration such as
+  `"Mod+S"` gives `⌘S` on macOS and `Ctrl+S` elsewhere
+  (`docs/adr/R-064.md`, D1). Explicit `Ctrl` and `Cmd` keep their meaning.
+
+  A hotkey with `:primary` is *unresolved* (`resolved?/1`). `to_string/2`
+  resolves it for its platform, so it never prints `Mod`; `to_aria/1`
+  has no platform and raises for it. `Mod+Ctrl+S` parses, because it is
+  valid on macOS, but `resolve/2` refuses it on the other platforms with
+  `:duplicate_modifier`.
 
   Keys (see `keys/0`): the letters `A`-`Z` (stored upper case), the digits
   `0`-`9`, `F1`-`F24`, `Enter`, `Escape`, `Tab`, `Space`, `Backspace`,
@@ -94,10 +110,16 @@ defmodule LiveViewNative.UI.Action.Hotkey do
   @type modifier :: :ctrl | :alt | :shift | :meta
 
   @typedoc """
-  A validated hotkey. `modifiers` has no duplicates and is in the order
-  `[:ctrl, :alt, :shift, :meta]`; `key` is a name from `keys/0`.
+  A modifier as stored: a concrete `t:modifier/0`, or `:primary` (`Mod`),
+  which `resolve/2` turns into `:meta` or `:ctrl`.
   """
-  @type t :: %__MODULE__{modifiers: [modifier()], key: String.t()}
+  @type stored_modifier :: :primary | modifier()
+
+  @typedoc """
+  A validated hotkey. `modifiers` has no duplicates and is in the order
+  `[:primary, :ctrl, :alt, :shift, :meta]`; `key` is a name from `keys/0`.
+  """
+  @type t :: %__MODULE__{modifiers: [stored_modifier()], key: String.t()}
 
   @typedoc "Why a hotkey could not be parsed."
   @type reason ::
@@ -119,8 +141,12 @@ defmodule LiveViewNative.UI.Action.Hotkey do
   @type platform :: :web | :windows | :linux | :macos | :ios | :android
 
   @modifiers [:ctrl, :alt, :shift, :meta]
+  @stored_modifiers [:primary | @modifiers]
 
   @modifier_aliases %{
+    "mod" => :primary,
+    "cmdorctrl" => :primary,
+    "primary" => :primary,
     "ctrl" => :ctrl,
     "control" => :ctrl,
     "alt" => :alt,
@@ -186,16 +212,28 @@ defmodule LiveViewNative.UI.Action.Hotkey do
               "Delete, Insert, Home, End, PageUp, PageDown, ArrowUp, ArrowDown, ArrowLeft, " <>
               "ArrowRight, or one of ` - = [ ] \\ ; ' , . /"
 
-  @modifier_help "Ctrl (Control), Alt (Option, Opt), Shift, or Cmd (Command, Meta, Super, Win)"
+  @modifier_help "Ctrl (Control), Alt (Option, Opt), Shift, Cmd (Command, Meta, Super, Win), " <>
+                   "or Mod (CmdOrCtrl, Primary)"
 
   @doc """
-  Returns the modifiers in their canonical order.
+  Returns the concrete modifiers in their canonical order. `:primary` is not
+  among them, because it is not a key; see `stored_modifiers/0`.
 
       iex> LiveViewNative.UI.Action.Hotkey.modifiers()
       [:ctrl, :alt, :shift, :meta]
   """
   @spec modifiers() :: [modifier()]
   def modifiers, do: @modifiers
+
+  @doc """
+  Returns every modifier a hotkey can store, in the canonical order, with
+  the platform-neutral `:primary` first.
+
+      iex> LiveViewNative.UI.Action.Hotkey.stored_modifiers()
+      [:primary, :ctrl, :alt, :shift, :meta]
+  """
+  @spec stored_modifiers() :: [stored_modifier()]
+  def stored_modifiers, do: @stored_modifiers
 
   @doc """
   Returns every key name `parse/1` accepts, in the canonical spelling stored in
@@ -248,35 +286,122 @@ defmodule LiveViewNative.UI.Action.Hotkey do
   A string goes through `parse/1`. A struct is checked the same way, so a
   hand-built struct with an unknown key, a duplicate modifier or a reserved
   combination is rejected, and one with modifiers out of order or a lower-case
-  letter is returned in canonical form. Anything else is `:not_a_string`.
-  Never raises.
+  letter is returned in canonical form. A struct may hold the unresolved
+  `:primary` modifier. Anything else is `:not_a_string`. Never raises.
   """
   @spec cast(term()) :: {:ok, t()} | {:error, error()}
   def cast(%__MODULE__{modifiers: modifiers, key: key} = hotkey) do
     cond do
-      not (proper_list?(modifiers) and Enum.all?(modifiers, &(&1 in @modifiers))) ->
+      not (proper_list?(modifiers) and Enum.all?(modifiers, &(&1 in @stored_modifiers))) ->
         error(
           :unknown_modifier,
           hotkey,
-          "modifiers must be a list of #{inspect(@modifiers)}, got #{inspect(modifiers)}"
+          "modifiers must be a list of #{inspect(@stored_modifiers)}, got #{inspect(modifiers)}"
         )
 
       # The key must be one key name, not a whole combination such as "Ctrl+S"
-      # or a name padded with spaces, which parse/1 would otherwise accept
-      # through to_aria/1.
+      # or a name padded with spaces.
       not (is_binary(key) and String.valid?(key) and
                Map.has_key?(@key_lookup, String.downcase(key))) ->
         error(:unknown_key, hotkey, "key must be #{@key_help}, got #{inspect(key)}")
 
+      length(modifiers) != length(Enum.uniq(modifiers)) ->
+        error(
+          :duplicate_modifier,
+          hotkey,
+          "modifiers name the same modifier twice, write each modifier once such as \"Ctrl+S\""
+        )
+
       true ->
-        case parse(to_aria(hotkey)) do
-          {:ok, parsed} -> {:ok, parsed}
-          {:error, error} -> {:error, %{error | input: hotkey}}
+        canonical = %__MODULE__{
+          modifiers: sort_modifiers(modifiers),
+          key: Map.fetch!(@key_lookup, String.downcase(key))
+        }
+
+        if {canonical.modifiers, canonical.key} in @reserved do
+          error(
+            :reserved_key,
+            hotkey,
+            "#{canonical.key} moves focus or activates the focused control and cannot be " <>
+              "a hotkey; add a modifier such as \"Ctrl+#{canonical.key}\""
+          )
+        else
+          {:ok, canonical}
         end
     end
   end
 
   def cast(input), do: parse(input)
+
+  @doc """
+  Returns `true` when the hotkey holds no `:primary` (`Mod`) modifier, so it
+  can be given to `to_aria/1` and compared with a pressed key.
+
+      iex> alias LiveViewNative.UI.Action.Hotkey
+      iex> Hotkey.resolved?(Hotkey.parse!("Ctrl+S"))
+      true
+      iex> Hotkey.resolved?(Hotkey.parse!("Mod+S"))
+      false
+  """
+  @spec resolved?(t()) :: boolean()
+  def resolved?(%__MODULE__{modifiers: modifiers}), do: :primary not in modifiers
+
+  @doc """
+  Turns the `:primary` (`Mod`) modifier into the concrete modifier of
+  `platform`: `:meta` (Command) on `:macos` and `:ios`, `:ctrl` on `:web`,
+  `:windows`, `:linux` and `:android`. A hotkey without `:primary` is
+  returned unchanged.
+
+  Returns `{:error, %{reason: :duplicate_modifier, ...}}` when the concrete
+  modifier is already present, as in `Mod+Ctrl+S` on `:linux`. Raises
+  `ArgumentError` for an unknown platform, like `to_string/2`.
+
+      iex> alias LiveViewNative.UI.Action.Hotkey
+      iex> Hotkey.parse!("Mod+Shift+Z") |> Hotkey.resolve(:macos)
+      {:ok, %Hotkey{modifiers: [:shift, :meta], key: "Z"}}
+      iex> Hotkey.parse!("Mod+S") |> Hotkey.resolve(:windows)
+      {:ok, %Hotkey{modifiers: [:ctrl], key: "S"}}
+  """
+  @spec resolve(t(), platform()) :: {:ok, t()} | {:error, error()}
+  def resolve(%__MODULE__{modifiers: modifiers} = hotkey, platform)
+      when platform in @apple_platforms or platform in @other_platforms do
+    if :primary in modifiers do
+      concrete = if platform in @apple_platforms, do: :meta, else: :ctrl
+
+      if concrete in modifiers do
+        error(
+          :duplicate_modifier,
+          hotkey,
+          "Mod is #{concrete_name(concrete)} on #{inspect(platform)}, so this hotkey names " <>
+            "#{concrete_name(concrete)} twice there; drop one of them or give " <>
+            "#{inspect(platform)} its own hotkey"
+        )
+      else
+        {:ok,
+         %{hotkey | modifiers: sort_modifiers([concrete | List.delete(modifiers, :primary)])}}
+      end
+    else
+      {:ok, hotkey}
+    end
+  end
+
+  def resolve(%__MODULE__{}, platform) do
+    raise ArgumentError,
+          "unknown platform #{inspect(platform)}, use one of " <>
+            inspect(@other_platforms ++ @apple_platforms)
+  end
+
+  @doc """
+  Like `resolve/2`, but returns the hotkey or raises `ArgumentError` with the
+  error message.
+  """
+  @spec resolve!(t(), platform()) :: t()
+  def resolve!(%__MODULE__{} = hotkey, platform) do
+    case resolve(hotkey, platform) do
+      {:ok, resolved} -> resolved
+      {:error, %{message: message}} -> raise ArgumentError, message
+    end
+  end
 
   @doc """
   Returns `true` when the hotkey is a WCAG 2.1.4 "character key shortcut":
@@ -302,16 +427,26 @@ defmodule LiveViewNative.UI.Action.Hotkey do
   `Ctrl+Alt+Shift+Meta`, where `:meta` shows as `"Win"` on `:windows`,
   `"Super"` on `:linux` and `"Meta"` on `:web` and `:android`.
 
-  Raises `ArgumentError` for any other platform, because a hotkey has no
-  platform-free text.
+  A `Mod` hotkey is resolved for `platform` first (`resolve/2`), so the
+  text never contains `Mod`. Raises `ArgumentError` for any other platform,
+  because a hotkey has no platform-free text, and when the hotkey cannot be
+  resolved there (`Mod+Ctrl+S` on `:linux`).
 
       iex> alias LiveViewNative.UI.Action.Hotkey
       iex> Hotkey.parse!("Ctrl+Shift+Z") |> Hotkey.to_string(:windows)
       "Ctrl+Shift+Z"
       iex> Hotkey.parse!("Win+E") |> Hotkey.to_string(:linux)
       "Super+E"
+      iex> Hotkey.parse!("Mod+S") |> Hotkey.to_string(:macos)
+      "⌘S"
   """
   @spec to_string(t(), platform()) :: String.t()
+  def to_string(%__MODULE__{modifiers: modifiers} = hotkey, platform)
+      when (platform in @apple_platforms or platform in @other_platforms) and
+             is_list(modifiers) and modifiers != [] and hd(modifiers) == :primary do
+    hotkey |> resolve!(platform) |> __MODULE__.to_string(platform)
+  end
+
   def to_string(%__MODULE__{modifiers: modifiers, key: key}, platform)
       when platform in @apple_platforms do
     Enum.map_join(sort_modifiers(modifiers), "", &Map.fetch!(@apple_modifier_symbols, &1)) <>
@@ -340,12 +475,21 @@ defmodule LiveViewNative.UI.Action.Hotkey do
   so the result matches the ticket's `"Meta+Shift+Z"` acceptance example.
   `parse/1` accepts every result and gives back an equal hotkey.
 
+  The value depends on the platform for a `Mod` hotkey, so an unresolved
+  hotkey raises `ArgumentError`: resolve it with `resolve/2` first.
+
       iex> alias LiveViewNative.UI.Action.Hotkey
       iex> Hotkey.parse!("Cmd+Shift+Z") |> Hotkey.to_aria()
       "Meta+Shift+Z"
   """
   @spec to_aria(t()) :: String.t()
   def to_aria(%__MODULE__{modifiers: modifiers, key: key}) do
+    if is_list(modifiers) and :primary in modifiers do
+      raise ArgumentError,
+            "#{inspect(key)} with Mod has no aria-keyshortcuts value until it is resolved; " <>
+              "resolve the hotkey for a platform first with Hotkey.resolve/2"
+    end
+
     names =
       modifiers
       |> Enum.sort_by(fn mod -> Enum.find_index(@aria_modifier_order, &(&1 == mod)) end)
@@ -455,8 +599,11 @@ defmodule LiveViewNative.UI.Action.Hotkey do
   defp trim_plus(input), do: input |> String.trim() |> String.trim_trailing("+")
 
   defp sort_modifiers(modifiers) do
-    Enum.sort_by(modifiers, fn mod -> Enum.find_index(@modifiers, &(&1 == mod)) end)
+    Enum.sort_by(modifiers, fn mod -> Enum.find_index(@stored_modifiers, &(&1 == mod)) end)
   end
+
+  defp concrete_name(:meta), do: "Cmd"
+  defp concrete_name(:ctrl), do: "Ctrl"
 
   defp plain_modifier(:ctrl, _platform), do: "Ctrl"
   defp plain_modifier(:alt, _platform), do: "Alt"

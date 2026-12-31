@@ -320,16 +320,21 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       (WCAG 4.1.2), so it is rejected with `:blank_label`.
     * **Hotkeys.** `render/2` takes the option `keymap:`, a
       `LiveViewNative.UI.Action.Keymap` or `nil`. A `Button` whose `action`
-      names an action in it, and whose effective `:web` hotkey is on, gets
-      `aria-keyshortcuts` and, right after the label with no space between
-      them, `<kbd class="lvn-hotkey" aria-hidden="true">hint</kbd>`. Both
-      values come only from `LiveViewNative.UI.Action.Keymap.describe/3`
-      with `:web` (`aria_keyshortcuts` and `hotkey_text`), so they never
-      disagree. When the hotkey is turned off neither is emitted, and the
-      button is the same as one without `action`. A disabled button keeps
-      both and still gets no `phx-*` attribute. HTML always uses the `:web`
-      hotkey: there is no OS detection, so a Mac browser shows and uses
-      `Ctrl+S`, not `⌘S`. A `Button` with `action` is rejected with
+      names an action in it, and whose effective hotkey on the render
+      platform is on, gets `aria-keyshortcuts` and, right after the label
+      with no space between them,
+      `<kbd class="lvn-hotkey" aria-hidden="true">hint</kbd>`. Both values
+      come only from `LiveViewNative.UI.Action.Keymap.describe/3` with that
+      platform (`aria_keyshortcuts` and `hotkey_text`), so they never
+      disagree. When the hotkey is turned off, or the OS or a screen reader
+      owns it on that platform, neither is emitted, and the button is the
+      same as one without `action`. A disabled button keeps both and still
+      gets no `phx-*` attribute. The render platform is the option
+      `platform:` (one of `LiveViewNative.UI.Action.platforms/0`, default
+      `:web`); `LiveViewNative.UI.App` passes the build target, so a macOS
+      desktop app shows `⌘S` and exposes `Meta+S` for a `Mod+S` hotkey
+      (`docs/adr/R-064.md`). On `:web` there is no OS detection, so a Mac
+      browser shows and uses `Ctrl+S`, not `⌘S`. A `Button` with `action` is rejected with
       `:unknown_action` when the keymap is `nil` or has no such action,
       with `:action_without_on_press` when `on_press` is not bound, and
       with `:duplicate_action` when an earlier widget in pre-order names
@@ -627,7 +632,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       (2.4.7). `Wrap` alignment only distributes space. See
       `docs/adr/R-021.md`.
     * **Hotkeys (2.1.4, 4.1.2).** With a keymap, a `Button` bound to an
-      action exposes its effective `:web` hotkey as `aria-keyshortcuts` and
+      action exposes its effective hotkey for the render platform (`:web`
+      unless `platform:` is given) as `aria-keyshortcuts` and
       shows it in a `<kbd class="lvn-hotkey" aria-hidden="true">` hint. The
       hint is hidden from screen readers, so the accessible name is still
       exactly the `label` (2.5.3), and the shortcut is announced once,
@@ -696,8 +702,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   Not applicable here, or left to later items:
 
-    * Hotkeys on platforms other than `:web`, and avoiding OS and screen
-      reader shortcuts: R-064 and R-065. Conflict checks:
+    * Mobile hotkey semantics: R-065. Desktop platforms and the OS and
+      screen reader shortcuts that are never used are R-064 (`platform:`
+      and `LiveViewNative.UI.Action.SystemShortcuts`). Conflict checks:
       `LiveViewNative.UI.Test.assert_accessible/1`.
     * **Status messages (4.1.3).** The only live region this module emits
       is the `role="status"` region of a
@@ -756,19 +763,25 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   alias LiveViewNative.UI.Widgets.AnimatedOpacity
   alias LiveViewNative.UI.Transition.{FadeTransition, SlideTransition, SwapTransition}
 
-  defstruct tree: nil, html: "", keymap: nil, environment: %Environment{}, theme: nil
+  defstruct tree: nil,
+            html: "",
+            keymap: nil,
+            environment: %Environment{},
+            theme: nil,
+            platform: :web
 
   @typedoc """
   The renderer state: the tree as given or patched, its HTML, and the
-  keymap, environment and theme it was rendered with, which `apply_ops/2`
-  reuses.
+  keymap, environment, theme and hotkey platform it was rendered with,
+  which `apply_ops/2` reuses.
   """
   @type t :: %__MODULE__{
           tree: Widget.t(),
           html: String.t(),
           keymap: Keymap.t() | nil,
           environment: Environment.t(),
-          theme: Theme.t() | nil
+          theme: Theme.t() | nil,
+          platform: LiveViewNative.UI.Action.platform()
         }
 
   @typedoc """
@@ -1373,7 +1386,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   `opts` is `[]` or `[keymap: keymap]`, where `keymap` is a
   `LiveViewNative.UI.Action.Keymap` or `nil`. `[]` and `[keymap: nil]` give
-  the same output. The keymap supplies the effective `:web` hotkey of every
+  the same output. `platform:` (default `:web`) picks the platform whose
+  effective hotkeys are shown (`docs/adr/R-064.md`); without it the output
+  is the same as before. The keymap supplies the effective hotkey of every
   button widget (`Button`, `ElevatedButton`, `TextButton`,
   `OutlinedButton`, `IconButton`, `FloatingActionButton`) that sets
   `action` (see "Hotkeys" in the module documentation). Below, `Button`
@@ -1546,24 +1561,28 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   a value that is not a keyword list, a `keymap` that is neither `nil`
   nor a `%LiveViewNative.UI.Action.Keymap{}`, an `environment` that is
   not a valid `%LiveViewNative.UI.Environment{}`, or a `theme` that is not
-  a valid `%LiveViewNative.UI.Theme{}`.
+  a valid `%LiveViewNative.UI.Theme{}`, or a `platform` that is not in
+  `LiveViewNative.UI.Action.platforms/0`.
   """
   @impl LiveViewNative.UI.Renderer
   @spec render(Widget.t(), keyword()) :: {:ok, t()} | {:error, [render_error(), ...]}
   def render(tree, opts) do
-    {keymap, environment, theme} = check_opts!(opts)
+    {keymap, environment, theme, platform} = check_opts!(opts)
 
     with {:ok, filled} <- validate(tree, keymap, theme),
          {:ok, resolved} <- Adaptive.resolve(filled, environment),
          :ok <- check_panels(resolved),
          :ok <- check_overlays(resolved) do
+      html = to_html(resolve_items(resolved), render_keymap(keymap, platform), environment, theme)
+
       {:ok,
        %__MODULE__{
          tree: tree,
-         html: to_html(resolve_items(resolved), keymap, environment, theme),
+         html: html,
          keymap: keymap,
          environment: environment,
-         theme: theme
+         theme: theme,
+         platform: platform
        }}
     end
   end
@@ -1631,7 +1650,8 @@ defmodule LiveViewNative.UI.HTMLRenderer do
            {:ok, resolved} <- Adaptive.resolve(filled, environment),
            :ok <- check_panels(resolved),
            :ok <- check_overlays(resolved) do
-        html = to_html(resolve_items(resolved), keymap, environment, theme)
+        render_keymap = render_keymap(keymap, state.platform || :web)
+        html = to_html(resolve_items(resolved), render_keymap, environment, theme)
         {:ok, %{state | tree: new_tree, html: html}}
       else
         {:error, errors} -> {:error, invalid_tree(errors)}
@@ -1685,14 +1705,19 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   @spec render_list_item(Widget.t(), Widget.t() | term(), keyword()) ::
           {:ok, iodata()} | {:error, [render_error(), ...]}
   def render_list_item(%Widget{type: "ListView"} = list, item, opts) do
-    {keymap, _environment, theme} = check_opts!(opts, "render_list_item/3")
+    {keymap, _environment, theme, platform} = check_opts!(opts, "render_list_item/3")
     ctx = %{@root_ctx | parent: "ListView", list_item?: true, stream_item?: true, theme: theme}
     ctx = %{ctx | select_item?: is_map(list.events) and is_map_key(list.events, :on_select)}
 
     with {:ok, filled} <- WidgetDef.validate_tree(item, Widgets.core()),
          {:ok, filled} <- check(filled, keymap, ctx) do
       marked = mark_themes(filled, theme)
-      {:ok, list |> item_content(marked, keymap) |> segments() |> Enum.map(&segment_html/1)}
+
+      {:ok,
+       list
+       |> item_content(marked, render_keymap(keymap, platform))
+       |> segments()
+       |> Enum.map(&segment_html/1)}
     end
   end
 
@@ -1722,7 +1747,7 @@ defmodule LiveViewNative.UI.HTMLRenderer do
       |> mark_forms()
       |> mark_themes(theme)
       |> mark_navigation()
-      |> render_node(keymap)
+      |> render_node(render_keymap(keymap, state.platform || :web))
       |> segments()
     else
       [html]
@@ -1897,24 +1922,38 @@ defmodule LiveViewNative.UI.HTMLRenderer do
 
   # Options and validation
 
-  # Returns `{keymap, environment, theme}`. `[]` and `[keymap: nil]` are the
-  # same. Each of `:keymap`, `:environment` and `:theme` may appear once, in
-  # any order.
+  # Returns `{keymap, environment, theme, platform}`. `[]` and `[keymap: nil]`
+  # are the same. Each of `:keymap`, `:environment`, `:theme` and `:platform`
+  # may appear once, in any order.
   defp check_opts!(opts, fun \\ "render/2") do
     keys = if is_list(opts) and Keyword.keyword?(opts), do: Keyword.keys(opts), else: nil
 
     with [_ | _] = keys <- keys || [:invalid],
-         [] <- keys -- [:keymap, :environment, :theme],
+         [] <- keys -- [:keymap, :environment, :theme, :platform],
          true <- length(Enum.uniq(keys)) == length(keys),
          {:ok, keymap} <- check_keymap(Keyword.get(opts, :keymap)),
          {:ok, environment} <- check_environment(Keyword.get(opts, :environment)),
-         {:ok, theme} <- check_theme(Keyword.get(opts, :theme)) do
-      {keymap, environment, theme}
+         {:ok, theme} <- check_theme(Keyword.get(opts, :theme)),
+         {:ok, platform} <- check_platform(Keyword.get(opts, :platform)) do
+      {keymap, environment, theme, platform}
     else
-      [] when opts == [] -> {nil, Environment.default(), Theme.default()}
+      [] when opts == [] -> {nil, Environment.default(), Theme.default(), :web}
       _invalid -> raise_opts!(opts, fun)
     end
   end
+
+  defp check_platform(nil), do: {:ok, :web}
+
+  defp check_platform(platform) do
+    if platform in LiveViewNative.UI.Action.platforms(), do: {:ok, platform}, else: :error
+  end
+
+  # The keymap the render functions carry: the keymap itself on `:web`, so
+  # the output without `platform:` is unchanged, and otherwise
+  # `{:on_platform, keymap, platform}` for `hotkey_attrs/2`.
+  defp render_keymap(nil, _platform), do: nil
+  defp render_keymap(keymap, :web), do: keymap
+  defp render_keymap(keymap, platform), do: {:on_platform, keymap, platform}
 
   # A struct built by hand that `Theme.validate/1` rejects is as wrong as
   # any other value (docs/adr/R-029.md, D3).
@@ -1946,10 +1985,11 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   defp raise_opts!(opts, fun) do
     raise ArgumentError,
           "#{inspect(__MODULE__)}.#{fun} takes no options other than :keymap and " <>
-            ":environment and :theme, expected a keyword list with at most one keymap: " <>
-            "%LiveViewNative.UI.Action.Keymap{} | nil, at most one environment: " <>
-            "%LiveViewNative.UI.Environment{} and at most one theme: a valid " <>
-            "%LiveViewNative.UI.Theme{}, got: #{inspect(opts)}"
+            ":environment and :theme and :platform, expected a keyword list with at most " <>
+            "one keymap: %LiveViewNative.UI.Action.Keymap{} | nil, at most one environment: " <>
+            "%LiveViewNative.UI.Environment{}, at most one theme: a valid " <>
+            "%LiveViewNative.UI.Theme{} and at most one platform: one of " <>
+            "#{inspect(LiveViewNative.UI.Action.platforms())}, got: #{inspect(opts)}"
   end
 
   defp validate(tree, keymap, theme) do
@@ -5552,14 +5592,22 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   end
 
   # `{aria_keyshortcuts, hint_iodata}` for a button widget's `action`, or
-  # `{nil, []}` when there is no effective `:web` hotkey. Both values come
+  # `{nil, []}` when there is no effective hotkey on the platform. Both values come
   # from the one `Keymap.describe/3` result, so they never disagree. The
   # hint follows the label with no whitespace; CSS adds the gap, so the
   # accessible name gets no trailing space.
-  defp hotkey_attrs(keymap, action) do
+  # The keymap is `{:on_platform, keymap, platform}` when `render/2` got a
+  # `platform:` other than `:web` (docs/adr/R-064.md, D7), so the platform
+  # reaches here without a new argument on every render function.
+  defp hotkey_attrs({:on_platform, keymap, platform}, action),
+    do: hotkey_attrs(keymap, action, platform)
+
+  defp hotkey_attrs(keymap, action), do: hotkey_attrs(keymap, action, :web)
+
+  defp hotkey_attrs(keymap, action, platform) do
     with {:ok, id} <- __resolve_action__(keymap, action),
          %{aria_keyshortcuts: aria, hotkey_text: text} when is_binary(aria) <-
-           Keymap.describe(keymap, id, :web) do
+           Keymap.describe(keymap, id, platform) do
       {aria, [~s(<kbd class="lvn-hotkey" aria-hidden="true">), escape(text), "</kbd>"]}
     else
       _no_hotkey -> {nil, []}
@@ -5711,6 +5759,15 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # `{aria_keyshortcuts, hint}` of a `Form`'s `action`. Unlike a button, a
   # form has no disabled state to show, so a disabled action shows no
   # hotkey (docs/adr/R-028.md, D3).
+  defp form_hotkey_attrs({:on_platform, keymap, platform}, action) do
+    with {:ok, id} <- __resolve_action__(keymap, action),
+         {:ok, %{enabled: true}} <- Keymap.action(keymap, id) do
+      hotkey_attrs(keymap, action, platform)
+    else
+      _disabled_or_unknown -> {nil, []}
+    end
+  end
+
   defp form_hotkey_attrs(keymap, action) do
     with {:ok, id} <- __resolve_action__(keymap, action),
          {:ok, %{enabled: true}} <- Keymap.action(keymap, id) do

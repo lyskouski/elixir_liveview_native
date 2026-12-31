@@ -25,3 +25,7 @@ live_view_native-*.tar
 .DS_Store
 
 tmp/
+
+# Logs and screenshots of ci/platform/<platform>/*.sh; CI uploads them as
+# workflow artifacts.
+/ci/output/

@@ -676,4 +676,60 @@ defmodule LiveViewNative.UI.TestTest do
       end
     end
   end
+
+  # R-064 (docs/adr/R-064.md, D9): keys of the OS and of screen readers.
+  describe "assert_accessible/1 and system shortcuts (2.1.4)" do
+    alias LiveViewNative.UI.Action
+    alias LiveViewNative.UI.Action.Keymap
+    alias LiveViewNativeTest.UI.HotkeyMenu
+
+    defp remap!(view, id, hotkey) do
+      send(view.pid, {:remap, id, :all, hotkey, self()})
+      assert_receive {:remapped, {:ok, _keymap}}
+    end
+
+    test "fails with :system_shortcut for a reserved hotkey and passes once it is remapped",
+         %{conn: conn} do
+      {:ok, view, _html} = live_isolated(conn, HotkeyMenu.AppLive)
+
+      problems = UITest.accessibility_problems(view)
+
+      assert Enum.map(problems, &{&1.reason, &1.wcag}) ==
+               List.duplicate({:system_shortcut, ["2.1.4"]}, 3)
+
+      [windows, linux, macos] = Enum.map(problems, & &1.message)
+      assert windows =~ ":windows hotkey Alt+F4 of :close_window belongs to the operating system"
+      assert linux =~ ":linux hotkey Alt+F4 of :close_window"
+      assert macos =~ ":macos hotkey Control+Alt+A of :voiceover belongs to the screen reader"
+      assert macos =~ "(WCAG 2.1.4)"
+      assert Enum.all?(problems, &(&1.path == nil and &1.id == nil and &1.type == nil))
+
+      error = assert_raise ExUnit.AssertionError, fn -> assert_accessible(view) end
+      assert error.message =~ ":system_shortcut"
+
+      remap!(view, :voiceover, "Mod+Shift+A")
+      remap!(view, :close_window, "Mod+Shift+W")
+
+      assert UITest.accessibility_problems(view) == []
+      assert assert_accessible(view) === view
+    end
+
+    test "a renderer state with such a keymap gets the same problem" do
+      {:ok, state} =
+        TestRenderer.render(Widget.new("Text", [id: "t"], ["Doc"]), defs: Widgets.core())
+
+      {:ok, keymap} =
+        Keymap.new([
+          Action.new!(id: :speak, label: "Speak", hotkeys: %{default: "Ctrl+Option+A"})
+        ])
+
+      assert [%{reason: :system_shortcut, message: message}] =
+               UITest.accessibility_problems(state, keymap: keymap)
+
+      assert message =~ ":macos"
+
+      {:ok, fixed} = Keymap.remap(keymap, :speak, :macos, "Mod+Shift+A")
+      assert UITest.accessibility_problems(state, keymap: fixed) == []
+    end
+  end
 end

@@ -56,6 +56,39 @@ defmodule LiveViewNativeTest.DesktopLayouts do
   end
 end
 
+defmodule LiveViewNativeTest.DesktopHotkeyLayouts do
+  # R-064 (docs/adr/R-064.md, D10): the root layout of the hotkey e2e page.
+  # Like DesktopLayouts, plus the UI hooks of live_view_native_ui.js, so the
+  # LvnHotkeys hook handles key presses in the real WebView.
+  use Phoenix.Component
+
+  def root(assigns) do
+    ~H"""
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="utf-8" />
+        <meta name="csrf-token" content={Phoenix.Controller.get_csrf_token()} />
+        <link rel="stylesheet" href="/live_view_native_ui.css" />
+        <script src="/phoenix.min.js">
+        </script>
+        <script src="/phoenix_live_view.min.js">
+        </script>
+        <script type="module">
+          import * as Lvn from "/live_view_native_ui.js";
+          const csrf = document.querySelector("meta[name='csrf-token']").getAttribute("content");
+          const hooks = {LvnHotkeys: Lvn.LvnHotkeys, LvnEnvironment: Lvn.LvnEnvironment};
+          new LiveView.LiveSocket("/live", Phoenix.Socket, {params: {_csrf_token: csrf}, hooks}).connect();
+        </script>
+      </head>
+      <body>
+        {@inner_content}
+      </body>
+    </html>
+    """
+  end
+end
+
 defmodule LiveViewNativeTest.DesktopRouter do
   use Phoenix.Router
   import Phoenix.LiveView.Router
@@ -68,9 +101,20 @@ defmodule LiveViewNativeTest.DesktopRouter do
     plug(:report_cookies)
   end
 
+  pipeline :hotkeys do
+    plug(:fetch_session)
+    plug(:protect_from_forgery)
+    plug(:put_root_layout, html: {LiveViewNativeTest.DesktopHotkeyLayouts, :root})
+  end
+
   scope "/" do
     pipe_through(:browser)
     live("/desk", LiveViewNativeTest.DesktopLive)
+  end
+
+  scope "/" do
+    pipe_through(:hotkeys)
+    live("/hotkeys", LiveViewNativeTest.UI.HotkeyMenu.AppLive)
   end
 
   # Tells the test process which cookies reached app code.
@@ -101,7 +145,7 @@ defmodule LiveViewNativeTest.DesktopEndpoint do
     at: "/",
     from: :live_view_native,
     gzip: false,
-    only: ~w(live_view_native_ui.css)
+    only: ~w(live_view_native_ui.css live_view_native_ui.js)
   )
 
   # The LiveView client for the root layout (LiveViewNativeTest.DesktopLayouts).

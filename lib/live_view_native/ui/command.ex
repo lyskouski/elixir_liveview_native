@@ -42,7 +42,7 @@ defmodule LiveViewNative.UI.Command do
   | `open_file/1` | **`id`**, **`reply`**, **`title`**, `filters`, `multiple` | `filters: []`, `multiple: false` |
   | `save_file/1` | **`id`**, **`reply`**, **`title`**, `suggested_name`, `filters` | `suggested_name: nil`, `filters: []` |
   | `notify/1` | **`id`**, **`title`**, `body`, `reply` | `body: nil`, `reply: nil` |
-  | `set_menu/1` | **`reply`**, **`menus`**, `id` | `id: "menu"` |
+  | `set_menu/1` | **`reply`**, **`menus`**, `keymap`, `id` | `keymap: nil`, `id: "menu"` |
   | `clear_menu/1` | `reply`, `id` | `reply: nil`, `id: "menu"` |
   | `set_tray/1` | **`reply`**, **`icon`**, **`tooltip`**, **`items`**, `id` | `id: "tray"` |
   | `clear_tray/1` | `reply`, `id` | `reply: nil`, `id: "tray"` |
@@ -62,6 +62,9 @@ defmodule LiveViewNative.UI.Command do
       once across all menus.
     * `icon` is a path to an existing file: absolute, or relative to the
       app's `priv/static`. It is checked when the command is built.
+    * `keymap` is a `LiveViewNative.UI.Action.Keymap` or `nil`
+      (`:invalid_keymap`). With a keymap, every menu action must be in it
+      (`:not_in_keymap`, field `{:menus, index}`).
 
   Errors are `%{field: field, reason: reason, message: message}`. `field`
   is an atom, or `{:filters | :menus | :items, index}` for an entry of a
@@ -93,11 +96,21 @@ defmodule LiveViewNative.UI.Command do
     * **Contrast (1.4.11).** Use a tray icon with at least 3:1 contrast
       against both light and dark panels. The framework sets no colors or
       fonts on native menus, dialogs, tray icons or notifications.
-    * **No hotkeys (2.1.4).** Commands add no keyboard shortcut. Native menu
-      accelerators belong to R-064.
+    * **Menu shortcuts (2.1.1, 2.1.4, 4.1.2).** `set_menu/1` with `keymap:`
+      gives each menu item its action's effective hotkey on the running
+      platform as a native shortcut, which the platform shows next to the
+      label and exposes to screen readers apart from the name. The hotkey
+      is the one the `<kbd>` hint and `aria-keyshortcuts` of a `Button`
+      with the same action show. A hotkey that is turned off, reserved by
+      the OS or a screen reader, or a single character gets no native
+      shortcut, because a native accelerator would fire while the user
+      types in the page. Tray items never get one. Menus do not follow the
+      keymap by themselves: send `set_menu` again after a change
+      (`docs/adr/R-064.md`).
   """
 
   alias LiveViewNative.UI.Action
+  alias LiveViewNative.UI.Action.Keymap
 
   defstruct [:kind, :id, :reply, params: %{}]
 
@@ -179,6 +192,22 @@ defmodule LiveViewNative.UI.Command do
   @doc """
   Sets the window's menu bar. Selections reach the `reply` handler as
   `:on_select` events whose `widget_id` is the action id as a string.
+
+  With `keymap:` (a `LiveViewNative.UI.Action.Keymap`), each menu item
+  shows its action's effective hotkey on the running platform as a native
+  shortcut. Every menu action must then be in the keymap (`:not_in_keymap`),
+  so each shortcut can be remapped and turned off (WCAG 2.1.4). The label
+  and enabled state still come from the actions in `menus`. After
+  `Keymap.remap/4`, `disable/3` or `set_enabled/3`, send `set_menu` again
+  with the new keymap and actions. The command never reads the platform.
+
+      iex> alias LiveViewNative.UI.{Action, Command}
+      iex> alias LiveViewNative.UI.Action.Keymap
+      iex> open = Action.new!(id: :open, label: "Open", hotkeys: %{default: "Mod+O"})
+      iex> {:ok, keymap} = Keymap.new([open])
+      iex> {:ok, command} = Command.set_menu(reply: "menu", keymap: keymap, menus: [%{label: "File", items: [open]}])
+      iex> command.params.keymap == keymap
+      true
   """
   @spec set_menu(keyword()) :: {:ok, t()} | {:error, [error(), ...]}
   def set_menu(opts) do
@@ -186,9 +215,12 @@ defmodule LiveViewNative.UI.Command do
            build(:set_menu, opts, [
              {:reply, :required, &check_reply/1},
              {:menus, :required, &check_menus/1},
+             {:keymap, {:default, nil}, &check_keymap/1},
              {:id, {:default, "menu"}, &check_text(:id, &1)}
-           ]) do
-      check_duplicates(command, :menus, Enum.flat_map(command.params.menus, & &1.items))
+           ]),
+         {:ok, command} <-
+           check_duplicates(command, :menus, Enum.flat_map(command.params.menus, & &1.items)) do
+      check_in_keymap(command)
     end
   end
 
@@ -463,6 +495,40 @@ defmodule LiveViewNative.UI.Command do
 
   defp item_field(:items, index), do: {:items, index}
   defp item_field(field, _index), do: field
+
+  defp check_keymap(nil), do: {:ok, nil}
+  defp check_keymap(%Keymap{} = keymap), do: {:ok, keymap}
+
+  defp check_keymap(_other),
+    do:
+      {:error,
+       [error(:keymap, :invalid_keymap, "must be a LiveViewNative.UI.Action.Keymap or nil")]}
+
+  # With a keymap, a menu shortcut must be one the user can remap and turn
+  # off, so every menu action must be in it (docs/adr/R-064.md, D4).
+  defp check_in_keymap(%__MODULE__{params: %{keymap: nil}} = command), do: {:ok, command}
+
+  defp check_in_keymap(%__MODULE__{params: %{keymap: keymap, menus: menus}} = command) do
+    errors =
+      menus
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {menu, index} ->
+        missing = for %Action{id: id} <- menu.items, Keymap.action(keymap, id) == :error, do: id
+
+        if missing == [],
+          do: [],
+          else: [
+            error(
+              {:menus, index},
+              :not_in_keymap,
+              "has an action that is not in the keymap; add it to the keymap, so its " <>
+                "shortcut can be remapped and turned off"
+            )
+          ]
+      end)
+
+    if errors == [], do: {:ok, command}, else: {:error, errors}
+  end
 
   # A selection is reported by action id, so an id must be used once.
   defp check_duplicates(command, field, items) do

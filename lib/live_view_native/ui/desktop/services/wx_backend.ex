@@ -20,9 +20,13 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackend do
       and announces without moving focus.
 
   Labels escape `&` as `&&`, so wx never turns a character into a mnemonic
-  and the accessible name equals the label. No accelerator table, no
-  `\\t<shortcut>` suffix, no colors, fonts or bitmaps are set. Paths, labels
-  and texts are never logged.
+  and the accessible name equals the label. A menu bar item whose `hotkey`
+  is set gets the label `escape(label) <> "\\t" <> accelerator`, so wx
+  registers exactly that native shortcut, draws it next to the label in
+  the system theme and exposes it to screen readers apart from the name
+  (`docs/adr/R-064.md`, D6). No other item gets a `\\t` suffix, tray items
+  never do, and there is no accelerator table. No colors, fonts or bitmaps
+  are set. Paths, labels and texts are never logged.
 
   All `:wx` modules are called only at run time, so the project compiles on
   an OTP build without `:wx`.
@@ -33,8 +37,10 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackend do
   `menuitem` roles, the names and the disabled states (1.3.1, 4.1.2).
   Dialogs are modal to the frame and close with Escape, and focus goes
   back to the WebView after each one (2.1.2, 2.4.3). Notifications never
-  call `setFocus`, raise the window or request attention (4.1.3). No hotkey
-  is added (2.1.4) and the system theme applies (1.4.3, 1.4.4, 1.4.11).
+  call `setFocus`, raise the window or request attention (4.1.3). The only
+  shortcuts are the menu items' own hotkeys, which the user can remap and
+  turn off (2.1.4), and the system theme gives the label and the shortcut
+  text their contrast (1.4.3, 1.4.4, 1.4.11).
   """
 
   @behaviour LiveViewNative.UI.Desktop.Services.Backend
@@ -63,9 +69,15 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackend do
   def supported?(pid, service), do: call(pid, :supported?, [service]) == true
 
   @impl true
-  @doc "Sets the frame's menu bar."
+  @doc """
+  Sets the frame's menu bar. Each item with a `hotkey` gets it as a native
+  shortcut, written for the running platform
+  (`LiveViewNative.UI.Action.current_platform/0`).
+  """
   @spec set_menu(pid(), list(), {pid(), reference()}) :: :ok | {:error, term()}
-  def set_menu(pid, menus, reply), do: call(pid, :set_menu, [menus, reply])
+  def set_menu(pid, menus, reply) do
+    call(pid, :set_menu, [menus, reply, LiveViewNative.UI.Action.current_platform()])
+  end
 
   @impl true
   @doc "Removes the frame's menu bar."
@@ -133,13 +145,13 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackend do
   @spec in_frame(atom(), list(), map(), map()) :: {term(), map()}
   def in_frame(:supported?, [service], _ctx, state), do: {service_available?(service), state}
 
-  def in_frame(:set_menu, [menus, reply], ctx, state) do
+  def in_frame(:set_menu, [menus, reply, platform], ctx, state) do
     state = drop_items(state, :menu)
     bar = :wxMenuBar.new()
 
     {items, _} =
       Enum.reduce(menus, {state.items, nil}, fn menu, {items, _} ->
-        {wx_menu, items} = build_menu(menu.items, :menu, reply, items)
+        {wx_menu, items} = build_menu(menu.items, {:menu, platform}, reply, items)
         true = :wxMenuBar.append(bar, wx_menu, escape(menu.label))
         {items, nil}
       end)
@@ -359,16 +371,80 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackend do
     {popup_menu(entries), items}
   end
 
-  # Gives every action a fresh id: `{[{id, label, enabled} | :separator], items}`.
+  # Gives every item a fresh id: `{[{id, label, enabled} | :separator],
+  # items}`. A menu bar item with a `hotkey` gets `\t<accelerator>` after
+  # its label, from which wx registers the native shortcut and draws it
+  # (docs/adr/R-064.md, D6). Tray items never get one.
   defp menu_entries(entries, source, reply, items) do
+    {source, platform} =
+      case source do
+        {:menu, platform} -> {:menu, platform}
+        :tray -> {:tray, nil}
+      end
+
     Enum.map_reduce(entries, items, fn
       :separator, items ->
         {:separator, items}
 
-      %{id: action_id, label: label, enabled: enabled}, items ->
+      %{id: action_id, label: label, enabled: enabled} = item, items ->
         id = :wx_misc.newId()
-        {{id, escape(label), enabled}, Map.put(items, id, {source, action_id, reply})}
+
+        text =
+          case {source, Map.get(item, :hotkey)} do
+            {:menu, %LiveViewNative.UI.Action.Hotkey{} = hotkey} ->
+              escape(label) <> "\t" <> accelerator(hotkey, platform)
+
+            _none ->
+              escape(label)
+          end
+
+        {{id, text, enabled}, Map.put(items, id, {source, action_id, reply})}
     end)
+  end
+
+  @wx_key_names %{
+    "ArrowLeft" => "Left",
+    "ArrowRight" => "Right",
+    "ArrowUp" => "Up",
+    "ArrowDown" => "Down",
+    "PageUp" => "PgUp",
+    "PageDown" => "PgDn",
+    "Delete" => "Del",
+    "Backspace" => "Back",
+    "Escape" => "Esc",
+    "Insert" => "Ins"
+  }
+
+  @doc false
+  # The wx accelerator text of a resolved hotkey on `platform`, the part
+  # after `\t` in a menu label (docs/adr/R-064.md, D6). On wxOSX `Ctrl` is
+  # the Command key and `RawCtrl` the Control key. Pure: no wx call. An
+  # unresolved hotkey is an ArgumentError, and so is `:meta` on `:windows`
+  # and `:linux`, which SystemShortcuts reserves so it never gets here.
+  @spec accelerator(LiveViewNative.UI.Action.Hotkey.t(), atom()) :: String.t()
+  def accelerator(
+        %LiveViewNative.UI.Action.Hotkey{modifiers: modifiers, key: key} = hotkey,
+        platform
+      ) do
+    unless LiveViewNative.UI.Action.Hotkey.resolved?(hotkey) do
+      raise ArgumentError, "accelerator/2 needs a resolved hotkey, see Hotkey.resolve/2"
+    end
+
+    names =
+      if platform == :macos do
+        for {mod, name} <- [meta: "Ctrl", ctrl: "RawCtrl", alt: "Alt", shift: "Shift"],
+            mod in modifiers,
+            do: name
+      else
+        if :meta in modifiers do
+          raise ArgumentError,
+                "the Win or Super key cannot be a menu shortcut on #{inspect(platform)}"
+        end
+
+        for {mod, name} <- [ctrl: "Ctrl", alt: "Alt", shift: "Shift"], mod in modifiers, do: name
+      end
+
+    Enum.join(names ++ [Map.get(@wx_key_names, key, key)], "+")
   end
 
   defp popup_menu(entries) do
