@@ -104,6 +104,24 @@ defmodule LiveViewNative.UI.Action.SystemShortcutsTest do
     end
   end
 
+  test "Ctrl+Tab and Ctrl+Shift+Tab are GTK focus keys on :linux only (2.1.1, 2.1.2)" do
+    for input <- ["Ctrl+Tab", "Ctrl+Shift+Tab"] do
+      assert SystemShortcuts.owner(hk(input), :linux) == :system
+      refute SystemShortcuts.reserved?(hk(input), :windows)
+      refute SystemShortcuts.reserved?(hk(input), :macos)
+    end
+
+    # Mod+Tab: no hint on the page and no menu shortcut on Linux, both on
+    # Windows, so the page and the native menu never disagree.
+    {:ok, keymap} =
+      LiveViewNative.UI.Action.Keymap.new([
+        LiveViewNative.UI.Action.new!(id: :next, label: "Next", hotkeys: %{default: "Mod+Tab"})
+      ])
+
+    assert LiveViewNative.UI.Action.Keymap.hotkey(keymap, :next, :linux) == nil
+    assert LiveViewNative.UI.Action.Keymap.hotkey(keymap, :next, :windows) == hk("Ctrl+Tab")
+  end
+
   test "Tab, Shift+Tab, Enter and Space with no other modifier stay R-060 reserved keys" do
     for key <- ["Tab", "Shift+Tab", "Enter", "Space"] do
       assert {:error, %{reason: :reserved_key}} = Hotkey.parse(key)

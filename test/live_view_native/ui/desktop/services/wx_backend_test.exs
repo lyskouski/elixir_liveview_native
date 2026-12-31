@@ -254,13 +254,19 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackendTest do
   test "R-064 W3: wx accepts the accelerator of every key with the primary modifier", ctx do
     platform = host_platform()
 
+    # Every Mod+<key> that Desktop.Services can hand to the backend on this
+    # platform. A reserved one (Ctrl+Tab on :linux, which GTK refuses as an
+    # accelerator) never reaches it: menu_hotkey/3 gives nil.
     entries =
       Hotkey.keys()
+      |> Enum.map(&Hotkey.resolve!(Hotkey.parse!("Mod+" <> &1), platform))
+      |> Enum.reject(&LiveViewNative.UI.Action.SystemShortcuts.reserved?(&1, platform))
       |> Enum.with_index()
-      |> Enum.map(fn {key, i} ->
-        hotkey = Hotkey.resolve!(Hotkey.parse!("Mod+" <> key), platform)
-        entry(:"key_#{i}", "Key #{i}", hotkey)
-      end)
+      |> Enum.map(fn {hotkey, i} -> entry(:"key_#{i}", "Key #{i}", hotkey) end)
+
+    # At most a handful are reserved: Tab and Insert on :linux, Insert on
+    # :windows, Q, H, M, Tab, Space and F5 with Cmd on :macos.
+    assert length(entries) >= length(Hotkey.keys()) - 6
 
     :ok = WxBackend.set_menu(ctx.handle, [%{label: "Keys", items: entries}], reply())
     wx_items = items(wx(:wxFrame, :getMenuBar, [ctx.frame]), 0)
@@ -270,15 +276,9 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackendTest do
           label(item) != entry.label <> "\t" <> WxBackend.accelerator(entry.hotkey, platform),
           do: entry.hotkey.key
 
-    # Known port limitation, recorded in docs/implementation-flow/R-064.md:
-    # wxGTK logs '"Ctrl+Tab" is not supported as a keyboard accelerator with
-    # GTK' and drops it. The menu item then shows no shortcut, while the
-    # page hint and the LvnHotkeys hook still work. A follow-up item adds a
-    # "no native accelerator" list (docs/adr/R-064.md, Consequences). Any
-    # other rejected key fails this test.
-    known = if platform == :linux, do: ["Tab"], else: []
-
-    assert rejected == known, "wx did not accept the accelerator for #{inspect(rejected)}"
+    # No exceptions: every shortcut the framework draws is a real one, so the
+    # page hint and the native menu never disagree.
+    assert rejected == [], "wx did not accept the accelerator for #{inspect(rejected)}"
   end
 
   test "a later set_menu replaces the bar, and clear_menu removes it", ctx do

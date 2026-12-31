@@ -24,7 +24,7 @@ defmodule LiveViewNative.UI.Action.SystemShortcuts do
   | Platform | Screen reader (`:screen_reader`) | System (`:system`) |
   |---|---|---|
   | `:windows` | Narrator `Ctrl+Win+Enter`; NVDA `Ctrl+Alt+N`; any hotkey whose key is `Insert` (the NVDA key) | `Alt+F4`, `Alt+Tab`, `Alt+Shift+Tab`, `Alt+Space`, `Alt+Escape`, `Ctrl+Escape`, `Ctrl+Shift+Escape`, `Ctrl+Alt+Delete`, `F10`, `Shift+F10`, every `Win+…` |
-  | `:linux` | Orca `Super+Alt+S`; any hotkey whose key is `Insert` (the Orca key) | `Alt+F2`, `Alt+F4`, `Alt+Tab`, `Alt+Shift+Tab`, `Ctrl+Alt+T`, `Ctrl+Alt+Delete`, `F10`, `Shift+F10`, every `Super+…` |
+  | `:linux` | Orca `Super+Alt+S`; any hotkey whose key is `Insert` (the Orca key) | `Alt+F2`, `Alt+F4`, `Alt+Tab`, `Alt+Shift+Tab`, `Ctrl+Alt+T`, `Ctrl+Alt+Delete`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `F10`, `Shift+F10`, every `Super+…` |
   | `:macos` | VoiceOver `Cmd+F5`; every `Ctrl+Option+…` (VoiceOver keys) | `Cmd+Q` (except for the action `:quit`), `Cmd+Tab`, `Cmd+Shift+Tab`, `Cmd+Space`, `Cmd+H`, `Cmd+M`, `Cmd+Option+Escape`, `Ctrl+F2` … `Ctrl+F8` |
 
   `:web`, `:ios` and `:android` have no entries: a browser page cannot know
@@ -38,6 +38,10 @@ defmodule LiveViewNative.UI.Action.SystemShortcuts do
       paste) away from apps.
     * On macOS `Cmd+Q` always quits the app, so only an action with the id
       `:quit` may use it.
+    * On Linux `Ctrl+Tab` and `Ctrl+Shift+Tab` move keyboard focus out of a
+      GTK widget that uses Tab itself (2.1.1, 2.1.2), and GTK refuses
+      `Ctrl+Tab` as a menu accelerator. If they were left free, the page
+      would show a hint that the native menu cannot draw.
     * The list covers GNOME, KDE, Windows, NVDA, Narrator, Orca and
       VoiceOver defaults, not every screen reader or custom binding. Users
       with other bindings can remap any hotkey.
@@ -114,7 +118,10 @@ defmodule LiveViewNative.UI.Action.SystemShortcuts do
            {{:exact, [:alt], "Tab"}, :system, "switches windows"},
            {{:exact, [:alt, :shift], "Tab"}, :system, "switches windows"},
            {{:exact, [:ctrl, :alt], "T"}, :system, "opens a terminal"},
-           {{:exact, [:ctrl, :alt], "Delete"}, :system, "logs out"}
+           {{:exact, [:ctrl, :alt], "Delete"}, :system, "logs out"},
+           {{:exact, [:ctrl], "Tab"}, :system, "moves focus out of a widget that uses Tab (GTK)"},
+           {{:exact, [:ctrl, :shift], "Tab"}, :system,
+            "moves focus out of a widget that uses Tab (GTK)"}
          ] ++
            @f10 ++
            [{{:with_modifiers, [:meta]}, :system, "Super shortcuts belong to the desktop"}]
