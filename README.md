@@ -93,7 +93,6 @@ A broad set of layout, input, navigation and feedback widgets with theming is av
 
 The same apps, from the same sources, run in a native desktop window with menus and file dialogs. CI builds and starts the packages for Linux, Windows and macOS, and CI sends them to the Snap Store, the Microsoft Store and the Mac App Store. Flathub is prepared by CI and submitted by a person.
 
-- [ ] **R-092** One project for all targets: an app declares its name, identifier, version, icon, start screen and permissions once, `mix ui.run` and `mix ui.package` take the platform as an argument and build it from the same sources, and `LiveViewNative.UI.Target` tells the framework which platform is running, with `examples/counter` and `examples/screens` moved to this layout without changes to their screens
 - [ ] **R-095** Hot reload: in development, saving a file recompiles only what changed and updates the open screen in about a second without losing its state (values, current screen, back history, focus and scroll position), as in Flutter, a compile error is shown over the screen and disappears once it is fixed, `mix ui.run` offers `r` to reload and `R` to restart with fresh state, and it is never part of a release build, with tests on the Web for a changed widget, changed event code, a compile error and a change that needs a restart
 - [ ] **R-038** Local desktop runtime: `LiveViewNative.UI.Desktop` starts the app endpoint on a random loopback port with a per-launch secret token, and requests without the token are rejected in tests
 - [ ] **R-039** Window backend: a `Window` module opens a `:wx` WebView window (title, size, min size, resizable) behind a behaviour, tested with a mock backend and skipped when `:wx` is missing
@@ -305,6 +304,31 @@ $ mix phx.server
 ```
 
 Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one".
+
+### Run and package
+
+An app declares its name, identifier, icon, start screen and permissions once, in a `ui:` block of `project/0` in `mix.exs`. The version is the `mix.exs` `:version`. This is the block of `examples/counter`:
+
+```elixir
+ui: [
+  name: "Counter",
+  id: "dev.livien.counter",
+  icon: "assets/icon.svg",
+  start: "/",
+  router: CounterWeb.Router,
+  permissions: []
+]
+```
+
+The `icon` is a square SVG file. Each permission is written as `camera: "reason shown to the user"`. Then one command runs the app and one packages it, with the platform as an argument:
+
+```
+$ mix ui.run                       # the same as mix ui.run web
+$ mix ui.run web                   # starts the server and prints the URL of the start screen
+$ MIX_ENV=prod mix ui.package web  # builds a release in _build/prod/rel/<app>
+```
+
+The page title comes from `name`. Only `web` is built today. `linux`, `windows`, `macos`, `android` and `ios` stop with a message that names the roadmap item that adds them. See [the implementation notes](docs/implementation-flow/R-092.md).
 
 ### Components
 
