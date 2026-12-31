@@ -710,6 +710,28 @@ defmodule LiveViewNative.UI.CompositeTest do
       assert view |> render() |> app_node() |> Floki.find("kbd.lvn-hotkey") == []
     end
 
+    test "hotkey: a single-character hotkey follows the keymap rules unchanged (2.1.4)" do
+      alias LiveViewNative.UI.Action
+      alias LiveViewNative.UI.Action.Keymap
+
+      {:ok, keymap} =
+        Keymap.new([Action.new!(id: :toggle_wifi, label: "Toggle Wi-Fi", hotkeys: %{web: "W"})])
+
+      {:ok, tree} =
+        expand(
+          row(id: "wifi", title: "Wi-Fi", action: "toggle_wifi", events: [on_change: "wifi"])
+        )
+
+      shortcut = fn keymap ->
+        {:ok, state} = HTMLRenderer.render(tree, keymap: keymap)
+        {:ok, doc} = Floki.parse_fragment(HTMLRenderer.html(state))
+        doc |> Floki.find("input#wifi-switch") |> Floki.attribute("aria-keyshortcuts")
+      end
+
+      assert [_shortcut] = shortcut.(keymap)
+      assert shortcut.(Keymap.disable_single_character(keymap)) == []
+    end
+
     test "visual: only core types and lvn-* classes, no style attribute (1.4.1, 1.4.3, 1.4.10)",
          %{conn: conn} do
       {:ok, tree} =

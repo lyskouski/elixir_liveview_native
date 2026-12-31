@@ -364,7 +364,7 @@ defmodule LiveViewNative.UI.Composite do
   # The id rules for one `build/1` result, against the composite's own id
   # and its own children.
   defp id_errors(%Widget{id: id, type: type, children: passed}, module, result, ctx, build_base) do
-    built = built_nodes(result, passed, [], [])
+    built = result |> built_nodes(passed, [], []) |> Enum.reverse()
 
     if is_nil(id) do
       if Enum.any?(built, fn {node, _path} -> node.id != nil or bound?(node) end) do
@@ -399,12 +399,13 @@ defmodule LiveViewNative.UI.Composite do
   defp bound?(_node), do: false
 
   # The built content of a `build/1` result with its paths, in pre-order:
-  # every node except passed children and their subtrees.
+  # every node except passed children and their subtrees. The list is built
+  # newest first, so the caller reverses it.
   defp built_nodes(%Widget{} = node, passed, path, acc) do
     if passed_index(node, passed) do
       acc
     else
-      acc = acc ++ [{node, path}]
+      acc = [{node, path} | acc]
 
       node.children
       |> Enum.with_index()
