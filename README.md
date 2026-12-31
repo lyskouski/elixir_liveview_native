@@ -88,7 +88,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-036** Custom composite widgets: users build new widgets from existing ones with validated props via `WidgetDef`, documented with a tested example
 - [ ] **R-037** Gallery example: `examples/gallery` shows every widget on its own screen, and a test renders every gallery screen without errors
 
 ### Phase 5: Desktop (Linux, Windows, macOS)
