@@ -129,6 +129,13 @@ defmodule LiveViewNative.UI.Window.WxBackend do
   def info(pid), do: call(pid, :info)
 
   @doc false
+  # For the desktop tests only (docs/adr/R-041.md, D10): asks the frame to
+  # close with :wxWindow.close/1, which sends the same close event as the
+  # close box and Alt+F4. Apps and examples never call :wx themselves.
+  @spec request_close(pid()) :: :ok | {:error, term()}
+  def request_close(pid), do: call(pid, :request_close)
+
+  @doc false
   # Whether :wxWebView has a usable backend. Starts and destroys a wx
   # environment, so LiveViewNative.UI.Window.available?/0 runs it in a
   # separate process.
@@ -241,6 +248,11 @@ defmodule LiveViewNative.UI.Window.WxBackend do
 
       {:lvn_wx, from, :info} ->
         reply(from, %{env: state.env, frame: state.frame, webview: state.webview})
+        loop(state)
+
+      {:lvn_wx, from, :request_close} ->
+        _ = :wxWindow.close(state.frame)
+        reply(from, :ok)
         loop(state)
 
       # Desktop services run here, because wx objects belong to the process

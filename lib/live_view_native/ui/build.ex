@@ -14,29 +14,75 @@ defmodule LiveViewNative.UI.Build do
       HTTP server on and prints the URL of the start path. `mode: :package`
       builds a Mix release in `MIX_ENV=prod` and writes the target and the
       manifest into its `sys.config`.
-    * `:linux`, `:windows`, `:macos`, `:android` and `:ios` are not built
-      yet. `plan/3` returns `{:error, message}` naming the roadmap item that
-      adds each one.
+    * `:linux` in `mode: :run` follows the desktop steps below: the app runs
+      in one native window with a WebView (`docs/adr/R-041.md`).
+    * `:linux` in `mode: :package`, `:windows`, `:macos`, `:android` and
+      `:ios` are not built yet. `plan/3` returns `{:error, message}` naming
+      the roadmap item that adds each one.
 
   A later packaging item adds its platform as a clause of `plan/3` and new
   step kinds to `execute/1`. It does not write a new Mix task.
 
   ## Desktop runtime
 
-  When R-041 adds the `:linux`, `:windows` and `:macos` targets, their plan
-  starts `LiveViewNative.UI.Desktop.start/1` **before** `{:start_app, app}`
-  (the runtime refuses an endpoint that already runs) and the window loads
-  the runtime's `url`. The endpoint is served on a random loopback port
-  behind a per-launch token, so `{:serve_endpoints, app}` is not used for
-  desktop. See `docs/adr/R-038.md`.
+  A desktop target runs these steps, in this order:
+
+      {:require_host, target}
+      {:put_env, :live_view_native, :target, target}
+      {:put_env, :live_view_native, :project, project}
+      {:desktop_runtime, app}
+      {:start_app, app}
+      {:open_window, app}
+      {:await_window}            # left out with no_halt: false
+
+  `{:desktop_runtime, app}` starts `LiveViewNative.UI.Desktop.start/1`
+  **before** `{:start_app, app}`, because the runtime refuses an endpoint
+  that already runs (`docs/adr/R-038.md`). The endpoint is served on a
+  random loopback port behind a per-launch token, so
+  `{:serve_endpoints, app}` is not used, and the `http:` config of the
+  endpoint is ignored. Hot reload is not used on desktop either: the
+  `:hot_reload` option of `plan/3` is ignored.
+
+  The steps find each other through the default registered names: the
+  runtime is `LiveViewNative.UI.Desktop` and the window is
+  `LiveViewNative.UI.Window`. So one VM runs one desktop app through this
+  module.
+
+  `{:await_window}` returns when the window closes and then stops the
+  runtime, so `mix ui.run linux` exits with status 0. Inside IEx it returns
+  at once and a separate process does the same work when the window closes.
+
+  WebKitGTK can abort the VM in a C `atexit` handler once a WebView has been
+  destroyed. When the window uses the default `:wx` backend, the VM
+  therefore halts without running C `atexit` handlers, keeping the exit
+  status.
+
+  The steps are the same for every desktop target. Only the targets in
+  `@desktop_run_targets` (`:linux` today) are enabled; Windows and macOS are
+  added by R-043 and R-044.
 
   ## Steps
 
+    * `{:require_host, target}` - fails unless this machine runs the
+      operating system of `target`. A desktop target runs only on its own
+      system.
     * `{:put_env, :live_view_native, key, value}` - writes the application
       env, persistently.
     * `{:serve_endpoints, app}` - turns the HTTP server of `app`'s Phoenix
       endpoints on, as `mix phx.server` does.
-    * `{:start_app, app}` - starts the app (`mix app.start`).
+    * `{:desktop_runtime, app}` - loads the runtime config (`mix
+      app.config`), starts Cowboy and Ranch, then starts
+      `LiveViewNative.UI.Desktop` for the single Phoenix endpoint of `app`,
+      at the manifest `start` path. `app` itself is not started. Fails when
+      `app` has no endpoint or more than one.
+    * `{:start_app, app}` - starts the app (`mix app.start`) and makes sure
+      it runs afterwards, also when `app.start` already ran in this VM.
+    * `{:open_window, app}` - opens `LiveViewNative.UI.Window` on the
+      runtime's URL, titled with the manifest `name`, with the default size
+      and minimum size. When it cannot open, the runtime is stopped and the
+      step fails with one line naming the cause.
+    * `{:await_window}` - waits until the window closes, then stops the
+      runtime.
     * `{:print_url, start}` - prints where the start screen is served.
     * `{:no_halt}` - keeps the VM running, unless IEx is running.
     * `{:hot_reload, app}` - starts `LiveViewNative.UI.HotReload` for
@@ -53,14 +99,20 @@ defmodule LiveViewNative.UI.Build do
       the `:live_view_native` entry of the release's `sys.config`.
   """
 
-  alias LiveViewNative.UI.{HotReload, Project, Target}
+  require Logger
+
+  alias LiveViewNative.UI.{Desktop, HotReload, Project, Target, Window}
   alias LiveViewNative.UI.HotReload.KeyReader
 
   @type mode :: :run | :package
   @type step ::
-          {:put_env, :live_view_native, :target | :project, term()}
+          {:require_host, Target.t()}
+          | {:put_env, :live_view_native, :target | :project, term()}
           | {:serve_endpoints, atom()}
+          | {:desktop_runtime, atom()}
           | {:start_app, atom()}
+          | {:open_window, atom()}
+          | {:await_window}
           | {:print_url, String.t()}
           | {:no_halt}
           | {:hot_reload, atom()}
@@ -69,14 +121,25 @@ defmodule LiveViewNative.UI.Build do
           | {:release, atom()}
           | {:patch_sys_config, atom(), String.t(), keyword()}
 
+  # The desktop targets whose `mode: :run` is enabled. R-043 and R-044 add
+  # :windows and :macos here and remove their @not_yet entries.
+  @desktop_run_targets [:linux]
+
   # Each entry is removed by the roadmap item that builds the platform.
   @not_yet %{
-    linux: "linux is not available yet; it is added by R-041 and R-042",
     windows: "windows is not available yet; it is added by R-043",
     macos: "macos is not available yet; it is added by R-044",
     android: "android is not available yet; it is added by R-087",
     ios: "ios is not available yet; it is added by R-088"
   }
+
+  # Packaging of a desktop target whose run is already enabled.
+  @not_yet_package %{
+    linux: "linux packaging is not available yet; it is added by R-042"
+  }
+
+  @host_names %{linux: "Linux", windows: "Windows", macos: "macOS"}
+  @wx_exit_guard_key {__MODULE__, :wx_exit_guard}
 
   @doc """
   Returns the steps that run (`mode: :run`) or package (`mode: :package`)
@@ -95,7 +158,8 @@ defmodule LiveViewNative.UI.Build do
       `{:hot_reload, app}` step and to read keys (`{:read_keys}` instead of
       `{:no_halt}`). Defaults to `false`, which returns exactly the steps
       without hot reload. `mode: :package` ignores it. `mix ui.run` passes
-      `true` only in `MIX_ENV=dev` and without `--no-hot-reload`.
+      `true` only in `MIX_ENV=dev` and without `--no-hot-reload`. Desktop
+      targets ignore it.
   """
   @spec plan(Project.t(), Target.t(), keyword()) :: {:ok, [step(), ...]} | {:error, String.t()}
   def plan(%Project{} = project, :web, opts) do
@@ -139,10 +203,32 @@ defmodule LiveViewNative.UI.Build do
     end
   end
 
+  def plan(%Project{} = project, target, opts) when target in @desktop_run_targets do
+    case Keyword.fetch!(opts, :mode) do
+      :run -> {:ok, desktop_run(project, target, opts)}
+      :package -> {:error, Map.fetch!(@not_yet_package, target)}
+    end
+  end
+
   def plan(%Project{}, target, opts) when is_map_key(@not_yet, target) do
     case Keyword.fetch!(opts, :mode) do
       mode when mode in [:run, :package] -> {:error, Map.fetch!(@not_yet, target)}
     end
+  end
+
+  # The run steps of every desktop target. Nothing here is specific to one
+  # operating system; `:hot_reload` is ignored (docs/adr/R-041.md, D1).
+  defp desktop_run(project, target, opts) do
+    await = if Keyword.get(opts, :no_halt, true), do: [{:await_window}], else: []
+
+    [
+      {:require_host, target},
+      {:put_env, :live_view_native, :target, target},
+      {:put_env, :live_view_native, :project, Project.to_env(project)},
+      {:desktop_runtime, project.app},
+      {:start_app, project.app},
+      {:open_window, project.app}
+    ] ++ await
   end
 
   @doc """
@@ -170,8 +256,75 @@ defmodule LiveViewNative.UI.Build do
     end
   end
 
-  defp run_step({:start_app, _app}) do
+  # `app.start` runs once per VM, so the app is also started directly: after
+  # a stop (as in the counter's desktop test) it would stay down otherwise.
+  defp run_step({:start_app, app}) do
     Mix.Task.run("app.start")
+
+    case Application.ensure_all_started(app) do
+      {:ok, _} -> :ok
+      {:error, reason} -> Mix.raise("#{app} did not start: #{inspect(reason)}")
+    end
+  end
+
+  defp run_step({:require_host, target}) do
+    case check_host(target, host_os()) do
+      :ok -> :ok
+      {:error, message} -> Mix.raise(message)
+    end
+  end
+
+  defp run_step({:desktop_runtime, app}) do
+    endpoint = desktop_endpoint!(app, endpoints(app))
+
+    # Runtime config (config/runtime.exs) is loaded first, so it cannot
+    # override the endpoint env the runtime writes (`server: false`, the
+    # loopback url and origin) when {:start_app, app} runs.
+    Mix.Task.run("app.config")
+
+    # The runtime's listener needs Cowboy and Ranch; the app itself must
+    # not start before the runtime.
+    case Application.ensure_all_started(:plug_cowboy) do
+      {:ok, _} -> :ok
+      {:error, reason} -> Mix.raise("the desktop runtime did not start: #{inspect(reason)}")
+    end
+
+    case Desktop.start(endpoint: endpoint, start: Project.current().start) do
+      {:ok, _desktop} ->
+        :ok
+
+      {:error, :endpoint_already_started} ->
+        Mix.raise(
+          "the endpoint #{inspect(endpoint)} is already running; a desktop target " <>
+            "starts it after the loopback runtime (stop the app first)"
+        )
+
+      {:error, reason} ->
+        Mix.raise("the desktop runtime did not start: #{inspect(reason)}")
+    end
+  end
+
+  defp run_step({:open_window, _app}) do
+    desktop = Desktop.info(Desktop)
+
+    case Window.open(url: desktop, title: Project.current().name) do
+      {:ok, window} ->
+        if window.backend == Window.WxBackend, do: install_wx_exit_guard()
+        Mix.shell().info(~s(Opened window "#{window.title}"))
+
+      {:error, reason} ->
+        Desktop.stop(Desktop)
+        Mix.raise(window_error(reason))
+    end
+  end
+
+  defp run_step({:await_window}) do
+    if Code.ensure_loaded?(IEx) and IEx.started?() do
+      {:ok, _} = Task.start(fn -> await_window(:log) end)
+      Mix.shell().info("The window stays open; closing it stops the desktop runtime")
+    else
+      await_window(:raise)
+    end
   end
 
   defp run_step({:print_url, start}) do
@@ -273,6 +426,154 @@ defmodule LiveViewNative.UI.Build do
     data = :unicode.characters_to_binary(:io_lib.format(~c"~tp.~n", [config]))
     File.write!(path, data)
   end
+
+  # -- desktop helpers (docs/adr/R-041.md) -----------------------------------------
+
+  @doc false
+  # Whether a desktop `target` can run on a machine whose `:os.type()` is
+  # `os_type`. Pure. The message is one line.
+  @spec check_host(Target.t(), {atom(), atom()}) :: :ok | {:error, String.t()}
+  def check_host(:linux, {:unix, :linux}), do: :ok
+  def check_host(:windows, {:win32, _}), do: :ok
+  def check_host(:macos, {:unix, :darwin}), do: :ok
+
+  def check_host(target, os_type) when is_map_key(@host_names, target) do
+    {:error,
+     "mix ui.run #{target} runs only on #{Map.fetch!(@host_names, target)}; " <>
+       "this machine is #{inspect(os_type)}"}
+  end
+
+  @doc false
+  # `:os.type()`, unless the test-only `config :live_view_native, :host_os`
+  # is set.
+  @spec host_os() :: {atom(), atom()}
+  def host_os, do: Application.get_env(:live_view_native, :host_os, :os.type())
+
+  @doc false
+  # The single endpoint a desktop target serves. Raises Mix.Error with one
+  # line for zero endpoints or more than one.
+  @spec desktop_endpoint!(atom(), [module()]) :: module()
+  def desktop_endpoint!(_app, [endpoint]), do: endpoint
+
+  def desktop_endpoint!(app, []) do
+    Mix.raise(
+      "mix ui.run: #{inspect(app)} has no Phoenix endpoint; a desktop target needs exactly one"
+    )
+  end
+
+  def desktop_endpoint!(app, endpoints) when is_list(endpoints) do
+    names = Enum.map_join(endpoints, ", ", &inspect/1)
+
+    Mix.raise(
+      "mix ui.run: #{inspect(app)} has #{length(endpoints)} Phoenix endpoints (#{names}); " <>
+        "a desktop target needs exactly one"
+    )
+  end
+
+  # One line per Window.open/1 error. No message holds the URL or the token.
+  defp window_error(:unsupported),
+    do: "cannot open a desktop window: " <> Window.unsupported_reason()
+
+  defp window_error({:backend, reason}),
+    do: "the desktop window failed to open: " <> inspect(reason)
+
+  defp window_error(:already_started), do: "a desktop window is already open in this VM"
+
+  defp window_error([_ | _] = errors) do
+    "invalid window options: " <>
+      Enum.map_join(errors, "; ", fn %{field: field, message: message} ->
+        "#{field} #{message}"
+      end)
+  end
+
+  defp window_error(other), do: "the desktop window failed to open: " <> inspect(other)
+
+  @doc false
+  # Waits until the window `LiveViewNative.UI.Window` closes, then stops the
+  # runtime `LiveViewNative.UI.Desktop`. A window that stopped for another
+  # reason than a close raises Mix.Error (`:raise`) or logs a warning
+  # (`:log`). Works from any process: the window process is monitored, and
+  # the owner's `{:lvn_window, _, :closed}` message is accepted too.
+  @spec await_window(:raise | :log) :: :ok
+  def await_window(on_crash) when on_crash in [:raise, :log] do
+    case Process.whereis(Window) do
+      nil ->
+        Desktop.stop(Desktop)
+
+      pid ->
+        ref = Process.monitor(pid)
+        reason = wait_for_close(ref)
+        flush_closed()
+        Desktop.stop(Desktop)
+        window_stopped(reason, on_crash)
+    end
+  end
+
+  defp wait_for_close(ref) do
+    receive do
+      {:lvn_window, _window, :closed} ->
+        # The window exits :normal right after the message.
+        receive do
+          {:DOWN, ^ref, :process, _, reason} -> reason
+        after
+          5_000 ->
+            Process.demonitor(ref, [:flush])
+            :normal
+        end
+
+      {:DOWN, ^ref, :process, _, reason} ->
+        reason
+    end
+  end
+
+  defp flush_closed do
+    receive do
+      {:lvn_window, _window, :closed} -> flush_closed()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp window_stopped(reason, _on_crash)
+       when reason in [:normal, :shutdown] or
+              (is_tuple(reason) and tuple_size(reason) == 2 and elem(reason, 0) == :shutdown),
+       do: :ok
+
+  defp window_stopped(reason, on_crash) do
+    # The window process redacts backend reasons before it exits.
+    message = "the desktop window stopped unexpectedly: " <> inspect(reason)
+
+    case on_crash do
+      :raise -> Mix.raise(message)
+      :log -> Logger.warning(message)
+    end
+
+    :ok
+  end
+
+  @doc false
+  # Makes the VM halt without C atexit handlers, keeping the exit status:
+  # WebKitGTK aborts the VM in its atexit handler once a WebView has been
+  # destroyed (docs/adr/R-041.md, D7). Registered once per VM.
+  @spec install_wx_exit_guard() :: :ok
+  def install_wx_exit_guard do
+    unless :persistent_term.get(@wx_exit_guard_key, false) do
+      :persistent_term.put(@wx_exit_guard_key, true)
+
+      System.at_exit(fn status ->
+        # Lets the stdio port write the last lines before the halt.
+        Process.sleep(100)
+        :erlang.halt(status, flush: false)
+      end)
+    end
+
+    :ok
+  end
+
+  @doc false
+  # Whether install_wx_exit_guard/0 has run in this VM. For tests.
+  @spec wx_exit_guard_installed?() :: boolean()
+  def wx_exit_guard_installed?, do: :persistent_term.get(@wx_exit_guard_key, false)
 
   @doc false
   # The Phoenix endpoints of `app`: its modules that export the functions

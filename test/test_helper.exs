@@ -6,25 +6,11 @@ Mix.shell(Mix.Shell.Process)
 # The :wx tests open a real desktop window (docs/adr/R-039.md, D9). They need
 # an OTP build with :wx and :wxWebView and, on Linux, a display. Run them on
 # purpose with `mix test --only wx`, for example under `xvfb-run`.
+# The reason is the same one `mix ui.run linux` prints (docs/adr/R-041.md, D5).
 wx_skip_reason =
-  cond do
-    :os.type() == {:unix, :linux} and
-        Enum.all?(["DISPLAY", "WAYLAND_DISPLAY"], &(System.get_env(&1) in [nil, ""])) ->
-      "no display (DISPLAY and WAYLAND_DISPLAY are unset)"
-
-    not Code.ensure_loaded?(:wx) ->
-      ":wx is not in this OTP build (on Debian and Ubuntu: apt install erlang-wx)"
-
-    not Code.ensure_loaded?(:wxWebView) ->
-      ":wxWebView is not in this OTP build"
-
-    not LiveViewNative.UI.Window.available?() ->
-      ":wxWebView has no usable backend, or wx did not start within 5 s " <>
-        "(on Linux a missing D-Bus session bus can stall GTK; run under dbus-run-session)"
-
-    true ->
-      nil
-  end
+  if LiveViewNative.UI.Window.available?(),
+    do: nil,
+    else: LiveViewNative.UI.Window.unsupported_reason()
 
 # `--only wx` overrides the exclusion below, so the wx test module also tags
 # itself `:skip` with this reason: on a machine without wx it skips cleanly

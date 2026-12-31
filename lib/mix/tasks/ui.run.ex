@@ -6,6 +6,7 @@ defmodule Mix.Tasks.Ui.Run do
 
       mix ui.run          # the same as mix ui.run web
       mix ui.run web
+      mix ui.run linux
 
   The platform is one of `web`, `linux`, `windows`, `macos`, `android` and
   `ios`, and defaults to `web`. The task compiles the project, loads and
@@ -17,9 +18,44 @@ defmodule Mix.Tasks.Ui.Run do
   The port comes from the app's own config. The task then keeps running
   until it is stopped, unless it runs inside IEx (`iex -S mix ui.run`).
 
-  The other platforms are not available yet. The task exits with status 1
-  and names the roadmap item that adds the platform. An unknown platform
-  exits with status 1 and lists the valid ones.
+  `windows`, `macos`, `android` and `ios` are not available yet. The task
+  exits with status 1 and names the roadmap item that adds the platform. An
+  unknown platform exits with status 1 and lists the valid ones.
+
+  ## Linux desktop
+
+  `mix ui.run linux` runs the same app, unchanged, in one native desktop
+  window (`docs/adr/R-041.md`):
+
+    * The window is titled with the manifest `name`, which is also its
+      accessible name, and shows the manifest `start` path. Its minimum
+      size is 320 by 480, so pages can reflow at 320 px.
+    * The app's endpoint is served on a random loopback port behind a
+      per-launch token (`LiveViewNative.UI.Desktop`). The endpoint's own
+      `http:` config is not used, so a `mix ui.run web` on its port does
+      not conflict.
+    * The task exits with status 0 when the window is closed, and the
+      loopback port is closed first.
+    * `--halt` returns once the window has opened.
+    * Under `iex -S mix ui.run linux` the shell stays usable; closing the
+      window stops the runtime.
+    * Hot reload is off for desktop targets; restart the task after a
+      change.
+
+  It needs Linux, a display (X11 or Wayland), an Erlang/OTP build with
+  `:wx` (on Debian and Ubuntu: `apt install erlang-wx`) and WebKitGTK
+  (`libwebkit2gtk-4.1-0`). Each failure exits with status 1 and one line:
+
+    * `mix ui.run linux runs only on Linux; this machine is ...`
+    * `mix ui.run: :app has no Phoenix endpoint; a desktop target needs
+      exactly one`, or `... has 2 Phoenix endpoints (...)`
+    * `cannot open a desktop window: no display (DISPLAY and
+      WAYLAND_DISPLAY are unset)`, or the missing `:wx`, `:wxWebView` or
+      WebView backend
+    * `the desktop window failed to open: ...`
+    * `the desktop window stopped unexpectedly: ...`
+
+  No line ever shows the launch URL or its token.
 
   ## Hot reload
 
@@ -73,11 +109,24 @@ defmodule Mix.Tasks.Ui.Run do
     Mix.Task.run("compile")
     project = load_project!()
     hot_reload = Mix.env() == :dev and Keyword.get(opts, :hot_reload, true)
+    hot_reload_notice(target, hot_reload)
 
     case Build.plan(project, target, mode: :run, no_halt: not opts[:halt], hot_reload: hot_reload) do
       {:ok, steps} -> Build.execute(steps)
       {:error, message} -> Mix.raise(message)
     end
+  end
+
+  @doc false
+  # Prints that hot reload is off when it would have been on for a desktop
+  # target (docs/adr/R-041.md, D8). Build.plan/3 ignores it there.
+  @spec hot_reload_notice(Target.t(), boolean()) :: :ok
+  def hot_reload_notice(target, hot_reload) do
+    if hot_reload and Target.family(target) == :desktop do
+      Mix.shell().info("Hot reload is off for desktop targets")
+    end
+
+    :ok
   end
 
   @doc false

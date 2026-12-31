@@ -155,6 +155,18 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
     assert_receive {:DOWN, ^ref, :process, _, :normal}, 5_000
   end
 
+  test "R-041: request_close/1 sends the close box's event, like W4", ctx do
+    {window, handle, _frame, _webview} = open!(ctx)
+    ref = Process.monitor(handle)
+
+    assert WxBackend.request_close(handle) == :ok
+
+    assert_receive {:lvn_window, %Window{pid: pid}, :closed}, 5_000
+    assert pid == window.pid
+    assert_receive {:DOWN, ^ref, :process, _, :normal}, 5_000
+    assert WxBackend.request_close(handle) == {:error, :closed}
+  end
+
   test "W5: Window.close/1 destroys the frame and is idempotent", ctx do
     {window, handle, _frame, _webview} = open!(ctx)
     ref = Process.monitor(handle)

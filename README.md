@@ -44,7 +44,8 @@ The project is in active development:
 | Platform | Status |
 |---|---|
 | Web | Works today |
-| Linux, Windows, macOS | Planned, [phase 5](#phase-5-desktop-linux-windows-macos) |
+| Linux | Runs with `mix ui.run linux`; packaging planned (R-042) |
+| Windows, macOS | Planned, [phase 5](#phase-5-desktop-linux-windows-macos) |
 | Android, iOS | Planned, [phase 6](#phase-6-mobile-android-ios) |
 
 Desktop and mobile apps will be offline first: Elixir runs inside the app, and a server is optional. The reasons are in the [architecture decision](docs/adr/0001-architecture.md).

@@ -17,7 +17,6 @@ defmodule LiveViewNative.UI.BuildTest do
   }
 
   @not_yet [
-    linux: ["R-041", "R-042"],
     windows: ["R-043"],
     macos: ["R-044"],
     android: ["R-087"],
@@ -112,6 +111,113 @@ defmodule LiveViewNative.UI.BuildTest do
         for item <- items, do: assert(message =~ item, message)
       end
     end
+  end
+
+  defp linux_run do
+    [
+      {:require_host, :linux},
+      {:put_env, :live_view_native, :target, :linux},
+      {:put_env, :live_view_native, :project, env()},
+      {:desktop_runtime, :counter},
+      {:start_app, :counter},
+      {:open_window, :counter},
+      {:await_window}
+    ]
+  end
+
+  defp index(steps, step), do: Enum.find_index(steps, &(&1 == step))
+
+  describe "plan/3 for :linux (R-041)" do
+    test "mode: :run returns exactly the desktop steps, runtime before the app" do
+      assert {:ok, steps} = Build.plan(@project, :linux, mode: :run)
+      assert steps == linux_run()
+
+      assert index(steps, {:desktop_runtime, :counter}) < index(steps, {:start_app, :counter})
+      refute Enum.any?(steps, &match?({:serve_endpoints, _}, &1))
+      refute Enum.any?(steps, &match?({:print_url, _}, &1))
+      refute {:no_halt} in steps
+    end
+
+    test "mode: :run with no_halt: false leaves out {:await_window}" do
+      assert {:ok, steps} = Build.plan(@project, :linux, mode: :run, no_halt: false)
+      assert steps == List.delete(linux_run(), {:await_window})
+      assert List.last(steps) == {:open_window, :counter}
+    end
+
+    test "hot_reload is ignored for desktop" do
+      for no_halt <- [true, false] do
+        assert Build.plan(@project, :linux, mode: :run, hot_reload: true, no_halt: no_halt) ==
+                 Build.plan(@project, :linux, mode: :run, hot_reload: false, no_halt: no_halt)
+      end
+
+      assert {:ok, steps} = Build.plan(@project, :linux, mode: :run, hot_reload: true)
+      refute Enum.any?(steps, &match?({:hot_reload, _}, &1))
+      refute {:read_keys} in steps
+    end
+
+    test "mode: :package names R-042 and no longer R-041" do
+      assert {:error, message} = Build.plan(@project, :linux, mode: :package)
+      assert message =~ "R-042"
+      refute message =~ "R-041"
+      assert message =~ "linux packaging is not available yet"
+    end
+
+    test "the R-041 message is gone from every target and mode" do
+      for target <- LiveViewNative.UI.Target.all(), mode <- [:run, :package] do
+        case Build.plan(@project, target, mode: mode) do
+          {:error, message} -> refute message =~ "R-041"
+          {:ok, _} -> :ok
+        end
+      end
+    end
+  end
+
+  describe "check_host/2 (R-041)" do
+    test "a desktop target runs only on its own operating system" do
+      assert Build.check_host(:linux, {:unix, :linux}) == :ok
+      assert Build.check_host(:windows, {:win32, :nt}) == :ok
+      assert Build.check_host(:macos, {:unix, :darwin}) == :ok
+
+      for os <- [{:unix, :darwin}, {:win32, :nt}, {:unix, :freebsd}] do
+        assert {:error, message} = Build.check_host(:linux, os)
+        assert message =~ "runs only on Linux"
+        assert message =~ inspect(os)
+        refute message =~ "\n"
+      end
+
+      assert {:error, message} = Build.check_host(:macos, {:unix, :linux})
+      assert message =~ "macOS"
+      assert {:error, message} = Build.check_host(:windows, {:unix, :linux})
+      assert message =~ "Windows"
+    end
+  end
+
+  describe "desktop_endpoint!/2 (R-041)" do
+    test "returns the single endpoint" do
+      assert Build.desktop_endpoint!(:app, [Some.Endpoint]) == Some.Endpoint
+    end
+
+    test "zero endpoints raise one line naming the app" do
+      error = assert_raise Mix.Error, fn -> Build.desktop_endpoint!(:app, []) end
+      assert error.message =~ ":app has no Phoenix endpoint"
+      refute error.message =~ "\n"
+    end
+
+    test "two endpoints raise one line naming both" do
+      error =
+        assert_raise Mix.Error, fn -> Build.desktop_endpoint!(:app, [A.Endpoint, B.Endpoint]) end
+
+      assert error.message =~ ":app has 2 Phoenix endpoints (A.Endpoint, B.Endpoint)"
+      assert error.message =~ "needs exactly one"
+      refute error.message =~ "\n"
+    end
+  end
+
+  test "the moduledoc no longer says Linux is not built yet (R-041)" do
+    {:docs_v1, _, _, _, %{"en" => doc}, _, _} = Code.fetch_docs(Build)
+    refute doc =~ "`:linux`, `:windows`, `:macos`, `:android` and `:ios` are not built"
+    assert doc =~ "`:linux` in `mode: :run` follows the desktop steps"
+    assert doc =~ "{:await_window}"
   end
 
   test "plan/3 raises for a target outside Target.all/0" do
