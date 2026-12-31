@@ -449,6 +449,25 @@ defmodule LiveViewNative.UI.Window do
     }
   end
 
+  @doc false
+  # The backend handle and the launch URL of a running window, for
+  # `LiveViewNative.UI.Desktop.Services` (docs/adr/R-040.md, D6). The URL is
+  # returned only for `redact/2` and is never logged.
+  @spec __handle__(window()) :: {:ok, Backend.handle(), String.t()} | :error
+  def __handle__(window) do
+    case whereis(window) do
+      nil ->
+        :error
+
+      pid ->
+        try do
+          GenServer.call(pid, :handle, @call_timeout)
+        catch
+          :exit, _ -> :error
+        end
+    end
+  end
+
   # -- redaction -------------------------------------------------------------------
 
   @doc false
@@ -628,7 +647,11 @@ defmodule LiveViewNative.UI.Window do
   @impl true
   def handle_call(:info, _from, state), do: {:reply, state.window, state}
 
+  def handle_call(:handle, _from, state),
+    do: {:reply, {:ok, state.handle, state.window.url}, state}
+
   def handle_call(:close, _from, state) do
+    services_closed(state)
     close_backend(state)
     {:stop, :normal, :ok, %{state | closed: true}}
   end
@@ -652,11 +675,13 @@ defmodule LiveViewNative.UI.Window do
 
   @impl true
   def handle_info({:lvn_window_backend, handle, :closed}, %{handle: handle} = state) do
+    services_closed(state)
     send(state.window.owner, {:lvn_window, state.window, :closed})
     {:stop, :normal, %{state | closed: true}}
   end
 
   def handle_info({:DOWN, ref, :process, _, _}, %{owner_ref: ref} = state) do
+    services_closed(state)
     close_backend(state)
     {:stop, :normal, %{state | closed: true}}
   end
@@ -682,8 +707,20 @@ defmodule LiveViewNative.UI.Window do
   def handle_info(_message, state), do: {:noreply, state}
 
   @impl true
-  def terminate(_reason, %{closed: false} = state), do: close_backend(state)
+  def terminate(_reason, %{closed: false} = state) do
+    services_closed(state)
+    close_backend(state)
+  end
+
   def terminate(_reason, _state), do: :ok
+
+  # The menu bar and the tray icon go away with the window
+  # (docs/adr/R-040.md, D6). Errors are ignored.
+  defp services_closed(state) do
+    LiveViewNative.UI.Desktop.Services.window_closed(state.handle)
+  catch
+    _, _ -> :ok
+  end
 
   defp close_backend(state) do
     state.window.backend.close(state.handle)

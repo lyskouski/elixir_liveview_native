@@ -22,7 +22,16 @@ defmodule LiveViewNative.MixProject do
           :wxWebView,
           :wxEvtHandler,
           :wxSizer,
-          :wxBoxSizer
+          :wxBoxSizer,
+          :wxMenuBar,
+          :wxMenu,
+          :wxMenuItem,
+          :wxTaskBarIcon,
+          :wxIcon,
+          :wxFileDialog,
+          :wxDialog,
+          :wxNotificationMessage,
+          :wx_misc
         ]
       ],
       description: description(),
