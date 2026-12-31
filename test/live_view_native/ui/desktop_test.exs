@@ -527,6 +527,15 @@ defmodule LiveViewNative.UI.DesktopTest do
 
       assert conn.status == 302
       assert Plug.Conn.get_resp_header(conn, "location") == ["/evil.example/x"]
+
+      conn =
+        Plug.Test.conn(:get, "/x?lvn_desktop_token=tok")
+        |> Map.put(:request_path, "/\\evil.example/x")
+        |> loopback_host()
+        |> Guard.call(opts)
+
+      assert conn.status == 302
+      assert Plug.Conn.get_resp_header(conn, "location") == ["/evil.example/x"]
     end
 
     test "a refused request logs method and path only", %{opts: opts, table: table} do

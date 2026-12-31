@@ -141,8 +141,10 @@ defmodule LiveViewNative.UI.Desktop.Guard do
 
   defp exchange(conn, _port, token, _), do: refuse(conn, token)
 
-  # "//host/path" would be a protocol-relative redirect to another host.
-  defp safe_path(path), do: "/" <> String.trim_leading(path, "/")
+  # "//host/path" would be a protocol-relative redirect to another host, and
+  # browsers read "/\host/path" the same way, so leading slashes and
+  # backslashes are all dropped.
+  defp safe_path(path), do: "/" <> String.replace(path, ~r/\A[\/\\]+/, "")
 
   defp cookie_ok?(conn, port, token) do
     name = cookie_name(port)
