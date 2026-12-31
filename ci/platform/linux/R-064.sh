@@ -8,7 +8,8 @@
 #    handler ran exactly once and the page reads "Calls: 1".
 #
 # Runs on a clean Ubuntu machine with Erlang/OTP (with :wx) and Elixir. It
-# installs xdotool and xvfb when missing, uses no secrets, and writes logs
+# installs xdotool, xvfb, dbus and erlang-wx when missing, runs the tests in
+# a D-Bus session (GTK needs one to start quickly), uses no secrets, and writes logs
 # and screenshots to ci/output/. It exits non-zero when a check fails, when
 # a targeted test was skipped, or when no targeted test ran.
 set -euo pipefail
@@ -21,9 +22,20 @@ export MIX_ENV=test
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+wx_in_otp() {
+  erl -noshell -eval \
+    'halt(case code:which(wxWebView) of non_existing -> 1; _ -> 0 end).' >/dev/null 2>&1
+}
+
 install_missing() {
   local missing=()
   have xdotool || missing+=(xdotool)
+  # GTK connects to the accessibility bus over the D-Bus session bus. With no
+  # session bus (a fresh CI runner) it can stall long enough for the 5 s wx
+  # probe of LiveViewNative.UI.Window.available?/0 to give up, and every wx
+  # test is then skipped. dbus-run-session gives the tests a session bus.
+  have dbus-run-session || missing+=(dbus)
+  wx_in_otp || missing+=(erlang-wx)
   if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
     have xvfb-run || missing+=(xvfb)
   fi
@@ -53,13 +65,36 @@ send_keys_command() {
   fi
 }
 
-# Runs "$@" with a display: the current one, or a virtual one.
+# Runs "$@" with a D-Bus session bus: the current one, or a new one.
+with_bus() {
+  if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && have dbus-run-session; then
+    dbus-run-session -- "$@"
+  else
+    "$@"
+  fi
+}
+
+# Runs "$@" with a display (the current one, or a virtual one) and a bus.
 with_display() {
   if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-    "$@"
+    with_bus "$@"
   else
-    xvfb-run -a -s "-screen 0 1280x1024x24" "$@"
+    xvfb-run -a -s "-screen 0 1280x1024x24" bash -c "$(declare -f have with_bus); with_bus \"\$@\"" _ "$@"
   fi
+}
+
+# Starts wx once without the 5 s limit of Window.available?/0, so that
+# first-start work (font cache, GTK modules) is done before the tests, and
+# logs what the tests will see. Never fails by itself: the test counts do.
+wx_probe() {
+  with_display timeout 120 mix run --no-start -e '
+    t = System.monotonic_time(:millisecond)
+    wx = Code.ensure_loaded?(:wx)
+    web = Code.ensure_loaded?(:wxWebView)
+    ok = wx and web and LiveViewNative.UI.Window.WxBackend.webview_available?()
+    ms = System.monotonic_time(:millisecond) - t
+    IO.puts("R-064: wx probe: wx=#{wx} wxWebView=#{web} webview_backend=#{ok} in #{ms} ms")
+  ' 2>&1 | tee "$OUT/R-064-linux-wx-probe.log" || true
 }
 
 # check LOG MIN_RAN TEST_NAME...: the summary has no failure and no skipped
@@ -85,6 +120,9 @@ check() {
   echo "R-064: $log: $summary (ran $ran)"
   if [ "$failures" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$ran" -lt "$min" ]; then
     echo "R-064: FAILED: failures=$failures skipped=$skipped ran=$ran (need >= $min)" >&2
+    # The reason test/test_helper.exs gives for skipping the wx tests.
+    grep -E '^Excluding :wx tests' "$log" >&2 || true
+    grep -E '\(skipped\)' "$log" | head -n 5 >&2 || true
     return 1
   fi
   local name
@@ -105,6 +143,8 @@ show_failures() {
 
 install_missing
 mix deps.get
+
+wx_probe
 
 echo "R-064: wx tests"
 set +e

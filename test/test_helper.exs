@@ -12,8 +12,15 @@ wx_skip_reason =
         Enum.all?(["DISPLAY", "WAYLAND_DISPLAY"], &(System.get_env(&1) in [nil, ""])) ->
       "no display (DISPLAY and WAYLAND_DISPLAY are unset)"
 
+    not Code.ensure_loaded?(:wx) ->
+      ":wx is not in this OTP build (on Debian and Ubuntu: apt install erlang-wx)"
+
+    not Code.ensure_loaded?(:wxWebView) ->
+      ":wxWebView is not in this OTP build"
+
     not LiveViewNative.UI.Window.available?() ->
-      ":wx or :wxWebView is not available in this OTP build"
+      ":wxWebView has no usable backend, or wx did not start within 5 s " <>
+        "(on Linux a missing D-Bus session bus can stall GTK; run under dbus-run-session)"
 
     true ->
       nil
