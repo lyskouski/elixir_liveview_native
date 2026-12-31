@@ -164,11 +164,16 @@ done
 phones() { adb devices 2>/dev/null | awk 'NR>1 && $2=="device" && $1 !~ /^emulator-/ {print $1}'; }
 adb_allowed() { command -v adb >/dev/null && { [[ "$USE_PHONE" == 1 ]] || [[ -z "$(phones)" ]]; }; }
 webview_ok() {  # opens a real window with a WebView, because loading the module proves nothing
-  local out; out="$(timeout 40 "${SCREEN[@]}" elixir -e '
+  # The answer goes to a file and Erlang is killed right after it, because
+  # Erlang can hang or crash while it closes a WebView.
+  local mark ok=1; mark="$(mktemp)"
+  MARK="$mark" "${SCREEN[@]}" timeout -s KILL 20 elixir -e '
     f = :wxFrame.new(:wx.new(), -1, ~c"factory")
     :wxWebView.new(f, -1, [{:url, ~c"about:blank"}])
-    IO.puts("webview-ok")' 2>/dev/null || true)"     # Erlang may crash on exit after a WebView
-  [[ "$out" == *webview-ok* ]]
+    File.write!(System.fetch_env!("MARK"), "ok")
+    System.cmd("kill", ["-9", System.pid()])' </dev/null >/dev/null 2>&1 || true
+  if [[ -s "$mark" ]]; then ok=0; fi
+  rm -f "$mark"; return "$ok"
 }
 has() { if command -v "$1" >/dev/null; then echo "yes"; else echo "no"; fi; }
 machine_report() {
@@ -222,10 +227,10 @@ $inputs"
     say "Claude request: $prompt"
   fi
   printf '%s\n' "$text" |
-    ( cd "$WORK" && env -u GH_TOKEN -u GITHUB_TOKEN "${SCREEN[@]}" timeout "$STAGE_TIMEOUT" claude "${args[@]}" ) > "$log" 2>&1 || rc=$?
+    ( cd "$WORK" && env -u GH_TOKEN -u GITHUB_TOKEN "${SCREEN[@]}" timeout -k 30 "$STAGE_TIMEOUT" claude "${args[@]}" ) > "$log" 2>&1 || rc=$?
   put HANDLED "$log"
   if ! note_limits "$log"; then interrupted "Claude limit reached" "$prompt" "$log" 0; fi
-  if [[ $rc == 124 ]]; then interrupted "stage ran longer than $STAGE_TIMEOUT" "$prompt" "$log" 1; fi
+  if [[ $rc == 124 || $rc == 137 ]]; then interrupted "stage ran longer than $STAGE_TIMEOUT" "$prompt" "$log" 1; fi
   if [[ "$(last_result "$log")" == error_max_turns ]]; then interrupted "stage used all $MAX_TURNS turns" "$prompt" "$log" 1; fi
   if [[ $rc != 0 && -z "$(last_result "$log")" ]] && grep -q '"session_id"' "$log"; then
     interrupted "Claude was cut off" "$prompt" "$log" 1; fi
@@ -326,7 +331,7 @@ Write the pull request description to: .factory/pr.md" "${TOOLS[@]}"
 }
 
 run_tests() {
-  ( cd "$WORK" && export MIX_ENV=test && timeout 20m mix deps.get && "${SCREEN[@]}" timeout 20m mix test ) > "$OUT/test.log" 2>&1
+  ( cd "$WORK" && export MIX_ENV=test && timeout -k 30 20m mix deps.get && "${SCREEN[@]}" timeout -k 30 20m mix test ) > "$OUT/test.log" 2>&1
 }
 
 stage_5() {  # review in a fresh context, fix, re-test
