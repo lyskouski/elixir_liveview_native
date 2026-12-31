@@ -59,7 +59,9 @@ config :live_view_native_test_endpoint,
     %{path: "/ui/overlays/screen", module: LiveViewNativeTest.UI.OverlayHostLive},
     %{path: "/examples/counter", module: CounterWeb.CounterLive},
     %{path: "/screens", module: ScreensWeb.ScreensLive},
-    %{path: "/screens/:screen", module: ScreensWeb.ScreensLive}
+    %{path: "/screens/:screen", module: ScreensWeb.ScreensLive},
+    %{path: "/gallery", module: GalleryWeb.GalleryLive},
+    %{path: "/gallery/:screen", module: GalleryWeb.GalleryLive}
   ]
 
 config :phoenix, :plug_init_mode, :runtime
