@@ -1,0 +1,280 @@
+defmodule LiveViewNative.UI.Window.WxBackend do
+  @moduledoc """
+  The default `LiveViewNative.UI.Window.Backend`: an OTP `:wx` frame with a
+  `:wxWebView` that fills it (`docs/adr/R-039.md`, D8).
+
+  `open/1` starts a process that owns the wx environment, the frame and the
+  WebView, and returns its pid as the handle. That process:
+
+    * creates a plain `wxFrame` with the title, size and minimum size. With
+      `resizable: false` only the resize border and the maximize box are
+      removed, so the close box and the system menu, and with them the
+      platform's close shortcut, always stay;
+    * puts a `:wxWebView` that loads the URL once, at creation, inside the
+      frame, and shows the frame;
+    * gives the WebView keyboard focus when the page has loaded, so the app
+      can be used from the keyboard without a click first;
+    * sends `{:lvn_window_backend, pid, :closed}` to the owner when the user
+      closes the frame, then destroys it and exits normally.
+
+  It registers no accelerator table, menu bar or hotkey, never shows or logs
+  the URL, and does not copy the page `<title>` into the frame title.
+
+  All `:wx` modules are called only at run time, so the project compiles on
+  an OTP build without `:wx`; `LiveViewNative.UI.Window.available?/0` tells
+  whether this backend can be used.
+  """
+
+  @behaviour LiveViewNative.UI.Window.Backend
+
+  import Bitwise
+
+  # Values of wx.hrl (wxWidgets 3.x). They are plain integers there, not
+  # run-time constants, so they are copied here.
+  @wx_caption 0x20000000
+  @wx_system_menu 0x0800
+  @wx_resize_border 0x0040
+  @wx_minimize_box 0x0400
+  @wx_maximize_box 0x0200
+  @wx_close_box 0x1000
+  @wx_clip_children 0x00400000
+  @wx_default_frame_style @wx_system_menu ||| @wx_resize_border ||| @wx_minimize_box |||
+                            @wx_maximize_box ||| @wx_close_box ||| @wx_caption |||
+                            @wx_clip_children
+  @wx_vertical 0x0008
+  @wx_expand 0x2000
+
+  @webview_backends ["wxWebViewWebKit", "wxWebViewEdge", "wxWebViewIE"]
+  @timeout 5_000
+  @open_timeout 30_000
+
+  @doc false
+  # The style bits used by the frame, by name, for tests.
+  @spec style_flags() :: %{atom() => non_neg_integer()}
+  def style_flags do
+    %{
+      caption: @wx_caption,
+      system_menu: @wx_system_menu,
+      resize_border: @wx_resize_border,
+      minimize_box: @wx_minimize_box,
+      maximize_box: @wx_maximize_box,
+      close_box: @wx_close_box
+    }
+  end
+
+  @doc false
+  # The frame style: the default frame style, without the resize border and
+  # the maximize box when the window is not resizable.
+  @spec frame_style(boolean()) :: non_neg_integer()
+  def frame_style(true), do: @wx_default_frame_style
+
+  def frame_style(false),
+    do: @wx_default_frame_style &&& bnot(@wx_resize_border ||| @wx_maximize_box)
+
+  @doc """
+  Opens the window and returns the pid of the process that owns it, once
+  the frame is shown. Errors hold only the error class and the exception
+  module, never a message that could include the URL.
+  """
+  @impl true
+  @spec open(LiveViewNative.UI.Window.Backend.config()) :: {:ok, pid()} | {:error, term()}
+  def open(config) do
+    case :proc_lib.start(__MODULE__, :init_frame, [config], @open_timeout) do
+      {:ok, pid} -> {:ok, pid}
+      {:error, reason} -> {:error, reason}
+      other -> {:error, {:bad_start, error_tag(other)}}
+    end
+  catch
+    kind, reason -> {:error, {kind, error_tag(reason)}}
+  end
+
+  @doc """
+  Sets the frame title, which is also the window's accessible name.
+  """
+  @impl true
+  @spec set_title(pid(), String.t()) :: :ok | {:error, term()}
+  def set_title(pid, title) when is_pid(pid) and is_binary(title) do
+    case call(pid, {:set_title, title}) do
+      :ok -> :ok
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  Destroys the frame and its wx environment. Returns `:ok` also when the
+  window is already closed.
+  """
+  @impl true
+  @spec close(pid()) :: :ok
+  def close(pid) when is_pid(pid) do
+    _ = call(pid, :close)
+    :ok
+  end
+
+  @doc false
+  # For the :wx tests only: the wx env, the frame and the WebView, to read
+  # the frame's properties from the test process with :wx.set_env/1.
+  @spec info(pid()) :: map() | {:error, term()}
+  def info(pid), do: call(pid, :info)
+
+  @doc false
+  # Whether :wxWebView has a usable backend. Starts and destroys a wx
+  # environment, so LiveViewNative.UI.Window.available?/0 runs it in a
+  # separate process.
+  @spec webview_available?() :: boolean()
+  def webview_available? do
+    {:ok, _} = Application.ensure_all_started(:wx)
+    _ = :wx.new()
+
+    try do
+      Enum.any?(backend_names(), fn name -> :wxWebView.isBackendAvailable(name) == true end)
+    after
+      :wx.destroy()
+    end
+  catch
+    _, _ -> false
+  end
+
+  defp backend_names do
+    default =
+      try do
+        [:wxe_util.get_const(:wxWebViewBackendDefault)]
+      catch
+        _, _ -> []
+      end
+
+    default ++ @webview_backends
+  end
+
+  # -- the window process ------------------------------------------------------------
+
+  @doc false
+  @spec init_frame(LiveViewNative.UI.Window.Backend.config()) :: no_return()
+  def init_frame(config) do
+    owner_ref = Process.monitor(config.owner)
+
+    case create(config) do
+      {:ok, state} ->
+        :proc_lib.init_ack({:ok, self()})
+        loop(Map.merge(state, %{owner: config.owner, owner_ref: owner_ref, focused: false}))
+
+      {:error, reason} ->
+        :proc_lib.init_ack({:error, reason})
+        exit(:normal)
+    end
+  end
+
+  defp create(config) do
+    {:ok, _} = Application.ensure_all_started(:wx)
+    _ = :wx.new()
+    {width, height} = config.size
+
+    frame =
+      :wxFrame.new(:wx.null(), -1, config.title,
+        size: {width, height},
+        style: frame_style(config.resizable)
+      )
+
+    :wxWindow.setMinSize(frame, config.min_size)
+    unless config.resizable, do: :wxWindow.setMaxSize(frame, config.size)
+
+    webview = :wxWebView.new(frame, -1, url: config.url)
+    sizer = :wxBoxSizer.new(@wx_vertical)
+    _ = :wxSizer.add(sizer, webview, proportion: 1, flag: @wx_expand)
+    :wxWindow.setSizer(frame, sizer)
+
+    :ok = :wxEvtHandler.connect(frame, :close_window)
+    :ok = :wxEvtHandler.connect(webview, :webview_loaded)
+    _ = :wxWindow.show(frame)
+
+    {:ok, %{frame: frame, webview: webview, env: :wx.get_env()}}
+  catch
+    kind, reason ->
+      destroy_env()
+      {:error, {kind, error_tag(reason)}}
+  end
+
+  defp loop(state) do
+    receive do
+      {:wx, _id, _obj, _data, {:wxClose, :close_window}} ->
+        send(state.owner, {:lvn_window_backend, self(), :closed})
+        destroy(state)
+        exit(:normal)
+
+      {:wx, _id, _obj, _data, event}
+      when elem(event, 0) == :wxWebView and elem(event, 1) == :webview_loaded ->
+        if state.focused do
+          loop(state)
+        else
+          :wxWindow.setFocus(state.webview)
+          loop(%{state | focused: true})
+        end
+
+      {:lvn_wx, from, {:set_title, title}} ->
+        :wxFrame.setTitle(state.frame, title)
+        reply(from, :ok)
+        loop(state)
+
+      {:lvn_wx, from, :close} ->
+        destroy(state)
+        reply(from, :ok)
+        exit(:normal)
+
+      {:lvn_wx, from, :info} ->
+        reply(from, %{env: state.env, frame: state.frame, webview: state.webview})
+        loop(state)
+
+      {:DOWN, ref, :process, _, _} when ref == state.owner_ref ->
+        destroy(state)
+        exit(:normal)
+
+      _ ->
+        loop(state)
+    end
+  end
+
+  defp destroy(state) do
+    try do
+      :wxFrame.destroy(state.frame)
+    catch
+      _, _ -> :ok
+    end
+
+    destroy_env()
+  end
+
+  defp destroy_env do
+    :wx.destroy()
+  catch
+    _, _ -> :ok
+  end
+
+  # -- calls into the window process -------------------------------------------------
+
+  defp call(pid, request) do
+    ref = Process.monitor(pid)
+    send(pid, {:lvn_wx, {self(), ref}, request})
+
+    receive do
+      {^ref, reply} ->
+        Process.demonitor(ref, [:flush])
+        reply
+
+      {:DOWN, ^ref, :process, _, _} ->
+        {:error, :closed}
+    after
+      @timeout ->
+        Process.demonitor(ref, [:flush])
+        {:error, :timeout}
+    end
+  end
+
+  defp reply({pid, ref}, value), do: send(pid, {ref, value})
+
+  # Only the exception module or a plain atom: an exception message, or a
+  # term from wx, could hold the URL.
+  defp error_tag(%module{__exception__: true}), do: module
+  defp error_tag(reason) when is_atom(reason), do: reason
+  defp error_tag({reason, _}) when is_atom(reason), do: reason
+  defp error_tag(_), do: :error
+end
