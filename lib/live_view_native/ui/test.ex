@@ -1774,7 +1774,7 @@ defmodule LiveViewNative.UI.Test do
 
     adjacent_text =
       with false <- hidden?,
-           true <- definition.accessibility.name in [:children, :text_content],
+           true <- accessible_name(definition) in [:children, :text_content],
            [first, second] <- adjacent_texts(node.children) do
         [
           problem(
@@ -1822,9 +1822,14 @@ defmodule LiveViewNative.UI.Test do
   defp definition_name(%Widget{type: type}, defs) do
     Enum.find_value(defs, fn module ->
       definition = module.__widget_def__()
-      if definition.type == type, do: definition.accessibility.name
+      if definition.type == type, do: accessible_name(definition)
     end)
   end
+
+  # The declared name source, or `nil` for a composite definition, which
+  # has no accessibility of its own (docs/adr/R-036.md, D1).
+  defp accessible_name(%{accessibility: %{name: name}}), do: name
+  defp accessible_name(_definition), do: nil
 
   defp text_content(node) do
     case node |> collect_texts([]) |> Enum.reverse() do
@@ -1862,7 +1867,7 @@ defmodule LiveViewNative.UI.Test do
 
   defp name_checked?(definition, role) do
     role in WidgetDef.name_required_roles() or
-      (role in @declared_name_roles and definition.accessibility[:name] != nil)
+      (role in @declared_name_roles and accessible_name(definition) != nil)
   end
 
   defp bound_events(%Widget{events: events}) when is_map(events),

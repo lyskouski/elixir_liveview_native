@@ -217,8 +217,13 @@ defmodule LiveViewNative.UI.ScreenManager do
       `%LiveViewNative.UI.Widget{}`. A parent's `render/1` calls it on its
       child manager and places the result in its own tree, so it works
       at any depth. A parent must therefore return a `%Widget{}` tree. A
-      `~LVN` screen inside a child manager is converted against the core
-      widgets (`LiveViewNative.UI.Widgets.core/0`) only.
+      `~LVN` screen inside a child manager is converted against the
+      `:widgets` of the `LiveViewNative.UI.ScreenHost` that shows it, or
+      against the core widgets (`LiveViewNative.UI.Widgets.core/0`) when
+      the manager is used without a host. So composite widgets
+      (`docs/adr/R-036.md`) work in screens at every depth; the host
+      expands them once in the composed tree, and event routing looks at
+      the ids of the expanded tree.
     * **Routing by ownership.** `dispatch_event/3` sends the event to the
       innermost screen of the active chain whose own tree (its tree
       without the embedded tree of the next screen) contains
@@ -337,7 +342,18 @@ defmodule LiveViewNative.UI.ScreenManager do
   2.4.3, 4.1.3).
   """
 
-  alias LiveViewNative.UI.{Event, Navigation, Screen, Template, Transition, Widget, Widgets}
+  alias LiveViewNative.UI.{
+    Composite,
+    Event,
+    Navigation,
+    Screen,
+    Template,
+    Transition,
+    Widget,
+    WidgetDef,
+    Widgets
+  }
+
   alias LiveViewNative.UI.Transition.NoTransition
 
   @new_opts [:transition, :start]
@@ -357,13 +373,17 @@ defmodule LiveViewNative.UI.ScreenManager do
             last_navigation: nil,
             nested_navigations: 0,
             last_scope: nil,
-            nested_focus: nil
+            nested_focus: nil,
+            widgets: nil
 
   # `history` is kept newest first as `{name, return_focus, transition}`
   # entries, where `transition` is the one the push of that step played;
   # `history/1` returns the names oldest first. `nested_navigations`,
   # `last_scope` and `nested_focus` describe navigations of child managers
-  # (docs/adr/R-018.md, Decision 2).
+  # (docs/adr/R-018.md, Decision 2). `widgets` is internal: the widget
+  # definitions of the host app, set only on a copy used for one render or
+  # one event, so `~LVN` screens and event routing know its composites
+  # (docs/adr/R-036.md, D5). `nil` means `Widgets.core()`.
   @typedoc "A screen manager. Use the functions of this module to read it."
   @opaque t :: %__MODULE__{
             screens: %{atom() => Screen.t()},
@@ -378,8 +398,32 @@ defmodule LiveViewNative.UI.ScreenManager do
             last_navigation: :push | :switch_to | :pop | nil,
             nested_navigations: non_neg_integer(),
             last_scope: :self | :nested | nil,
-            nested_focus: String.t() | nil
+            nested_focus: String.t() | nil,
+            widgets: [module()] | nil
           }
+
+  @doc false
+  # Sets the host's widget definitions on a copy of `manager`, for one
+  # render or one event (docs/adr/R-036.md, D5). Used by
+  # `LiveViewNative.UI.ScreenHost`.
+  @spec __put_widgets__(t(), [module()] | nil) :: t()
+  def __put_widgets__(%__MODULE__{} = manager, widgets), do: %{manager | widgets: widgets}
+
+  @doc false
+  # The assigns of `screen` with `widgets` set on each child manager under
+  # its declared `children:` keys, so a parent's `render(@child)` uses the
+  # host's widgets at every depth. Unchanged when `widgets` is `nil`.
+  @spec __screen_assigns__(Screen.t(), [module()] | nil) :: map()
+  def __screen_assigns__(%Screen{assigns: assigns}, nil), do: assigns
+
+  def __screen_assigns__(%Screen{assigns: assigns} = screen, widgets) do
+    Enum.reduce(children(screen), assigns, fn key, assigns ->
+      case Map.get(assigns, key) do
+        %__MODULE__{} = child -> Map.put(assigns, key, %{child | widgets: widgets})
+        _other -> assigns
+      end
+    end)
+  end
 
   @doc """
   Returns an empty manager: no screens, no current screen, no history.
@@ -834,8 +878,11 @@ defmodule LiveViewNative.UI.ScreenManager do
 
   A `%LiveViewNative.UI.Widget{}` result is returned unchanged; the host
   validates the composed tree. A `~LVN` result is converted with
-  `LiveViewNative.UI.Template.to_widget/2` against
-  `LiveViewNative.UI.Widgets.core/0`. The function does not follow the
+  `LiveViewNative.UI.Template.to_widget/2` against the host's `:widgets`
+  when the manager is shown by a `LiveViewNative.UI.ScreenHost`, and
+  against `LiveViewNative.UI.Widgets.core/0` otherwise. Composite widgets
+  in the result are not expanded here; the host expands the composed
+  tree once. The function does not follow the
   active chain itself: a parent's `render/1` calls it on its child
   manager, whose current screen does the same for its own children, so it
   works at any depth. No callback runs.
@@ -849,7 +896,7 @@ defmodule LiveViewNative.UI.ScreenManager do
 
   Raises `ArgumentError` when `manager` is not a manager, when it has no
   current screen (`new/0`, or `new(start: :manual)` before `start/2`),
-  when a `~LVN` result is not a valid core widget tree (the message lists
+  when a `~LVN` result is not a valid widget tree (the message lists
   the errors), and when `render/1` returns anything else.
   """
   @spec render(t()) :: Widget.t()
@@ -859,7 +906,7 @@ defmodule LiveViewNative.UI.ScreenManager do
             "call start/2 first"
   end
 
-  def render(%__MODULE__{} = manager), do: render_screen(current(manager))
+  def render(%__MODULE__{} = manager), do: render_screen(current(manager), manager.widgets)
   def render(manager), do: raise_manager!(:render, 1, manager)
 
   @doc """
@@ -1230,7 +1277,11 @@ defmodule LiveViewNative.UI.ScreenManager do
   # event (steps 2 to 6 of Decision 2).
   defp dispatch_nested(manager, current, handler, event) do
     chain = chain(manager, "dispatch_event/3")
-    owner = if match?([_, _ | _], chain), do: owner!(chain, event.widget_id), else: 0
+
+    owner =
+      if match?([_, _ | _], chain),
+        do: owner!(chain, event.widget_id, manager.widgets),
+        else: 0
 
     if owner == 0 do
       dispatch_parent(manager, current, handler, event)
@@ -1263,10 +1314,12 @@ defmodule LiveViewNative.UI.ScreenManager do
   defp dispatch_child(manager, current, handler, event) do
     {key, child} = active_child(current, "dispatch_event/3")
 
+    # The child routes with the host's widgets too; the stored child keeps
+    # its own `widgets` (docs/adr/R-036.md, D5).
     new_child =
-      case dispatch_event(child, handler, event) do
-        {:ok, new_child} -> new_child
-        {:error, :empty_history, new_child} -> new_child
+      case dispatch_event(%{child | widgets: manager.widgets}, handler, event) do
+        {:ok, new_child} -> %{new_child | widgets: child.widgets}
+        {:error, :empty_history, new_child} -> %{new_child | widgets: child.widgets}
       end
 
     new = store(manager, %{current | assigns: Map.put(current.assigns, key, new_child)})
@@ -1305,7 +1358,7 @@ defmodule LiveViewNative.UI.ScreenManager do
           Navigation.focus_target(render(old), render(new), event)
         else
           id = event.widget_id
-          if is_binary(id) and id in widget_ids(render(new)), do: id
+          if is_binary(id) and id in expanded_ids(render(new), new.widgets), do: id
         end
     end
   end
@@ -1352,8 +1405,8 @@ defmodule LiveViewNative.UI.ScreenManager do
   # Returns the index of the screen in `chain` that owns `id`: the last
   # one whose own ids (its ids minus those of the next screen) contain it,
   # or 0. Raises when two screens own the same id.
-  defp owner!(chain, id) do
-    all = Enum.map(chain, &widget_ids(render_screen(&1)))
+  defp owner!(chain, id, widgets) do
+    all = Enum.map(chain, &expanded_ids(render_screen(&1, widgets), widgets))
     own = Enum.zip_with(all, tl(all) ++ [[]], fn ids, next -> ids -- next end)
 
     chain
@@ -1444,20 +1497,25 @@ defmodule LiveViewNative.UI.ScreenManager do
     end)
   end
 
-  defp render_screen(%Screen{module: module, assigns: assigns}) do
-    case module.render(assigns) do
+  # The screen's tree, unexpanded: the host expands the composed tree once
+  # (docs/adr/R-036.md, D5). `widgets` are the host's widget definitions,
+  # or `nil` for `Widgets.core()`.
+  defp render_screen(%Screen{module: module} = screen, widgets) do
+    case module.render(__screen_assigns__(screen, widgets)) do
       %Widget{} = widget ->
         widget
 
       %Phoenix.LiveView.Rendered{} = rendered ->
-        case Template.to_widget(rendered, widgets: Widgets.core()) do
+        case Template.to_widget(rendered, widgets: widgets || Widgets.core()) do
           {:ok, widget} ->
             widget
 
           {:error, errors} ->
+            kind = if widgets, do: "widget tree", else: "core widget tree"
+
             raise ArgumentError,
                   "render/1: #{inspect(module)}.render/1 returned a ~LVN template that is not " <>
-                    "a valid core widget tree: #{inspect(errors)}"
+                    "a valid #{kind}: #{inspect(errors)}"
         end
 
       other ->
@@ -1466,6 +1524,22 @@ defmodule LiveViewNative.UI.ScreenManager do
                 "a ~LVN template, got: #{inspect(other)}"
     end
   end
+
+  # The ids of a screen tree after its composites are expanded, so the
+  # inner ids of a composite, such as "wifi-switch", are found
+  # (docs/adr/R-036.md, D5). Without composites, or when the tree does not
+  # validate, the ids of the tree as rendered.
+  defp expanded_ids(tree, widgets) when is_list(widgets) do
+    with true <- Composite.composites?(tree, widgets),
+         {:ok, filled} <- WidgetDef.validate_tree(tree, widgets),
+         {:ok, expanded} <- Composite.expand(filled, widgets) do
+      widget_ids(expanded)
+    else
+      _other -> widget_ids(tree)
+    end
+  end
+
+  defp expanded_ids(tree, _widgets), do: widget_ids(tree)
 
   # The ids of a widget tree in pre-order, repeats included.
   defp widget_ids(%Widget{id: id, children: children}) do

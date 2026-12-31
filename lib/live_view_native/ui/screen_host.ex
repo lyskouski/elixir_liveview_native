@@ -545,7 +545,9 @@ defmodule LiveViewNative.UI.ScreenHost do
       Kernel.def(__lvn_ui_screen_routing__(), do: @lvn_ui_screen_routing)
 
       @doc false
-      Kernel.def(widget_tree(assigns), do: LiveViewNative.UI.ScreenHost.__widget_tree__(assigns))
+      Kernel.def(widget_tree(assigns),
+        do: LiveViewNative.UI.ScreenHost.__widget_tree__(assigns, __lvn_ui_app__().widgets)
+      )
 
       unquote(handle_event)
       unquote(handle_params)
@@ -661,12 +663,16 @@ defmodule LiveViewNative.UI.ScreenHost do
   end
 
   @doc false
-  # The host's `widget_tree/1`. The result is validated by
-  # `LiveViewNative.UI.App` against the host's `:widgets`.
-  @spec __widget_tree__(map()) :: LiveViewNative.UI.Widget.t() | Phoenix.LiveView.Rendered.t()
-  def __widget_tree__(assigns) do
-    %Screen{module: module, assigns: screen_assigns} = current_screen(assigns)
-    module.render(screen_assigns)
+  # The host's `widget_tree/1`. The result is validated, and its composites
+  # expanded, by `LiveViewNative.UI.App` against the host's `:widgets`.
+  # The child managers of the current screen get `widgets` for this render
+  # only, so nested `~LVN` screens can use the host's composites
+  # (docs/adr/R-036.md, D5).
+  @spec __widget_tree__(map(), [module()] | nil) ::
+          LiveViewNative.UI.Widget.t() | Phoenix.LiveView.Rendered.t()
+  def __widget_tree__(assigns, widgets \\ nil) do
+    %Screen{module: module} = screen = current_screen(assigns)
+    module.render(ScreenManager.__screen_assigns__(screen, widgets))
   end
 
   @doc false
@@ -742,10 +748,17 @@ defmodule LiveViewNative.UI.ScreenHost do
           {:noreply, Phoenix.LiveView.Socket.t()}
   def __handle_event__(handler, event, socket) do
     old = manager(socket)
+    %{widgets: widgets} = socket.view.__lvn_ui_app__()
 
-    case ScreenManager.dispatch_event(old, handler, event) do
-      {:ok, manager} -> {:noreply, navigated(socket, old, manager)}
-      {:error, :empty_history, manager} -> {:noreply, put_manager(socket, manager)}
+    # Routing sees the host's widgets, so an event from inside a composite
+    # reaches the screen that rendered it; the stored manager keeps none
+    # (docs/adr/R-036.md, D5).
+    case ScreenManager.dispatch_event(ScreenManager.__put_widgets__(old, widgets), handler, event) do
+      {:ok, manager} ->
+        {:noreply, navigated(socket, old, ScreenManager.__put_widgets__(manager, nil))}
+
+      {:error, :empty_history, manager} ->
+        {:noreply, put_manager(socket, ScreenManager.__put_widgets__(manager, nil))}
     end
   end
 

@@ -111,6 +111,7 @@ defmodule LiveViewNative.UI.WidgetDefTest do
                type: "Column",
                props: [],
                events: %{},
+               composite: false,
                accessibility: %{
                  decorative: false,
                  role: :generic,
@@ -1762,6 +1763,122 @@ defmodule LiveViewNative.UI.WidgetDefTest do
       assert WidgetDef.role(card, Widget.new("Card")) == :generic
       assert WidgetDef.role(AllTypes.__widget_def__(), Widget.new("AllTypes")) == nil
       assert WidgetDef.role(Button.__widget_def__(), Widget.new("Button", label: "Go")) == :button
+    end
+  end
+
+  # Composite widgets (docs/adr/R-036.md, D1).
+  describe "composite widgets" do
+    alias LiveViewNative.UI.TestComposites.SettingRow
+
+    test "a composite compiles with composite: true and accessibility: nil" do
+      definition = SettingRow.__widget_def__()
+
+      assert definition.type == "SettingRow"
+      assert definition.composite == true
+      assert definition.accessibility == nil
+      assert Map.keys(definition.events) == [:on_change]
+      assert definition.events.on_change.value == :boolean
+
+      assert Enum.map(definition.props, & &1.name) ==
+               [:title, :description, :checked, :disabled, :action]
+
+      assert WidgetDef.composite?(SettingRow)
+      assert WidgetDef.composite?(definition)
+    end
+
+    test "every core widget has composite: false" do
+      for module <- LiveViewNative.UI.Widgets.core() do
+        assert module.__widget_def__().composite == false, inspect(module)
+        refute WidgetDef.composite?(module)
+      end
+
+      assert Button.__widget_def__().composite == false
+    end
+
+    test "validate_props/1 validates the composite's props like any widget's" do
+      assert SettingRow.validate_props(%{title: "Wi-Fi"}) ==
+               {:ok, %{checked: false, disabled: false, title: "Wi-Fi"}}
+
+      assert [%{reason: :missing_required_prop, prop: :title}] =
+               SettingRow.validate_props(%{}) |> elem(1)
+
+      assert [%{reason: :invalid_prop_value, prop: :checked}] =
+               SettingRow.validate_props(%{title: "Wi-Fi", checked: "yes"}) |> elem(1)
+
+      assert [%{reason: :unknown_prop, prop: :tittle} = error] =
+               SettingRow.validate_props(%{title: "Wi-Fi", tittle: "x"}) |> elem(1)
+
+      assert error.message =~ "did you mean :title?"
+    end
+
+    test "role/2 is nil and hidden?/2 is false for a composite definition" do
+      node = Widget.new("SettingRow", id: "wifi", title: "Wi-Fi")
+      assert WidgetDef.role(SettingRow.__widget_def__(), node) == nil
+      refute WidgetDef.hidden?(SettingRow.__widget_def__(), node)
+    end
+
+    test "composite: true without build/1 does not compile" do
+      {module, message} =
+        compile_error("NoBuild", "prop :title, :string", ~s(, type: "Row1", composite: true))
+
+      assert message =~ module
+      assert message =~ "must define build/1"
+    end
+
+    test "composite: true with accessibility/1 does not compile" do
+      {module, message} =
+        compile_error(
+          "CompositeA11y",
+          """
+          accessibility role: :generic
+          def build(w), do: w
+          """,
+          ~s(, type: "Row2", composite: true)
+        )
+
+      assert message =~ module
+      assert message =~ "must not call accessibility/1"
+    end
+
+    test "composite: true with an event that declares part: does not compile" do
+      {module, message} =
+        compile_error(
+          "CompositePart",
+          """
+          prop :delete_label, :string
+          event :on_delete, part: [role: :button, name: {:prop, :delete_label}]
+          def build(w), do: w
+          """,
+          ~s(, type: "Row3", composite: true)
+        )
+
+      assert message =~ module
+      assert message =~ "event :on_delete"
+      assert message =~ "part:"
+    end
+
+    test "a :composite value that is not a boolean does not compile" do
+      {module, message} =
+        compile_error(
+          "CompositeYes",
+          "def build(w), do: w",
+          ~s(, type: "Row4", composite: "yes")
+        )
+
+      assert message =~ module
+      assert message =~ ~s(:composite must be true or false, got: "yes")
+    end
+
+    test "a widget that is not a composite still needs accessibility/1 (1.3.1, 4.1.2)" do
+      for {name, use_opts} <- [
+            {"NoA11yPlain", ~s(, type: "Row5")},
+            {"NoA11yNotComposite", ~s(, type: "Row6", composite: false)}
+          ] do
+        {module, message} = compile_error(name, "", use_opts)
+
+        assert message =~ module
+        assert message =~ "every widget must declare accessibility"
+      end
     end
   end
 end

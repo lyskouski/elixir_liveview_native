@@ -88,7 +88,6 @@ An app can hold several named screens, switch between them with transitions, kee
 
 A broad set of layout, input, navigation and feedback widgets with theming is available and rendered on the Web. A gallery app shows every widget.
 
-- [ ] **R-036** Custom composite widgets: users build new widgets from existing ones with validated props via `WidgetDef`, documented with a tested example
 - [ ] **R-037** Gallery example: `examples/gallery` shows every widget on its own screen, and a test renders every gallery screen without errors
 
 ### Phase 5: Desktop (Linux, Windows, macOS)
@@ -323,6 +322,8 @@ Open [localhost:4000/counter](http://localhost:4000/counter) and press "Add one"
 | Display | `Card`, `ListTile`, `Divider`, `Chip`, `Badge`, `Avatar`, `LinearProgress`, `CircularProgress` |
 | Animations | `AnimatedContainer`, `AnimatedOpacity`, `AnimatedSwitcher` |
 | Gestures | `GestureDetector`, with tap, double tap, long press and swipes, and a visible button for every gesture other than tap |
+
+An app can also [build its own widgets from these](docs/implementation-flow/R-036.md): a composite widget declares validated props and events with `WidgetDef` and is expanded into the components above on every platform.
 
 ### Next steps
 
