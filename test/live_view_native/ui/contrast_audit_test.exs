@@ -45,6 +45,8 @@ defmodule LiveViewNative.UI.ContrastAuditTest do
     {".lvn-chip--selected", :text, :surface, 4.5},
     {".lvn-form__error", :error, :background, 4.5},
     {".lvn-form__summary", :error, :background, 4.5},
+    # Audit R-035: was `border`, which Theme checks only at 3:1.
+    {".lvn-text-field__input::placeholder", :text, :background, 4.5},
     # Non-text (1.4.11, 2.4.7)
     {".lvn-button--outlined", :border, :background, 3.0},
     {".lvn-button--icon", :primary, :background, 3.0},
@@ -76,16 +78,6 @@ defmodule LiveViewNative.UI.ContrastAuditTest do
     {".lvn-snackbar__action:focus-visible", :focus, :surface, 3.0},
     {".lvn-tab:focus-visible", :focus, :background, 3.0},
     {".lvn-drawer__close:focus-visible", :focus, :surface, 3.0}
-  ]
-
-  # Pairs the audit found that `Theme` does not check at their minimum, and
-  # that this item could not close without changing an existing test or
-  # the ADR's decision (docs/accessibility.md, "Audit R-035", open gaps).
-  # They pass with the default theme only. Fixing one moves its row to
-  # @pairs, and the test below then fails, so the row must be moved.
-  @open_gaps [
-    # The TextField placeholder is text in `border` (checked at 3:1 only).
-    {".lvn-text-field__input::placeholder", :border, :background, 4.5}
   ]
 
   @focusable ~s(button, input, select, textarea, a[href], [tabindex="0"])
@@ -178,22 +170,6 @@ defmodule LiveViewNative.UI.ContrastAuditTest do
                  f == fg and b == bg and m >= minimum
                end),
                "#{selector}: Theme does not check #{fg} on #{bg} at #{minimum}:1"
-      end
-    end
-
-    test "open gaps pass with the default theme and are still not checked by Theme" do
-      for {selector, fg, bg, minimum} <- @open_gaps do
-        assert String.contains?(@css, selector)
-
-        for variant <- [:light, :dark] do
-          colors = Theme.effective_colors(Theme.default(), variant)
-          assert Theme.contrast_ratio(colors[fg], colors[bg]) >= minimum
-        end
-
-        refute Enum.any?(Theme.contrast_pairs(), fn {f, b, m, _} ->
-                 f == fg and b == bg and m >= minimum
-               end),
-               "#{selector} is now checked by Theme: move it from @open_gaps to @pairs"
       end
     end
 

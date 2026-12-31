@@ -900,6 +900,33 @@ defmodule LiveViewNative.UI.Widgets.InputsTest do
       refute Enum.any?(problems, &(&1.reason == :pointer_only))
       assert problems == []
     end
+
+    # Audit R-035 (1.4.3): the placeholder was drawn in `border`, which
+    # Theme checks only at 3:1, so a valid custom theme could give a
+    # placeholder below 4.5:1. It now uses a token Theme checks at 4.5:1.
+    test "the placeholder color is a pair Theme checks at 4.5:1 for text" do
+      css = File.read!(HTMLRenderer.stylesheet_path())
+
+      [body] =
+        Regex.run(~r/\n\.lvn-text-field__input::placeholder\s*\{([^}]*)\}/, css,
+          capture: :all_but_first
+        )
+
+      [token] =
+        Regex.run(~r/(?:^|;|\n)\s*color:\s*var\(--lvn-color-([a-z-]+)\)/, body,
+          capture: :all_but_first
+        )
+
+      fg = token |> String.replace("-", "_") |> String.to_existing_atom()
+
+      assert Enum.any?(
+               LiveViewNative.UI.Theme.contrast_pairs(),
+               &match?({^fg, :background, minimum, :text} when minimum >= 4.5, &1)
+             ),
+             "placeholder color #{fg} is not checked at 4.5:1 on background"
+
+      assert body =~ ~r/font-style:\s*italic/
+    end
   end
 
   describe "events through a UI App" do

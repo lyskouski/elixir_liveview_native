@@ -387,8 +387,15 @@
   border-radius: 0.25rem;
 }
 
+/*
+ * The placeholder is text, so it needs 4.5:1 (1.4.3). It uses the text
+ * color, which LiveViewNative.UI.Theme checks at 4.5:1 on the background
+ * for every theme, and italics tell it apart from an entered value
+ * without relying on color (1.4.1). Audit R-035.
+ */
 .lvn-text-field__input::placeholder {
-  color: var(--lvn-color-border);
+  color: var(--lvn-color-text);
+  font-style: italic;
   opacity: 1;
 }
 

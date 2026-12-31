@@ -51,7 +51,7 @@ The audit behind it:
 | 1.3.5 | Identify Input Purpose | AA | shared | `TextField` renders a native labelled input; the framework has no `autocomplete` prop yet, so the app cannot set the purpose of personal-data fields. Recorded as an open point for a later item. | `test/live_view_native/ui/widgets/inputs_test.exs` |
 | 1.4.1 | Use of Color | A | met by the framework | Every state that changes color also changes an ARIA state, text, an icon or the border: selected `ListTile` and `Chip` (`aria-pressed`, check icon), current `NavigationItem` (`aria-current`), selected `Tab` (`aria-selected`), invalid fields (`aria-invalid`, message), `Switch` (`checked`). | `test/live_view_native/ui/accessibility_audit_test.exs`, `test/live_view_native/ui/stylesheet_test.exs` |
 | 1.4.2 | Audio Control | A | not applicable | No core widget plays sound. | — |
-| 1.4.3 | Contrast (Minimum) | AA | met by the framework | `LiveViewNative.UI.Theme` rejects any theme below 4.5:1 for every text pair the stylesheet uses (`contrast_pairs/0`), in both variants. Disabled controls are exempt (incidental text). One open gap: the `TextField` placeholder, see "Audit R-035". | `test/live_view_native/ui/contrast_audit_test.exs`, `test/live_view_native/ui/theme_test.exs` |
+| 1.4.3 | Contrast (Minimum) | AA | met by the framework | `LiveViewNative.UI.Theme` rejects any theme below 4.5:1 for every text pair the stylesheet uses (`contrast_pairs/0`), in both variants. Disabled controls are exempt (incidental text). The `TextField` placeholder uses the text color (fixed in "Audit R-035"). | `test/live_view_native/ui/contrast_audit_test.exs`, `test/live_view_native/ui/theme_test.exs` |
 | 1.4.4 | Resize Text | AA | met by the framework | Every font size is in `rem` or `em`; no `px` font size, no fixed text heights, no `maximum-scale` or `user-scalable=no`. | `test/live_view_native/ui/contrast_audit_test.exs`, `test/live_view_native/ui/stylesheet_test.exs` |
 | 1.4.5 | Images of Text | AA | app responsibility | The framework renders text as text; the app must not put text in images. | — |
 | 1.4.10 | Reflow | AA | met by the framework | Rows, bars and grids wrap; boxes reflow at 320 CSS px; only `ScrollView` with `direction: :horizontal` scrolls in two dimensions. | `test/live_view_native/ui/stylesheet_test.exs` |
@@ -699,22 +699,11 @@ fails without it.
 | `Theme` did not check `border` on `surface`, although outlined controls sit on surface containers (1.4.11). | `lib/live_view_native/ui/theme.ex`: new pair `{:border, :surface}` at 3:1. | `test/live_view_native/ui/theme_test.exs`, `test/live_view_native/ui/widgets/theme_test.exs` | none |
 | `LinearProgress` and `CircularProgress` had no live region (4.1.3). | `lib/live_view_native/ui/html_renderer.ex`: `aria-live="polite"` on the widget's outer element. | `test/live_view_native/ui/widgets/display_test.exs` | `display/linear_progress_determinate.html`, `display/linear_progress_indeterminate.html`, `display/circular_progress_determinate.html`, `display/circular_progress_indeterminate.html` |
 | The tab panel is focusable (`tabindex="0"`) but had no `:focus-visible` rule (2.4.7). | `priv/static/live_view_native_ui.css`: `[role="tabpanel"][tabindex="0"]:focus-visible` with a 2px focus outline. | `test/live_view_native/ui/widgets/app_structure_test.exs` | none |
+| The `TextField` placeholder is text drawn in `border`, which `Theme` checks only at 3:1, so a custom `border` between 3:1 and 4.5:1 passed `Theme.new/1` and gave a placeholder below 4.5:1 (1.4.3). | `priv/static/live_view_native_ui.css`: the placeholder uses `--lvn-color-text` (checked at 4.5:1 on `background`) and is italic, so it still looks different from an entered value without relying on color (1.4.1). `test/live_view_native/ui/stylesheet_test.exs` checked the old color and now checks the new one. | `test/live_view_native/ui/widgets/inputs_test.exs` | none |
 | `assert_widget/2` raised a `KeyError` for an accessibility key of a closed `Dialog`, `BottomSheet` or server-mode `Tooltip`, which have no accessibility node. | `lib/live_view_native/ui/test.ex`: a clear failure that says the widget is not exposed to assistive technology. | `test/live_view_native/ui/widgets/overlays_test.exs` | none |
 
 Open gaps, for a person to decide:
 
-- **`TextField` placeholder (1.4.3).** The placeholder is text drawn in
-  `border` on the field's `background`, and `Theme` checks that pair only
-  at 3:1. The defaults pass (4.54:1 light, 5.8:1 dark), but a custom
-  `border` between 3:1 and 4.5:1 passes `Theme.new/1` and gives a
-  placeholder below 4.5:1. Both fixes change existing behavior that tests
-  pin: adding `{:border, :background, 4.5}` to `Theme` rejects themes that
-  `test/live_view_native/ui/theme_test.exs` and
-  `test/live_view_native/ui/widgets/theme_test.exs` use as valid (background
-  `#dddddd`), and drawing the placeholder in `text` changes the rule that
-  `test/live_view_native/ui/stylesheet_test.exs` pins. The pair is listed
-  as an open gap in `test/live_view_native/ui/contrast_audit_test.exs`,
-  which fails once `Theme` checks it, so the row is moved then.
 - **Input purpose (1.3.5).** `TextField` has no `autocomplete` prop.
 - **Progress announcements.** The progress live region announces text
   changes inside the widget. Its visible label is `aria-hidden`, and
