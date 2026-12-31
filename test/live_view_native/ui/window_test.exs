@@ -385,6 +385,44 @@ defmodule LiveViewNative.UI.WindowTest do
     refute log =~ @token
   end
 
+  test "a backend process that crashes with the URL leaks no token to the exit reason or the log",
+       %{name: name} do
+    defmodule CrashingBackend do
+      @behaviour LiveViewNative.UI.Window.Backend
+
+      def open(_config) do
+        pid =
+          spawn(fn ->
+            receive do
+              {:crash, reason} -> exit(reason)
+            end
+          end)
+
+        {:ok, pid}
+      end
+
+      def set_title(_, _), do: :ok
+      def close(_), do: :ok
+    end
+
+    log =
+      capture_log([level: :debug], fn ->
+        {:ok, window} = Window.open(url: @url, backend: CrashingBackend, name: name)
+        ref = Process.monitor(window.pid)
+        handle = :sys.get_state(window.pid).handle
+
+        send(handle, {:crash, {:load_failed, @url}})
+
+        assert_receive {:DOWN, ^ref, :process, _, {:backend_down, _} = reason}, 5_000
+        refute inspect(reason) =~ @token
+        # Let the crash report reach the log before it is read.
+        Process.sleep(100)
+      end)
+
+    assert log =~ "backend stopped"
+    refute log =~ @token
+  end
+
   test "validation errors for a bad URL never quote it" do
     bad = "https://127.0.0.1:4555/start?lvn_desktop_token=#{@token}"
     assert {:error, errors} = Window.open(url: bad, backend: MockBackend)

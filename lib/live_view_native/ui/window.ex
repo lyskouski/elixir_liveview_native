@@ -190,8 +190,17 @@ defmodule LiveViewNative.UI.Window do
           :exit, _ -> :ok
         end
 
+        # A window that does not stop in time is killed, so close/1 never
+        # blocks its caller forever.
         receive do
           {:DOWN, ^ref, :process, _, _} -> :ok
+        after
+          @call_timeout ->
+            Process.exit(pid, :kill)
+
+            receive do
+              {:DOWN, ^ref, :process, _, _} -> :ok
+            end
         end
     end
   end
@@ -660,7 +669,14 @@ defmodule LiveViewNative.UI.Window do
   def handle_info({:DOWN, ref, :process, _, reason}, %{handle_ref: ref} = state) do
     reason = redact(reason, state.window.url)
     Logger.warning("LiveViewNative.UI.Window backend stopped: " <> inspect(reason))
-    {:stop, {:backend_down, reason}, %{state | closed: true}}
+    # Stop from a message of our own: the GenServer crash report prints the
+    # last message, and the backend's raw :DOWN reason may hold the token.
+    send(self(), {:lvn_window_backend_down, reason})
+    {:noreply, %{state | closed: true, handle_ref: nil}}
+  end
+
+  def handle_info({:lvn_window_backend_down, reason}, state) do
+    {:stop, {:backend_down, reason}, state}
   end
 
   def handle_info(_message, state), do: {:noreply, state}
