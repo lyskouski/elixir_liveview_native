@@ -276,6 +276,8 @@ defmodule LiveViewNative.UI.HotReloadTest do
       {:ok, plain, _html} = live(conn, "/hot_reload/plain")
       tap(view, "inc")
       tap(view, "inc")
+      pid = view.pid
+      before = render(view)
 
       file = syntax_error!(tmp)
       line = quietly(fn -> change!([file]) && await_line("Compile error in ") end)
@@ -315,6 +317,17 @@ defmodule LiveViewNative.UI.HotReloadTest do
 
       assert view |> render() |> text("#count") == "3"
       assert plain |> render() |> text("#plain-count") == "1"
+
+      # State is kept as for a changed widget: same process, screen,
+      # history and navigation counter.
+      after_fix = render(view)
+      assert view.pid == pid
+      assert ScreenHost.current_screen(assigns(view)).name == :first
+      assert ScreenManager.history(manager(view)) == []
+
+      assert attr(after_fix, "#lvn-screen", "data-lvn-nav") ==
+               attr(before, "#lvn-screen", "data-lvn-nav")
+
       assert %Status{error: nil, notice: {:fixed, _}} = HotReload.status()
       assert HotReload.reload() == :ok
     end
@@ -394,8 +407,11 @@ defmodule LiveViewNative.UI.HotReloadTest do
 
       _ = html
 
-      # The new screen can be reached.
+      # The new screen can be reached: the fresh manager knows it, and a
+      # push makes it current.
       assert Map.has_key?(manager(fresh).screens, :third)
+      pushed = ScreenManager.push(manager(fresh), :third)
+      assert ScreenManager.current(pushed).name == :third
     end
 
     test "changing a screen's options restarts and names the option", %{conn: conn, tmp: tmp} do

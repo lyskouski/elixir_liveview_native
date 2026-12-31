@@ -518,8 +518,9 @@ defmodule LiveViewNative.UI.App do
       as `aria-keyshortcuts`; the hotkey can be remapped or turned off in
       the app keymap. The compiler message is a `<pre>` in a named region
       with `tabindex="0"`, so it scrolls with the keyboard, and it wraps,
-      so the page never scrolls in two directions. Its fixed colors have
-      at least 4.5:1 for text and 3:1 for the border and focus ring.
+      so the page never scrolls in two directions. Its colors come from
+      the theme tokens, with at least 4.5:1 for text and 3:1 for the
+      border and focus ring in the light and dark themes.
       "Compile error fixed" and "Restarted: <reason>" are announced by the
       polite `#lvn-announcer` region. A reload keeps `data-lvn-nav` and
       every widget `id`, so focus and scroll stay where they were. The

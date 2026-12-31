@@ -653,9 +653,11 @@ defmodule LiveViewNative.UI.HotReload do
       unless File.exists?(beam), do: File.write!(beam, binary)
 
       unless :erlang.module_loaded(module) do
-        # Mix leaves the purged module as old code, which blocks a load.
+        # Mix leaves the purged module as old code, which blocks a load. A
+        # module that cannot be loaded back (for example its `on_load`
+        # fails) is skipped, so one module never stops hot reload itself.
         _ = :code.purge(module)
-        {:module, ^module} = :code.load_binary(module, String.to_charlist(beam), binary)
+        _ = :code.load_binary(module, String.to_charlist(beam), binary)
       end
     end
 
