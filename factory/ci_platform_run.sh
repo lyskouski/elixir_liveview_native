@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs every check of one platform and fails if any of them fails.
-# Usage: bash ci/platform/run.sh linux|windows|macos|android|ios
+# Usage: bash factory/ci_platform_run.sh linux|windows|macos|android|ios
 set -uo pipefail
 platform="${1:?platform missing}"
-cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 mkdir -p ci/output
 failed=0 count=0
 for script in ci/platform/"$platform"/*.sh; do
