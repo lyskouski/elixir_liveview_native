@@ -76,15 +76,24 @@ defmodule LiveViewNative.UI.BuildTest do
     assert_raise FunctionClauseError, fn -> Build.plan(@project, :tv, mode: :run) end
   end
 
+  # Only the keys the steps write are compared. Other async tests lazily cache
+  # unrelated keys (such as :plugins_map) in the :live_view_native env, so
+  # comparing the whole env races with them.
+  defp watched_env do
+    {Application.fetch_env(:live_view_native, :target),
+     Application.fetch_env(:live_view_native, :project),
+     Application.fetch_env(:phoenix, :serve_endpoints),
+     Application.get_all_env(:counter)}
+  end
+
   test "plan/3 touches no env" do
-    before = {Application.get_all_env(:live_view_native), Application.get_all_env(:phoenix)}
+    before = watched_env()
 
     for target <- LiveViewNative.UI.Target.all(), mode <- [:run, :package] do
       Build.plan(@project, target, mode: mode)
     end
 
-    assert {Application.get_all_env(:live_view_native), Application.get_all_env(:phoenix)} ==
-             before
+    assert watched_env() == before
   end
 
   describe "patch_sys_config/2" do
