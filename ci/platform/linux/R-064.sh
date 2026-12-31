@@ -96,6 +96,13 @@ check() {
   done
 }
 
+# show_failures LOG: repeats each ExUnit failure block at the end of the
+# output, so a CI log cut to its last lines still names the failing test.
+show_failures() {
+  echo "R-064: failures in $1:" >&2
+  grep -n -A 25 -E '^ +[0-9]+\) (test|doctest)' "$1" >&2 || echo "  (no failure block found)" >&2
+}
+
 install_missing
 mix deps.get
 
@@ -104,7 +111,11 @@ set +e
 with_display mix test --only wx --trace 2>&1 | tee "$OUT/R-064-linux-wx.log"
 status=${PIPESTATUS[0]}
 set -e
-[ "$status" -eq 0 ] || { echo "R-064: mix test --only wx exited $status" >&2; exit 1; }
+[ "$status" -eq 0 ] || {
+  show_failures "$OUT/R-064-linux-wx.log"
+  echo "R-064: mix test --only wx exited $status" >&2
+  exit 1
+}
 check "$OUT/R-064-linux-wx.log" 10 "R-064 W1" "R-064 W2" "R-064 W3"
 
 echo "R-064: end-to-end key press"
@@ -115,7 +126,11 @@ set +e
 with_display mix test --only platform_e2e --trace 2>&1 | tee "$OUT/R-064-linux-e2e.log"
 status=${PIPESTATUS[0]}
 set -e
-[ "$status" -eq 0 ] || { echo "R-064: mix test --only platform_e2e exited $status" >&2; exit 1; }
+[ "$status" -eq 0 ] || {
+  show_failures "$OUT/R-064-linux-e2e.log"
+  echo "R-064: mix test --only platform_e2e exited $status" >&2
+  exit 1
+}
 check "$OUT/R-064-linux-e2e.log" 1 "runs the Open handler exactly once"
 
 echo "R-064: linux checks passed; output in $OUT/"
