@@ -19,6 +19,11 @@ wx_skip_reason =
       nil
   end
 
+# `--only wx` overrides the exclusion below, so the wx test module also tags
+# itself `:skip` with this reason: on a machine without wx it skips cleanly
+# instead of failing on `{:error, :unsupported}`.
+Application.put_env(:live_view_native, :wx_skip_reason, wx_skip_reason)
+
 wx_exclude =
   if wx_skip_reason do
     IO.puts("Excluding :wx tests: #{wx_skip_reason}. Run them with mix test --only wx.")
@@ -26,6 +31,19 @@ wx_exclude =
   else
     []
   end
+
+# WebKitGTK aborts the VM at exit once a wx WebView has been destroyed: its
+# atexit handler unrefs a GObject from an ERTS scheduler thread, not the GTK
+# main thread (seen with libwebkit2gtk-4.1 on Linux). Every test passes, yet
+# `mix test` exits 134 with a core dump. When the :wx tests can run, the VM
+# therefore halts without running C atexit handlers, keeping the exit status.
+System.at_exit(fn status ->
+  if is_nil(wx_skip_reason) do
+    # Lets the stdio port write ExUnit's last lines before the halt.
+    Process.sleep(100)
+    :erlang.halt(status, flush: false)
+  end
+end)
 
 # The :release tests build and start a real release of examples/counter
 # (docs/adr/R-095.md). Run them with `mix test --only release`.

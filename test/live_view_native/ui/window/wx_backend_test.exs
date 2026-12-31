@@ -15,6 +15,14 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
   @moduletag :wx
   @moduletag :capture_log
 
+  # Set by test/test_helper.exs when :wx, :wxWebView or a display is missing.
+  # `:skip` still applies under `mix test --only wx`.
+  # Read with :application, as Application.get_env/2 in a module body warns.
+  case :application.get_env(:live_view_native, :wx_skip_reason) do
+    {:ok, reason} when is_binary(reason) -> @moduletag skip: reason
+    _ -> :ok
+  end
+
   @base_config [
     secret_key_base: String.duplicate("desktop-secret-", 5),
     live_view: [signing_salt: "desktopLiveSalt1"],

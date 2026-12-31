@@ -25,12 +25,46 @@ defmodule LiveViewNativeTest.DesktopErrorHTML do
   def render(template, _assigns), do: Phoenix.Controller.status_message_from_template(template)
 end
 
+defmodule LiveViewNativeTest.DesktopLayouts do
+  # The root layout of the desktop test LiveView. It loads the Phoenix and
+  # LiveView client from deps and connects the LiveSocket, so a real WebView
+  # (the :wx test W6 in docs/adr/R-039.md) opens /live/websocket and the
+  # LiveView mounts connected. It has no <title>.
+  use Phoenix.Component
+
+  def root(assigns) do
+    ~H"""
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="utf-8" />
+        <meta name="csrf-token" content={Phoenix.Controller.get_csrf_token()} />
+        <script src="/phoenix.min.js">
+        </script>
+        <script src="/phoenix_live_view.min.js">
+        </script>
+        <script>
+          const csrf = document.querySelector("meta[name='csrf-token']").getAttribute("content");
+          new LiveView.LiveSocket("/live", Phoenix.Socket, {params: {_csrf_token: csrf}}).connect();
+        </script>
+      </head>
+      <body>
+        {@inner_content}
+      </body>
+    </html>
+    """
+  end
+end
+
 defmodule LiveViewNativeTest.DesktopRouter do
   use Phoenix.Router
   import Phoenix.LiveView.Router
+  import Phoenix.Controller, only: [put_root_layout: 2, protect_from_forgery: 2]
 
   pipeline :browser do
     plug(:fetch_session)
+    plug(:protect_from_forgery)
+    plug(:put_root_layout, html: {LiveViewNativeTest.DesktopLayouts, :root})
     plug(:report_cookies)
   end
 
@@ -68,6 +102,16 @@ defmodule LiveViewNativeTest.DesktopEndpoint do
     from: :live_view_native,
     gzip: false,
     only: ~w(live_view_native_ui.css)
+  )
+
+  # The LiveView client for the root layout (LiveViewNativeTest.DesktopLayouts).
+  plug(Plug.Static, at: "/", from: :phoenix, gzip: false, only: ~w(phoenix.min.js))
+
+  plug(Plug.Static,
+    at: "/",
+    from: :phoenix_live_view,
+    gzip: false,
+    only: ~w(phoenix_live_view.min.js)
   )
 
   plug(Plug.RequestId)
