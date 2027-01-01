@@ -20,4 +20,4 @@ Use exactly this shape, because a script parses it:
 - Start with the decisions everything depends on: what is kept from the current LiveView Native code, how rendering works on each platform, and how a screen and its widgets are described.
 - Reach one thin example app running on one platform early. Widen to more components and platforms after that.
 - Cover screen management comparable to Kivy, a component library comparable to Flutter, and Windows, Linux, macOS, iOS, Android and Web.
-- Prefer items that can be verified by `mix test` on Linux. Mark items that need a Mac, a device or a signing account with "(needs a person)" and put them last in their phase.
+- Prefer items that can be verified by `mix test` on Linux. Items that need another system are verified by a CI job on that system, an emulator or a simulator. Do not plan items that need a person. Where an account or a secret is required, the item builds and tests everything without it, and describes the one-time setup in a guide.
