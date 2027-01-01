@@ -12,6 +12,8 @@ This page was written in the implementation stage on a Linux machine, before the
 
 The first Windows run (commit 83c1fa1) stopped at the first gate, the root unit tests. So nothing under "Checked on the Windows runner" was shown by that run. The causes that were found were fixed in validation (see the implementation flow). Until a run passes, every line in that section is still unproved on Windows.
 
+The second Windows run (commit 97e372d) got past the unit tests, the `ui_task:windows` test, the build, the listing, the unpack, `sys.config`, the window, the WebView2 gate and the screenshot. The files in `ci/output/` show this. It stopped at the UI Automation content gate: the dump (`R-043-uia.txt`) held only the frame, with no `inc`, `dec` or `count`. The job log kept only the end of the job, so the exact FAIL line is not in the findings. The probable cause: Chromium, and so WebView2, builds the page's UI Automation tree only when an assistive technology is running, and the runner has none. The script now does two things before the start, as a running screen reader would. It turns on the system screen reader flag (`SPI_SETSCREENREADER`; the old value is put back at the end), and it passes `--force-renderer-accessibility` through `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` to the app's environment only. Neither changes the package or the page. So the UI Automation gate proves WebView2's role, name, value and `AcceleratorKey` mapping with an accessibility tree that is switched on. It does **not** prove that Narrator or NVDA switch that tree on by themselves. That is standard Chromium behaviour, and it stays unproved here (R-066). If the gate fails again, the script also writes the raw UI Automation view to `R-043-uia-raw.txt` and prints its first 60 lines in the job log.
+
 ### Proved on any system (root `mix test`)
 
 - `Build.plan/3` for `:windows`: the eight package steps in order, and the run steps (the Linux run steps with `:windows` in place of `:linux`).
@@ -43,6 +45,7 @@ The first Windows run (commit 83c1fa1) stopped at the first gate, the root unit 
 ### Not proved
 
 - Real Narrator or NVDA speech (R-066). UI Automation proves the mapping, not spoken output.
+- That a real screen reader switches on WebView2's accessibility tree by itself. The script switches it on with the screen reader flag and `--force-renderer-accessibility`.
 - The count change is not announced (WCAG 4.1.3, R-063).
 - `aarch64` packages. Only the `arch/1` unit test covers them; the runner is x86_64.
 - A machine without the Visual C++ 2015-2022 runtime or without the WebView2 Runtime. The runner has both. For a missing WebView2 Runtime, only the error line is proved, by unit tests.

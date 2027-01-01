@@ -301,6 +301,12 @@ public static class R043 {
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
   [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr pv, uint winIni);
+  [DllImport("user32.dll", SetLastError = true)] static extern bool SystemParametersInfo(uint action, uint param, ref int pv, uint winIni);
+  // SPI_GETSCREENREADER / SPI_SETSCREENREADER: the flag that Narrator, NVDA
+  // and JAWS set while they run. Chromium (and so WebView2) builds its
+  // accessibility tree for UI Automation when an assistive technology is on.
+  public static bool ScreenReader() { int on = 0; SystemParametersInfo(0x0046, 0, ref on, 0); return on != 0; }
+  public static void SetScreenReader(bool on) { SystemParametersInfo(0x0047, on ? 1u : 0u, IntPtr.Zero, 2); }
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hwnd, int index);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
@@ -395,6 +401,13 @@ function MinimalEnv($psi) {
   $sr = $env:SystemRoot
   $psi.EnvironmentVariables['PATH'] = "$sr\System32;$sr;$sr\System32\WindowsPowerShell\v1.0"
   $psi.EnvironmentVariables['LVN_LOG_LEVEL'] = 'debug'
+  # The runner has no screen reader, so Chromium would build no UI Automation
+  # tree for the page (the first CI run found only the frame: no inc, dec or
+  # count). A running screen reader switches that tree on; the flag does the
+  # same deterministically. It changes nothing in the package and nothing in
+  # the page; the gate still checks WebView2's own role, name and
+  # AcceleratorKey mapping (docs/platform_support.md).
+  $psi.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
 }
 
 function RunCmd($arguments) {
@@ -430,6 +443,7 @@ function FindErl($cmdPid, $seconds) {
   return $null
 }
 function StopAll {
+  if ($null -ne $script:ReaderWas) { [R043]::SetScreenReader($script:ReaderWas); $script:ReaderWas = $null }
   foreach ($p in $script:Started) {
     foreach ($d in (Descendants $p.Id)) { Stop-Process -Id $d.ProcessId -Force -ErrorAction SilentlyContinue }
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
@@ -502,8 +516,7 @@ function TextOf($e) {
   }
   return (($parts -join '').Trim())
 }
-function DumpUia($root, $path) {
-  $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+function DumpUia($root, $path, $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker) {
   $lines = New-Object System.Collections.Generic.List[string]
   $stack = New-Object System.Collections.Stack
   $stack.Push(@($root, 0))
@@ -533,6 +546,10 @@ try {
     if ($p.ExitCode -eq 0) { Fail "minimal PATH (where $tool finds it)" }
   }
   Pass 'minimal PATH (where erl, where elixir and where mix fail)'
+  # As a running screen reader does; restored by StopAll.
+  $script:ReaderWas = [R043]::ScreenReader()
+  [R043]::SetScreenReader($true)
+  Write-Output "R-043: screen reader flag on for the run (it was $($script:ReaderWas))"
 
   # -- 8. start ------------------------------------------------------------------
   $log = Join-Path $Out 'R-043-run.log'
@@ -587,11 +604,18 @@ try {
     Fail "UI Automation window ($($win.Current.ControlType.ProgrammaticName), name '$($win.Current.Name)')"
   }
   Pass 'UI Automation window (ControlType.Window, Name Counter)'
-  $inc = ById $win 'inc' 30
+  $inc = ById $win 'inc' 60
   $dec = ById $win 'dec' 10
   $count = ById $win 'count' 10
   DumpUia $win $uiaTxt
-  if (-not $inc -or -not $dec -or -not $count) { Fail 'UI Automation content (no inc, dec or count; see R-043-uia.txt)' }
+  if (-not $inc -or -not $dec -or -not $count) {
+    # The raw view also shows elements the control view hides, so a failure
+    # says whether the page's tree is missing or only filtered.
+    $raw = Join-Path $Out 'R-043-uia-raw.txt'
+    DumpUia $win $raw ([System.Windows.Automation.TreeWalker]::RawViewWalker)
+    Get-Content $raw | Select-Object -First 60 | ForEach-Object { Write-Output "  uia: $_" }
+    Fail 'UI Automation content (no inc, dec or count; see R-043-uia.txt and R-043-uia-raw.txt)'
+  }
   if ($inc.Current.ControlType -ne $CT::Button -or $inc.Current.Name.Trim() -ne '+') { Fail "UI Automation inc ($($inc.Current.ControlType.ProgrammaticName), name '$($inc.Current.Name)')" }
   if ($dec.Current.ControlType -ne $CT::Button -or $dec.Current.Name.Trim() -ne $Minus) { Fail "UI Automation dec ($($dec.Current.ControlType.ProgrammaticName), name '$($dec.Current.Name)')" }
   $text = TextOf $count
