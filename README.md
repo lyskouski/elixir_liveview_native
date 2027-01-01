@@ -96,7 +96,6 @@ A broad set of layout, input, navigation and feedback widgets with theming is av
 
 The same apps, from the same sources, run in a native desktop window with menus and file dialogs. CI builds and starts the packages for Linux, Windows and macOS, and CI sends them to the Snap Store, the Microsoft Store and the Mac App Store. Flathub is prepared by CI and submitted by a person.
 
-- [ ] **R-043** Windows packaging: `mix ui.package windows` builds a release that uses WebView2, verified by a CI job that builds and starts it headless
 - [ ] **R-044** macOS packaging: `mix ui.package macos` builds a signed and notarized `.app` bundle, verified by a CI job that builds and starts it headless
 - [ ] **R-097** Snap Store: `mix ui.package snap` builds a strictly confined snap that a CI job installs and starts headless, and the release pipeline uploads it with `snapcraft upload` to the channel the app chooses, using `SNAPCRAFT_STORE_CREDENTIALS`
 - [ ] **R-100** Microsoft Store: `mix ui.package msix` builds an MSIX package with the app's store identity, icons, version and the Visual C++ runtime, a CI job installs and starts it, and the release pipeline publishes it with the Microsoft Store CLI (`msstore publish`), and reports clearly when an earlier version is still in review
