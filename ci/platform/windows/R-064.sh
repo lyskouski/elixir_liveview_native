@@ -72,11 +72,99 @@ show_failures() {
 
 mix deps.get
 
+# The foreground lock (R-041 validation, docs/adr/R-041.md). A window that a
+# user starts from Explorer, the Start menu or a console in front becomes the
+# foreground window, because Windows lets the foreground process hand the
+# foreground on to what it launches. Here erl.exe is started by the runner
+# service, which is never in front, so Windows refuses to make its windows
+# the foreground window: the frame is only active inside its own thread
+# (wxTopLevelWindow:isActive/1 is true) and WebView2 never gets the system
+# keyboard focus, so document.hasFocus() stays false. The W6 test in
+# wx_backend_test.exs asks the page itself, so it needs the same start
+# condition a user gives. This step sets that condition once for the
+# session: a synthetic Shift press makes this process eligible to change
+# the foreground, and then it sets the foreground lock timeout to 0, the
+# documented setting under which SetForegroundWindow from any process
+# succeeds. It changes nothing in the app or the tests, and the app still
+# has to put the focus into the page itself.
+cat >"$OUT/R-064-foreground.ps1" <<'PS1'
+param([string]$Mode = 'unlock', [string]$Log = '')
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class R064Fg {
+  [DllImport("user32.dll", SetLastError = true)]
+  public static extern bool SystemParametersInfo(uint action, uint param, IntPtr pv, uint winIni);
+  [DllImport("user32.dll", SetLastError = true)]
+  public static extern bool SystemParametersInfo(uint action, uint param, out uint pv, uint winIni);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
+  public static string Title(IntPtr hwnd) {
+    var text = new StringBuilder(256);
+    GetWindowText(hwnd, text, 256);
+    return text.ToString();
+  }
+  public static void Shift() {
+    keybd_event(0x10, (byte)MapVirtualKey(0x10, 0), 0, UIntPtr.Zero);
+    keybd_event(0x10, (byte)MapVirtualKey(0x10, 0), 2, UIntPtr.Zero);
+  }
+}
+'@
+$SPI_GETFOREGROUNDLOCKTIMEOUT = 0x2000
+$SPI_SETFOREGROUNDLOCKTIMEOUT = 0x2001
+
+if ($Mode -eq 'watch') {
+  # Evidence for the CI log: the foreground window title every 500 ms, for at
+  # most 30 minutes, so a missed kill never keeps the job alive.
+  $stop = (Get-Date).AddMinutes(30)
+  while ((Get-Date) -lt $stop) {
+    $line = (Get-Date -Format 'HH:mm:ss.fff') + ' ' + [R064Fg]::Title([R064Fg]::GetForegroundWindow())
+    Add-Content -Path $Log -Value $line
+    Start-Sleep -Milliseconds 500
+  }
+  exit 0
+}
+
+[uint32]$before = 0
+[uint32]$after = 1
+[void][R064Fg]::SystemParametersInfo($SPI_GETFOREGROUNDLOCKTIMEOUT, 0, [ref]$before, 0)
+Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name ForegroundLockTimeout -Value 0 -Type DWord
+$ok = $false
+for ($i = 0; $i -lt 5 -and -not $ok; $i++) {
+  [R064Fg]::Shift()
+  Start-Sleep -Milliseconds 100
+  # SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
+  [void][R064Fg]::SystemParametersInfo($SPI_SETFOREGROUNDLOCKTIMEOUT, 0, [IntPtr]::Zero, 3)
+  $after = 1
+  [void][R064Fg]::SystemParametersInfo($SPI_GETFOREGROUNDLOCKTIMEOUT, 0, [ref]$after, 0)
+  $ok = ($after -eq 0)
+}
+Write-Output "R-064 foreground: lock timeout $before -> $after"
+if (-not $ok) { exit 1 }
+PS1
+fg_ps1="$(cygpath -w "$PWD/$OUT/R-064-foreground.ps1" 2>/dev/null || echo "$PWD/$OUT/R-064-foreground.ps1")"
+fg_log="$(cygpath -w "$PWD/$OUT/R-064-windows-foreground.log" 2>/dev/null || echo "$PWD/$OUT/R-064-windows-foreground.log")"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$fg_ps1" -Mode unlock || {
+  echo "R-064: could not lift the foreground lock, so no window of this run can take the keyboard focus" >&2
+  exit 1
+}
+
 echo "R-064: wx tests"
+: >"$OUT/R-064-windows-foreground.log"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$fg_ps1" -Mode watch -Log "$fg_log" \
+  </dev/null >/dev/null 2>&1 &
+fg_watch=$!
 set +e
 mix test --only wx --trace 2>&1 | tee "$OUT/R-064-windows-wx.log"
 status=${PIPESTATUS[0]}
 set -e
+kill "$fg_watch" 2>/dev/null || true
+echo "R-064: foreground windows during the wx tests (ci/output/R-064-windows-foreground.log):"
+cut -d' ' -f2- "$OUT/R-064-windows-foreground.log" | sort | uniq -c | head -n 40 || true
 [ "$status" -eq 0 ] || {
   show_failures "$OUT/R-064-windows-wx.log"
   echo "R-064: mix test --only wx exited $status" >&2

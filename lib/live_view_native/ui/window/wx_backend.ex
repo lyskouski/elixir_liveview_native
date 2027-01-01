@@ -332,8 +332,8 @@ defmodule LiveViewNative.UI.Window.WxBackend do
   #    does not get the toolkit focus from setFocus/1. navigate/1 runs the
   #    same focus move as Tab inside the frame, whose only child is the
   #    WebView, and that puts the focus in the page. It is not run when
-  #    setFocus/1 already worked: on some backends (seen on Windows CI) it
-  #    moves the focus out of the WebView instead.
+  #    setFocus/1 already worked, because on a backend where the WebView
+  #    takes the focus itself, a Tab-like move could carry it out again.
   # 2. `:set_focus`: if navigate/1 did not help either, setFocus/1 again, so
   #    wx at least records the WebView as focused, as before navigate/1.
   defp focus_step(step, state) do
