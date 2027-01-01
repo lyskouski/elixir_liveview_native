@@ -26,6 +26,20 @@ mix phx.server
 Open http://localhost:4000. It redirects to http://localhost:4000/gallery.
 Set `PORT` to use another port, for example `PORT=4010 mix phx.server`.
 
+## Run it on Linux
+
+The same sources open in a desktop window titled "Widget gallery":
+
+```
+cd examples/gallery
+mix deps.get
+mix ui.run linux
+```
+
+It needs a desktop session and the packages listed in the counter
+example's README (`erlang-wx` and WebKitGTK). The name, identifier, icon
+and start screen come from the `ui:` manifest in `mix.exs`.
+
 ## How it is built
 
 * `GalleryWeb.Catalog` is the single list of entries: one per module of

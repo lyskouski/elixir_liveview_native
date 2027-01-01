@@ -8,7 +8,17 @@ defmodule Gallery.MixProject do
       elixir: "~> 1.15",
       elixirc_paths: ["lib"],
       start_permanent: Mix.env() == :prod,
-      deps: deps()
+      deps: deps(),
+      # The app manifest, declared once (docs/adr/R-092.md). `/` only
+      # redirects, so the start screen is the index at /gallery.
+      ui: [
+        name: "Widget gallery",
+        id: "dev.livien.gallery",
+        icon: "assets/icon.svg",
+        start: "/gallery",
+        router: GalleryWeb.Router,
+        permissions: []
+      ]
     ]
   end
 

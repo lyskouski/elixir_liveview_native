@@ -5,7 +5,9 @@ defmodule GalleryWeb.Layouts do
   It sets the page language and title (WCAG 3.1.1, 2.4.2), links only the
   library stylesheet, and uses a viewport tag that allows zoom (no
   `maximum-scale`, no `user-scalable=no`; 1.4.4). The title is the current
-  screen's title, which the screen host keeps in `:page_title`.
+  screen's title, which the screen host keeps in `:page_title`. When no
+  screen sets one, it is the app name from the `ui:` manifest in `mix.exs`,
+  read with `LiveViewNative.UI.Project.current/0` (docs/adr/R-092.md).
   `viewport-fit=cover` lets browsers report the safe-area insets that the
   `SafeArea` widget pads by (docs/adr/R-093.md).
 
@@ -26,7 +28,7 @@ defmodule GalleryWeb.Layouts do
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="csrf-token" content={Phoenix.Controller.get_csrf_token()} />
-        <.live_title default="Widget gallery">{assigns[:page_title]}</.live_title>
+        <.live_title default={LiveViewNative.UI.Project.current().name}>{assigns[:page_title]}</.live_title>
         <LiveViewNative.UI.App.stylesheet />
         <script type="module" src="/assets/app.js">
         </script>
