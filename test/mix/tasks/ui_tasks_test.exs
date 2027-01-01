@@ -54,11 +54,32 @@ defmodule Mix.Tasks.UiTasksTest do
     # Compiling the fixture prunes the code path to the fixture's own (empty)
     # deps, which would hide this suite's modules from later tests.
     paths = :code.get_path()
+    protocols = loaded_protocols()
 
     try do
       Mix.Project.in_project(:ui_fixture, @fixture, [build_path: build], fn _ -> fun.() end)
     after
       :code.set_path(paths)
+      restore_protocols(protocols)
+    end
+  end
+
+  # Compiling the fixture also consolidates its protocols and loads them into
+  # this VM. They know only the fixture's implementations, so a later test
+  # that inspects, for example, a LiveViewNative.UI.Desktop struct would get
+  # the default Inspect output with the token in it. Every protocol whose
+  # loaded file changed is loaded again from the file it had before.
+  defp loaded_protocols do
+    for {module, file} <- :code.all_loaded(),
+        is_list(file),
+        function_exported?(module, :__protocol__, 1),
+        do: {module, file}
+  end
+
+  defp restore_protocols(protocols) do
+    for {module, file} <- protocols, :code.which(module) != file do
+      :code.purge(module)
+      {:module, ^module} = :code.load_abs(:filename.rootname(file))
     end
   end
 

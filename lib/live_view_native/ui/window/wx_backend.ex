@@ -58,6 +58,8 @@ defmodule LiveViewNative.UI.Window.WxBackend do
   @webview_backends ["wxWebViewWebKit", "wxWebViewEdge", "wxWebViewIE"]
   @timeout 5_000
   @open_timeout 30_000
+  # How long focus_step/2 waits after a focus move before it asks the page.
+  @focus_check_ms 200
 
   @doc false
   # The style bits used by the frame, by name, for tests.
@@ -249,20 +251,20 @@ defmodule LiveViewNative.UI.Window.WxBackend do
           # pointer action (2.1.1, 2.4.3; docs/adr/R-041.md, Implementation
           # notes, fallback for assumption 4).
           #
-          # setFocus/1 marks the WebView focused for wx, but on wxGTK the
-          # WebKit widget sits inside a container and does not get the
-          # toolkit's keyboard focus from it: the page then reports
-          # document.hasFocus() == false and gets no key until the user
-          # presses Tab. navigate/1 runs the same focus move as Tab inside
-          # the frame, whose only child is the WebView, so the toolkit focus
-          # lands in the page on every platform. It must be the last call:
-          # a setFocus/1 after it undoes the move on wxGTK
-          # (docs/adr/R-041.md, validation note on keyboard focus).
+          # setFocus/1 marks the WebView focused for wx. Whether the page
+          # then really has the toolkit's keyboard focus depends on the
+          # WebView backend, so the focus is checked in the page itself
+          # (document.hasFocus()) and the next step runs only when the page
+          # still has no focus; see focus_step/2.
           :wxWindow.raise(state.frame)
           :wxWindow.setFocus(state.webview)
-          _ = :wxWindow.navigate(state.webview)
+          Process.send_after(self(), {:lvn_wx_focus, :navigate}, @focus_check_ms)
           loop(%{state | focused: true})
         end
+
+      {:lvn_wx_focus, step} ->
+        focus_step(step, state)
+        loop(state)
 
       {:lvn_wx, from, {:set_title, title}} ->
         :wxFrame.setTitle(state.frame, title)
@@ -284,14 +286,7 @@ defmodule LiveViewNative.UI.Window.WxBackend do
         loop(state)
 
       {:lvn_wx, from, :page_focused?} ->
-        result =
-          try do
-            :wxWebView.runScript(state.webview, "String(document.hasFocus())") == {true, ~c"true"}
-          catch
-            _kind, _reason -> false
-          end
-
-        reply(from, result)
+        reply(from, page_has_focus?(state))
         loop(state)
 
       # Desktop services run here, because wx objects belong to the process
@@ -320,6 +315,40 @@ defmodule LiveViewNative.UI.Window.WxBackend do
       _ ->
         loop(state)
     end
+  end
+
+  defp page_has_focus?(state) do
+    :wxWebView.runScript(state.webview, "String(document.hasFocus())") == {true, ~c"true"}
+  catch
+    _kind, _reason -> false
+  end
+
+  # Keyboard focus in the page once it has loaded, without a pointer action
+  # or Tab (2.1.1, 2.4.3; docs/adr/R-041.md, validation note on keyboard
+  # focus). Each step runs only while the page still reports no focus, so
+  # the outcome, not the platform, decides what runs:
+  #
+  # 1. `:navigate`: on wxGTK the WebKit widget sits inside a container and
+  #    does not get the toolkit focus from setFocus/1. navigate/1 runs the
+  #    same focus move as Tab inside the frame, whose only child is the
+  #    WebView, and that puts the focus in the page. It is not run when
+  #    setFocus/1 already worked: on some backends (seen on Windows CI) it
+  #    moves the focus out of the WebView instead.
+  # 2. `:set_focus`: if navigate/1 did not help either, setFocus/1 again, so
+  #    wx at least records the WebView as focused, as before navigate/1.
+  defp focus_step(step, state) do
+    unless page_has_focus?(state) do
+      case step do
+        :navigate ->
+          _ = :wxWindow.navigate(state.webview)
+          Process.send_after(self(), {:lvn_wx_focus, :set_focus}, @focus_check_ms)
+
+        :set_focus ->
+          :wxWindow.setFocus(state.webview)
+      end
+    end
+  catch
+    _kind, _reason -> :ok
   end
 
   defp services_ctx(state), do: %{frame: state.frame, webview: state.webview}
