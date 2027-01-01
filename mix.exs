@@ -47,8 +47,8 @@ defmodule LiveViewNative.MixProject do
   # PLTs live in priv/plts so CI can cache them between runs. :mix is for
   # the Mix tasks in lib/mix, :wx for the desktop window backend
   # (docs/adr/R-039.md, D6), :ex_unit for LiveViewNativeTest, :iex for
-  # LiveViewNative.UI.Build. Run it with MIX_ENV=test: lib/live_view_native/test
-  # calls Floki, a test-only dependency.
+  # LiveViewNative.UI.Build. It runs in MIX_ENV=test (cli/0):
+  # lib/live_view_native/test calls Floki, a test-only dependency.
   defp dialyzer do
     [
       plt_local_path: "priv/plts",
@@ -58,6 +58,11 @@ defmodule LiveViewNative.MixProject do
       list_unused_filters: true
     ]
   end
+
+  # `mix dialyzer` defaults to MIX_ENV=test, so a plain `mix dialyzer` (as
+  # the AI Factory runs it, factory/prompts/5-validate.md) checks the same
+  # code as CI.
+  def cli, do: [preferred_envs: [dialyzer: :test]]
 
   def application do
     [
