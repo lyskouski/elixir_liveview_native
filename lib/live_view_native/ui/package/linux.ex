@@ -28,8 +28,8 @@ defmodule LiveViewNative.UI.Package.Linux do
   @type paths :: %{
           dir: Path.t(),
           top: String.t(),
-          desktop_file: Path.t(),
-          icon: Path.t(),
+          desktop_file: Path.t() | nil,
+          icon: Path.t() | nil,
           script: Path.t(),
           tarball: Path.t()
         }

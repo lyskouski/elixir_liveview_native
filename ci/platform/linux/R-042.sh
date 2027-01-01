@@ -41,7 +41,10 @@
 # a screenshot to ci/output/ with the prefix R-042-. It exits non-zero when
 # a check fails, when a targeted test was skipped or excluded, or when fewer
 # targeted tests ran than expected.
-set -euo pipefail
+set -Eeuo pipefail
+# A command that fails outside a check ends the script under set -e with no
+# message; this names it, so the CI log shows where the script stopped.
+trap 'echo "R-042: FAILED: line $LINENO: $BASH_COMMAND exited $?" >&2' ERR
 
 cd "$(dirname "$0")/../../.."
 ROOT="$PWD"
@@ -281,7 +284,10 @@ make_sysbin() {
         erl | erlc | escript | epmd | run_erl | to_erl | ct_run | dialyzer | typer | erl_call | \
           elixir | elixirc | iex | mix) continue ;;
       esac
-      [ -e "$dir/$name" ] || ln -s "$entry" "$dir/$name"
+      # -h too: a dangling symlink in /usr/bin is not -e, and /bin is often
+      # a link to /usr/bin, so the second pass would meet it again and
+      # `ln -s` would fail under set -e.
+      [ -e "$dir/$name" ] || [ -h "$dir/$name" ] || ln -s "$entry" "$dir/$name"
     done
   done
 }

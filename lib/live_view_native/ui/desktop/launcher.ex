@@ -396,6 +396,7 @@ defmodule LiveViewNative.UI.Desktop.Launcher do
   # The halt of run/2. With the wx exit guard installed it halts as the
   # guard does, without C atexit handlers; System.at_exit/1 callbacks may
   # not run under `eval`, so it does not rely on them.
+  @spec halt(non_neg_integer()) :: no_return()
   defp halt(status) do
     if wx_exit_guard_installed?() do
       Process.sleep(100)
