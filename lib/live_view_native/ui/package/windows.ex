@@ -142,26 +142,27 @@ defmodule LiveViewNative.UI.Package.Windows do
              is_binary(processor_architecture) do
     cpu = system_architecture |> String.split("-", parts: 2) |> hd() |> String.downcase()
 
-    cond do
-      cpu in ["x86_64", "amd64"] ->
-        {:ok, "x86_64"}
-
-      cpu in ["aarch64", "arm64"] ->
-        {:ok, "aarch64"}
-
-      wordsize == 8 and String.upcase(processor_architecture) == "AMD64" ->
-        {:ok, "x86_64"}
-
-      wordsize == 8 and String.upcase(processor_architecture) == "ARM64" ->
-        {:ok, "aarch64"}
-
-      true ->
+    case cpu_arch(cpu) || processor_arch(wordsize, String.upcase(processor_architecture)) do
+      nil ->
         {:error,
          "mix ui.package windows supports x86_64 and aarch64; this machine is " <>
            "#{system_architecture}, #{wordsize * 8}-bit, " <>
            "PROCESSOR_ARCHITECTURE=#{processor_architecture}"}
+
+      arch ->
+        {:ok, arch}
     end
   end
+
+  # The CPU part of a system architecture triple, as a future OTP may report.
+  defp cpu_arch(cpu) when cpu in ["x86_64", "amd64"], do: "x86_64"
+  defp cpu_arch(cpu) when cpu in ["aarch64", "arm64"], do: "aarch64"
+  defp cpu_arch(_cpu), do: nil
+
+  # PROCESSOR_ARCHITECTURE of a 64-bit VM, as the VM process sees it.
+  defp processor_arch(8, "AMD64"), do: "x86_64"
+  defp processor_arch(8, "ARM64"), do: "aarch64"
+  defp processor_arch(_wordsize, _processor_architecture), do: nil
 
   @doc """
   Returns the paths of the package of `project` (or `{app, version}`) under
@@ -265,19 +266,23 @@ defmodule LiveViewNative.UI.Package.Windows do
   """
   @spec write_zip(Path.t(), String.t(), Path.t()) :: :ok | {:error, String.t()}
   def write_zip(dir, top, zip) do
-    if Path.basename(dir) != top do
-      {:error, "cannot write #{zip}: #{dir} is not named #{top}"}
-    else
+    if Path.basename(dir) == top do
       _ = File.rm(zip)
 
       with :ok <- mkdir(Path.dirname(zip)) do
-        case :zip.create(String.to_charlist(zip), [String.to_charlist(top)],
-               cwd: String.to_charlist(Path.dirname(dir))
-             ) do
-          {:ok, _} -> :ok
-          {:error, reason} -> {:error, "cannot write #{zip}: #{inspect(reason)}"}
-        end
+        create_zip(Path.dirname(dir), top, zip)
       end
+    else
+      {:error, "cannot write #{zip}: #{dir} is not named #{top}"}
+    end
+  end
+
+  defp create_zip(parent, top, zip) do
+    case :zip.create(String.to_charlist(zip), [String.to_charlist(top)],
+           cwd: String.to_charlist(parent)
+         ) do
+      {:ok, _} -> :ok
+      {:error, reason} -> {:error, "cannot write #{zip}: #{inspect(reason)}"}
     end
   end
 
