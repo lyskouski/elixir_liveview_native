@@ -210,17 +210,15 @@ defmodule LiveViewNative.UI.Package.Linux do
 
     with :ok <- write(script, launcher_script(project.app), 0o755),
          :ok <- write(desktop_file, desktop_entry(project), 0o644),
-         :ok <- mkdir(Path.dirname(icon)),
-         :ok <- copy(source_icon, icon) do
-      :ok
+         :ok <- mkdir(Path.dirname(icon)) do
+      copy(source_icon, icon)
     end
   end
 
   defp write(path, content, mode) do
     with :ok <- mkdir(Path.dirname(path)),
-         :ok <- wrap(File.write(path, content), path),
-         :ok <- wrap(File.chmod(path, mode), path) do
-      :ok
+         :ok <- wrap(File.write(path, content), path) do
+      wrap(File.chmod(path, mode), path)
     end
   end
 
