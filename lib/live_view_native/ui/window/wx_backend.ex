@@ -136,6 +136,15 @@ defmodule LiveViewNative.UI.Window.WxBackend do
   def request_close(pid), do: call(pid, :request_close)
 
   @doc false
+  # For the desktop tests only (docs/adr/R-041.md, validation note on
+  # keyboard focus): whether the page in the WebView reports
+  # document.hasFocus(), so keys reach it without a pointer action or Tab.
+  # wx's own focus (findFocus/0) can name the WebView while the toolkit focus
+  # is elsewhere, so the tests ask the page.
+  @spec page_focused?(pid()) :: boolean() | {:error, term()}
+  def page_focused?(pid), do: call(pid, :page_focused?)
+
+  @doc false
   # Whether :wxWebView has a usable backend. Starts and destroys a wx
   # environment, so LiveViewNative.UI.Window.available?/0 runs it in a
   # separate process.
@@ -239,8 +248,19 @@ defmodule LiveViewNative.UI.Window.WxBackend do
           # that the system never focused could not take keys without a
           # pointer action (2.1.1, 2.4.3; docs/adr/R-041.md, Implementation
           # notes, fallback for assumption 4).
+          #
+          # setFocus/1 marks the WebView focused for wx, but on wxGTK the
+          # WebKit widget sits inside a container and does not get the
+          # toolkit's keyboard focus from it: the page then reports
+          # document.hasFocus() == false and gets no key until the user
+          # presses Tab. navigate/1 runs the same focus move as Tab inside
+          # the frame, whose only child is the WebView, so the toolkit focus
+          # lands in the page on every platform. It must be the last call:
+          # a setFocus/1 after it undoes the move on wxGTK
+          # (docs/adr/R-041.md, validation note on keyboard focus).
           :wxWindow.raise(state.frame)
           :wxWindow.setFocus(state.webview)
+          _ = :wxWindow.navigate(state.webview)
           loop(%{state | focused: true})
         end
 
@@ -261,6 +281,17 @@ defmodule LiveViewNative.UI.Window.WxBackend do
       {:lvn_wx, from, :request_close} ->
         _ = :wxWindow.close(state.frame)
         reply(from, :ok)
+        loop(state)
+
+      {:lvn_wx, from, :page_focused?} ->
+        result =
+          try do
+            :wxWebView.runScript(state.webview, "String(document.hasFocus())") == {true, ~c"true"}
+          catch
+            _kind, _reason -> false
+          end
+
+        reply(from, result)
         loop(state)
 
       # Desktop services run here, because wx objects belong to the process

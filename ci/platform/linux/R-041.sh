@@ -19,7 +19,10 @@
 #
 # Runs on a clean Ubuntu machine with Erlang/OTP and Elixir. It installs
 # xvfb, dbus, erlang-wx, xdotool and iproute2 when missing (ImageMagick when
-# possible), uses no secrets, and writes logs and a screenshot to
+# possible). Where xdotool or ImageMagick cannot be installed (no
+# passwordless sudo), R-041-x11.py does the same X11 steps through Xlib and
+# XTEST, still without any pointer action. It uses no secrets, and writes
+# logs and a screenshot to
 # ci/output/ with the prefix R-041-. It exits non-zero when a check fails,
 # when a targeted test was skipped, or when no targeted test ran.
 set -euo pipefail
@@ -58,9 +61,36 @@ install_missing() {
     sudo -n apt-get install -y -q imagemagick || echo "R-041: could not install imagemagick"
   fi
   local tool
-  for tool in xdotool Xvfb ss; do
+  for tool in Xvfb ss; do
     have "$tool" || { echo "R-041: $tool is missing" >&2; exit 1; }
   done
+  if ! have xdotool; then
+    have python3 || { echo "R-041: neither xdotool nor python3 is available" >&2; exit 1; }
+    echo "R-041: xdotool is missing; using $X11_HELPER (XTEST, no pointer action)"
+  fi
+}
+
+# The X11 actions of step 2: xdotool and ImageMagick when they are there,
+# otherwise R-041-x11.py, which does the same through Xlib and XTEST.
+X11_HELPER="ci/platform/linux/R-041-x11.py"
+x11() { python3 -I "$ROOT/$X11_HELPER" "$@"; }
+x_display_ok() { if have xdotool; then xdotool getdisplaygeometry >/dev/null 2>&1; else x11 display 2>/dev/null; fi; }
+x_wait_name() {
+  if have xdotool; then
+    timeout "$2" xdotool search --sync --name "^$1\$" | head -n 1
+  else
+    x11 wait-name "$1" "$2"
+  fi
+}
+x_window_name() { if have xdotool; then xdotool getwindowname "$1"; else echo "$2"; fi; }
+x_focus_name() { if have xdotool; then xdotool getwindowfocus getwindowname 2>/dev/null; else x11 focus-name; fi; }
+x_key() { if have xdotool; then xdotool key --clearmodifiers "$1"; else x11 key "$1"; fi; }
+x_screenshot() {
+  if have import; then
+    import -window root "$1"
+  else
+    x11 screenshot "$1"
+  fi
 }
 
 # Runs "$@" with a D-Bus session bus: the current one, or a new one.
@@ -169,10 +199,10 @@ start_display_and_bus() {
     export DISPLAY=":$n"
     local i
     for ((i = 0; i < 40; i++)); do
-      xdotool getdisplaygeometry >/dev/null 2>&1 && break
+      x_display_ok && break
       sleep 0.25
     done
-    xdotool getdisplaygeometry >/dev/null 2>&1 || fail "Xvfb did not start on $DISPLAY" "$OUT/R-041-xvfb.log"
+    x_display_ok || fail "Xvfb did not start on $DISPLAY" "$OUT/R-041-xvfb.log"
   fi
   if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && have dbus-daemon; then
     local lines
@@ -224,10 +254,10 @@ start_display_and_bus
 MIX_ENV=dev mix ui.run linux >"$RUN_LOG" 2>&1 &
 RUN_PID=$!
 
-WID=$(timeout 120 xdotool search --sync --name '^Counter$' | head -n 1) ||
+WID=$(x_wait_name Counter 120) ||
   fail "no X window named Counter within 120 s" "$RUN_LOG"
 [ -n "$WID" ] || fail "no X window named Counter within 120 s" "$RUN_LOG"
-echo "R-041: window $WID is named \"$(xdotool getwindowname "$WID")\""
+echo "R-041: window $WID is named \"$(x_window_name "$WID" Counter)\""
 
 wait_for_log "CONNECTED TO Phoenix.LiveView.Socket" 60 ||
   fail "the LiveView socket did not connect within 60 s" "$RUN_LOG"
@@ -240,32 +270,32 @@ echo "R-041: the log holds no token"
 
 # The screenshot comes first, so that it is there for diagnosis even when a
 # later check fails.
-if have import; then
-  import -window root "$OUT/R-041-counter.png" || true
-fi
-[ -s "$OUT/R-041-counter.png" ] || fail "no screenshot at $OUT/R-041-counter.png (is ImageMagick's import installed?)"
+x_screenshot "$OUT/R-041-counter.png" || true
+[ -s "$OUT/R-041-counter.png" ] || fail "no screenshot at $OUT/R-041-counter.png"
 echo "R-041: screenshot saved"
 
 # Focus without any pointer action (2.1.1, 2.4.3). The window asks for the
 # system focus when the page has loaded, so this waits up to 10 s.
 FOCUSED=""
 for ((i = 0; i < 40; i++)); do
-  FOCUSED=$(xdotool getwindowfocus getwindowname 2>/dev/null || true)
+  FOCUSED=$(x_focus_name || true)
   [ "$FOCUSED" = "Counter" ] && break
   sleep 0.25
 done
 if [ "$FOCUSED" != "Counter" ]; then
-  echo "R-041: xdotool getwindowfocus -> $(xdotool getwindowfocus 2>&1 || true); Counter is $WID" >&2
+  if have xdotool; then
+    echo "R-041: xdotool getwindowfocus -> $(xdotool getwindowfocus 2>&1 || true); Counter is $WID" >&2
+  fi
   fail "keyboard focus is in \"$FOCUSED\", not in Counter" "$RUN_LOG"
 fi
 echo "R-041: keyboard focus is in Counter"
 
 # The keys go to the focused window through XTEST; events sent to a window
 # with XSendEvent (xdotool key --window) are ignored by WebKitGTK.
-xdotool key --clearmodifiers alt+Up
+x_key alt+Up
 wait_for_log 'HANDLE EVENT "inc"' 10 || fail 'Alt+Up did not lead to HANDLE EVENT "inc"' "$RUN_LOG"
 echo 'R-041: Alt+Up -> HANDLE EVENT "inc"'
-xdotool key --clearmodifiers alt+Down
+x_key alt+Down
 wait_for_log 'HANDLE EVENT "dec"' 10 || fail 'Alt+Down did not lead to HANDLE EVENT "dec"' "$RUN_LOG"
 echo 'R-041: Alt+Down -> HANDLE EVENT "dec"'
 

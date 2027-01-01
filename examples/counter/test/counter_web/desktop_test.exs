@@ -83,6 +83,13 @@ defmodule CounterWeb.DesktopTest do
         # joined the LiveView socket.
         assert_receive {:mounted, CounterWeb.CounterLive, true}, 30_000
 
+        # R-041 gives the page keyboard focus: the page itself reports it,
+        # so Alt+ArrowUp works at once, with no Tab and no pointer action
+        # (2.1.1, 2.4.3). wx's own focus is not enough: on wxGTK it can name
+        # the WebView while WebKit never got the toolkit focus.
+        assert page_focused?(),
+               "the counter page must have keyboard focus once it has loaded"
+
         desktop = Desktop.info(Desktop)
         assert desktop.endpoint == CounterWeb.Endpoint
 
@@ -145,6 +152,17 @@ defmodule CounterWeb.DesktopTest do
   defp close_frame do
     {:ok, handle, _url} = Window.__handle__(Window)
     assert WxBackend.request_close(handle) == :ok
+  end
+
+  # Whether the page in the window reports document.hasFocus() within 10 s.
+  defp page_focused?(tries \\ 40) do
+    {:ok, handle, _url} = Window.__handle__(Window)
+
+    cond do
+      WxBackend.page_focused?(handle) == true -> true
+      tries == 0 -> false
+      true -> Process.sleep(250) && page_focused?(tries - 1)
+    end
   end
 
   # Whether any byte comes back for a request on `port` within 3 s.

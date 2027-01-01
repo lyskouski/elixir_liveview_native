@@ -88,14 +88,9 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
   defp style(frame), do: wx(:wxWindow, :getWindowStyleFlag, [frame])
   defp has?(style, flag), do: Bitwise.band(style, Map.fetch!(WxBackend.style_flags(), flag)) != 0
 
-  defp same?(a, b), do: elem(a, 1) == elem(b, 1)
-
-  defp inside?(window, ancestor) do
-    cond do
-      wx(:wx, :is_null, [window]) -> false
-      same?(window, ancestor) -> true
-      true -> inside?(wx(:wxWindow, :getParent, [window]), ancestor)
-    end
+  # Whether the page in `webview` reports document.hasFocus(): keys reach it.
+  defp page_focused?(webview) do
+    wx(:wxWebView, :runScript, [webview, "String(document.hasFocus())"]) == {true, ~c"true"}
   end
 
   defp wait_until(fun, tries \\ 50) do
@@ -135,11 +130,12 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
     # desktop cookie and sent it on the WebSocket upgrade.
     assert_receive {:desktop_live_mounted, true}, 20_000
 
-    assert wait_until(fn ->
-             focus = wx(:wxWindow, :findFocus, [])
-             inside?(focus, webview)
-           end),
-           "the WebView or one of its children must have keyboard focus"
+    # The page itself must report the focus. wx's own record (findFocus/0)
+    # is not enough: in R-041 validation it named the WebView while WebKitGTK
+    # never got the toolkit focus, and the page saw no key until Tab was
+    # pressed (docs/adr/R-041.md, validation note on keyboard focus).
+    assert wait_until(fn -> page_focused?(webview) end),
+           "document.hasFocus() must be true in the WebView without any key or pointer action"
 
     refute to_string(wx(:wxTopLevelWindow, :getTitle, [frame])) =~ "desktop-live-ok"
   end
@@ -157,6 +153,14 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
 
     assert wait_until(fn -> wx(:wxTopLevelWindow, :isActive, [frame]) end),
            "the frame must hold the system keyboard focus without any pointer action"
+  end
+
+  test "R-041: page_focused?/1 asks the page in the window", ctx do
+    {_window, handle, _frame, webview} = open!(ctx)
+    assert_receive {:desktop_live_mounted, true}, 20_000
+
+    assert wait_until(fn -> WxBackend.page_focused?(handle) == page_focused?(webview) end)
+    assert wait_until(fn -> WxBackend.page_focused?(handle) == true end)
   end
 
   test "W4: a close_window event notifies the owner and the backend exits :normal (2.1.2)", ctx do
