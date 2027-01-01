@@ -28,10 +28,12 @@ defmodule ScreensWeb.ScreensLive do
   """
   use Phoenix.LiveView
 
+  alias LiveViewNative.UI.Transition.SlideTransition
+
   use LiveViewNative.UI.ScreenHost,
     screens: [ScreensWeb.Screens.Login, ScreensWeb.Screens.Notes, ScreensWeb.Screens.Note],
     path: "/screens",
-    transition: LiveViewNative.UI.Transition.SlideTransition.new(direction: :left, duration: 300)
+    transition: SlideTransition.new(direction: :left, duration: 300)
 
   require Logger
 

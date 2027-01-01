@@ -5,17 +5,19 @@ defmodule CounterWeb.LayoutsTest do
 
   import Phoenix.ConnTest
 
+  alias LiveViewNative.UI.Project
+
   @endpoint CounterWeb.Endpoint
 
   test "the manifest names the app" do
-    assert %LiveViewNative.UI.Project{name: "Counter", id: "dev.livien.counter", start: "/"} =
-             LiveViewNative.UI.Project.current()
+    assert %Project{name: "Counter", id: "dev.livien.counter", start: "/"} =
+             Project.current()
   end
 
   test "the <title> of the start path is the manifest name (2.4.2)" do
     body = build_conn() |> get("/") |> html_response(200)
     assert [title] = body |> Floki.parse_document!() |> Floki.find("title")
-    assert title |> Floki.text() |> String.trim() == LiveViewNative.UI.Project.current().name
+    assert title |> Floki.text() |> String.trim() == Project.current().name
   end
 
   test "the layout no longer holds a second copy of the name" do

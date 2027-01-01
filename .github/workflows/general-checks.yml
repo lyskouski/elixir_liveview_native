@@ -12,8 +12,8 @@ env:
   MIX_ENV: test
 
 jobs:
-  build:
-    name: Build and test
+  tests:
+    name: Test
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
@@ -43,7 +43,6 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
-        # mix credo diff compares against the base branch's history.
         fetch-depth: 0
 
     - name: Set up Elixir
@@ -62,7 +61,6 @@ jobs:
         key: ${{ runner.os }}-analysis-${{ hashFiles('**/mix.lock') }}
         restore-keys: ${{ runner.os }}-analysis-
 
-    # Building the PLTs takes minutes; an older PLT is updated in place.
     - name: Restore Dialyzer PLTs
       uses: actions/cache@v4
       with:
@@ -82,8 +80,7 @@ jobs:
     - name: Compile without warnings
       run: mix compile --warnings-as-errors
 
-    # Fails only on issues a change introduces; the code already holds
-    # about 230 older ones (mix credo lists them).
+    # Fails only on issues a change introduces
     - name: Credo (new issues only)
       run: |
         if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -92,10 +89,67 @@ jobs:
           mix credo diff --from-git-ref "${{ github.event.before }}"
         fi
 
-    # Retired packages and security advisories in mix.lock.
     - name: Audit dependencies
       run: mix hex.audit
 
-    # Warnings listed in .dialyzer_ignore.exs are the baseline.
     - name: Dialyzer
       run: mix dialyzer --format github
+
+    # Phoenix security checks of the example apps (the library itself is
+    # not a Phoenix app). It only reads their sources.
+    - name: Sobelow (examples)
+      run: |
+        for example in examples/*/; do
+          mix sobelow --root "$example" --skip --exit low
+        done
+
+  examples:
+    name: Check example ${{ matrix.example }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [counter, screens, gallery]
+    defaults:
+      run:
+        working-directory: examples/${{ matrix.example }}
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Elixir
+      uses: erlef/setup-beam@v1
+      with:
+        elixir-version: '1.17.0'
+        otp-version: '27.1.2'
+
+    - name: Restore dependencies and build cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          examples/${{ matrix.example }}/deps
+          examples/${{ matrix.example }}/_build
+        key: ${{ runner.os }}-example-${{ matrix.example }}-${{ hashFiles(format('examples/{0}/mix.lock', matrix.example)) }}
+        restore-keys: ${{ runner.os }}-example-${{ matrix.example }}-
+
+    - name: Install dependencies
+      run: mix deps.get
+
+    - name: Check formatting
+      run: mix format --check-formatted
+
+    - name: Check for unused dependencies
+      run: mix deps.unlock --check-unused
+
+    - name: Compile without warnings
+      run: mix compile --warnings-as-errors
+
+    # Each example has its own mix.lock, which the root audit does not read.
+    - name: Audit dependencies
+      run: mix hex.audit
+
+    # A release is built with MIX_ENV=prod (mix ui.package web).
+    - name: Compile for prod
+      run: MIX_ENV=prod mix compile --warnings-as-errors
+
+    - name: Run tests
+      run: mix test

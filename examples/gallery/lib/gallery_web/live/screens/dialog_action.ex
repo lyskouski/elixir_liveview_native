@@ -48,7 +48,7 @@ defmodule GalleryWeb.Screens.DialogAction do
   end
 
   @impl GalleryWeb.WidgetScreen
-  @doc "`\"open\"` opens the dialog; `\"plan\"` and `\"dismiss\"` close it."
+  @doc ~s|`"open"` opens the dialog; `"plan"` and `"dismiss"` close it.|
   @spec demo_event(String.t(), Event.t(), Screen.t()) :: {:noreply, Screen.t()}
   def demo_event("open", _event, screen), do: {:noreply, assign(screen, open: true)}
 
