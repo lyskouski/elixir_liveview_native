@@ -10,13 +10,13 @@ defmodule CounterWeb.Router do
   # server (/assets/app.js and the scripts it imports, the library
   # stylesheet, images) and the LiveView socket ('self' covers ws:/wss: on
   # the same host). 'unsafe-inline' is for styles only: the widget renderer
-  # sets style="" attributes for layout and theming. 'unsafe-eval' is for
-  # the desktop window: wxWebView runs its scripts (the page focus check in
-  # LiveViewNative.UI.Window.WxBackend) through eval(). Inline scripts stay
-  # blocked. A literal map, so Sobelow can read it.
+  # sets style="" attributes for layout and theming. Inline scripts and
+  # eval() are blocked; the desktop window alone gets 'unsafe-eval' for its
+  # own scripts (LiveViewNative.UI.Desktop.WebViewCSP). A literal map, so
+  # Sobelow can read it.
   @secure_headers %{
     "content-security-policy" =>
-      "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
   }
 
   pipeline :browser do

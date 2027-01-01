@@ -25,7 +25,9 @@ defmodule LiveViewNative.UI.Desktop.Guard do
     4. **Cookie.** A request with the right cookie passes to the endpoint.
        The cookie is removed from the request first, so app code, the
        endpoint's logger and crash reports never see it. Other cookies are
-       kept.
+       kept. Its response's Content-Security-Policy, if any, allows
+       `'unsafe-eval'` for the window's own scripts
+       (`LiveViewNative.UI.Desktop.WebViewCSP`).
     5. Everything else is refused.
 
   A refused request gets `403` with the `text/plain` body `Forbidden`, the
@@ -43,6 +45,7 @@ defmodule LiveViewNative.UI.Desktop.Guard do
   import Plug.Conn
 
   alias LiveViewNative.UI.Desktop
+  alias LiveViewNative.UI.Desktop.WebViewCSP
 
   @cookie_prefix "_lvn_desktop_token_"
 
@@ -92,6 +95,7 @@ defmodule LiveViewNative.UI.Desktop.Guard do
         cookie_ok?(conn, port, token) ->
           conn
           |> drop_cookie(cookie_name(port))
+          |> register_before_send(&WebViewCSP.allow_eval/1)
           |> endpoint.call(endpoint.init([]))
 
         true ->

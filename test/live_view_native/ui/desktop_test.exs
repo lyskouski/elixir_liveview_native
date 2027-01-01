@@ -482,6 +482,16 @@ defmodule LiveViewNative.UI.DesktopTest do
       end
     end
 
+    defmodule StrictCSPEndpoint do
+      def init(opts), do: opts
+
+      def call(conn, _opts) do
+        conn
+        |> Plug.Conn.put_resp_header("content-security-policy", "script-src 'self'")
+        |> Plug.Conn.send_resp(200, "app")
+      end
+    end
+
     # Plug.Test refuses put_req_header("host", ...); Cowboy does pass the
     # raw Host header in req_headers, which is what the guard reads.
     defp loopback_host(conn),
@@ -536,6 +546,23 @@ defmodule LiveViewNative.UI.DesktopTest do
 
       assert conn.status == 302
       assert Plug.Conn.get_resp_header(conn, "location") == ["/evil.example/x"]
+    end
+
+    test "lets the window's own scripts use eval() under the app's CSP", %{table: table} do
+      :ets.insert(table, {:guard, 4000, "tok"})
+      opts = Guard.init(%{table: table, endpoint: StrictCSPEndpoint})
+
+      conn =
+        Plug.Test.conn(:get, "/desk")
+        |> loopback_host()
+        |> Plug.Conn.put_req_header("cookie", "_lvn_desktop_token_4000=tok")
+        |> Guard.call(opts)
+
+      assert conn.status == 200
+
+      assert Plug.Conn.get_resp_header(conn, "content-security-policy") == [
+               "script-src 'self' 'unsafe-eval'"
+             ]
     end
 
     test "a refused request logs method and path only", %{opts: opts, table: table} do
