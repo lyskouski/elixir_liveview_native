@@ -181,21 +181,22 @@ end
 
 defmodule LiveViewNativeTest.DashboardLive do
   use Phoenix.LiveView, container: {:div, class: inspect(__MODULE__)}
+
   use LiveViewNative.LiveView,
     formats: [:gameboy],
     dispatch_to: &Module.concat/2
 
-    defmodule GameBoy do
-      use LiveViewNative.Component,
-        format: :gameboy,
-        as: :render
+  defmodule GameBoy do
+    use LiveViewNative.Component,
+      format: :gameboy,
+      as: :render
 
-      def render(assigns, _interface) do
-        ~LVN"""
-        session: {Phoenix.HTML.raw(inspect(@session))}
-        """
-      end
+    def render(assigns, _interface) do
+      ~LVN"""
+      session: {Phoenix.HTML.raw(inspect(@session))}
+      """
     end
+  end
 
   def render(assigns),
     do: ~H"In HTML"
@@ -207,6 +208,7 @@ end
 
 defmodule LiveViewNativeTest.AssignAsyncLive do
   use Phoenix.LiveView
+
   use LiveViewNative.LiveView,
     formats: [:gameboy],
     dispatch_to: &Module.concat/2

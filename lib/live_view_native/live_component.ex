@@ -25,7 +25,8 @@ defmodule LiveViewNative.LiveComponent do
       import Phoenix.LiveView
       @behaviour Phoenix.LiveComponent
 
-      use LiveViewNative.Component, Keyword.take(unquote(opts), [:as, :format, :global_prefixes, :root])
+      use LiveViewNative.Component,
+          Keyword.take(unquote(opts), [:as, :format, :global_prefixes, :root])
 
       @doc false
       def __live__, do: %{kind: :component, layout: false}

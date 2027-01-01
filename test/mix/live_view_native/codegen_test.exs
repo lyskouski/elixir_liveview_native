@@ -1,14 +1,16 @@
 defmodule Mix.LiveViewNative.CodeGenTest do
   use ExUnit.Case
 
-  import Mix.LiveViewNative.Context, only: [
-    compile_string: 1,
-    last?: 2
-  ]
+  import Mix.LiveViewNative.Context,
+    only: [
+      compile_string: 1,
+      last?: 2
+    ]
 
-  import Mix.LiveViewNative.CodeGen, only: [
-    build_patch: 2
-  ]
+  import Mix.LiveViewNative.CodeGen,
+    only: [
+      build_patch: 2
+    ]
 
   alias Mix.LiveViewNative.CodeGen
   alias Sourceror.Zipper
@@ -26,17 +28,18 @@ defmodule Mix.LiveViewNative.CodeGenTest do
 
       """
 
-      matcher = &(match?({:config, _, [{:__block__, _, [:logger]} | _]}, &1))
+      matcher = &match?({:config, _, [{:__block__, _, [:logger]} | _]}, &1)
 
-      {:ok, source} = CodeGen.patch(source, change, inject: {:before, matcher}, path: "config/config.exs")
+      {:ok, source} =
+        CodeGen.patch(source, change, inject: {:before, matcher}, path: "config/config.exs")
 
       assert source == """
-      config :live_view_native, plugins: [
-        SwiftUI
-      ]
+             config :live_view_native, plugins: [
+               SwiftUI
+             ]
 
-      config :logger, :level, :debug
-      """
+             config :logger, :level, :debug
+             """
     end
 
     test "inject before explicit first match" do
@@ -51,17 +54,21 @@ defmodule Mix.LiveViewNative.CodeGenTest do
 
       """
 
-      matcher = &(match?({:config, _, [{:__block__, _, [:logger]} | _]}, &1))
+      matcher = &match?({:config, _, [{:__block__, _, [:logger]} | _]}, &1)
 
-      {:ok, source} = CodeGen.patch(source, change, inject: {:before, {:first, matcher}}, path: "config/config.exs")
+      {:ok, source} =
+        CodeGen.patch(source, change,
+          inject: {:before, {:first, matcher}},
+          path: "config/config.exs"
+        )
 
       assert source == """
-      config :live_view_native, plugins: [
-        SwiftUI
-      ]
+             config :live_view_native, plugins: [
+               SwiftUI
+             ]
 
-      config :logger, :level, :debug
-      """
+             config :logger, :level, :debug
+             """
     end
 
     test "inject before not matched" do
@@ -76,9 +83,13 @@ defmodule Mix.LiveViewNative.CodeGenTest do
 
       """
 
-      matcher = &(match?({:config, _, [{:__block__, _, [:other]} | _]}, &1))
+      matcher = &match?({:config, _, [{:__block__, _, [:other]} | _]}, &1)
 
-      assert {:error, _msg} = CodeGen.patch(source, change, inject: {:before, matcher}, path: "config/config.exs")
+      assert {:error, _msg} =
+               CodeGen.patch(source, change,
+                 inject: {:before, matcher},
+                 path: "config/config.exs"
+               )
     end
 
     test "inject after" do
@@ -95,19 +106,20 @@ defmodule Mix.LiveViewNative.CodeGenTest do
 
       """
 
-      matcher = &(match?({:config, _, [{:__block__, _, [:logger]} | _]}, &1))
+      matcher = &match?({:config, _, [{:__block__, _, [:logger]} | _]}, &1)
 
-      {:ok, source} = CodeGen.patch(source, change, inject: {:after, matcher}, path: "config/config.exs")
+      {:ok, source} =
+        CodeGen.patch(source, change, inject: {:after, matcher}, path: "config/config.exs")
 
       assert source == """
-      config :logger, :level, :debug
+             config :logger, :level, :debug
 
-      config :live_view_native, plugins: [
-        SwiftUI
-      ]
+             config :live_view_native, plugins: [
+               SwiftUI
+             ]
 
-      config :logger, :backends, []
-      """
+             config :logger, :backends, []
+             """
     end
 
     test "inject after last match" do
@@ -123,18 +135,22 @@ defmodule Mix.LiveViewNative.CodeGenTest do
       ]
       """
 
-      matcher = &(match?({:config, _, [{:__block__, _, [:logger]} | _]}, &1))
+      matcher = &match?({:config, _, [{:__block__, _, [:logger]} | _]}, &1)
 
-      {:ok, source} = CodeGen.patch(source, change, inject: {:after, {:last, matcher}}, path: "config/config.exs")
+      {:ok, source} =
+        CodeGen.patch(source, change,
+          inject: {:after, {:last, matcher}},
+          path: "config/config.exs"
+        )
 
       assert source == """
-      config :logger, :level, :debug
-      config :logger, :backends, []
+             config :logger, :level, :debug
+             config :logger, :backends, []
 
-      config :live_view_native, plugins: [
-        SwiftUI
-      ]
-      """
+             config :live_view_native, plugins: [
+               SwiftUI
+             ]
+             """
     end
 
     test "inject after not matched" do
@@ -151,9 +167,10 @@ defmodule Mix.LiveViewNative.CodeGenTest do
 
       """
 
-      matcher = &(match?({:config, _, [{:__block__, _, [:other]} | _]}, &1))
+      matcher = &match?({:config, _, [{:__block__, _, [:other]} | _]}, &1)
 
-      assert {:error, _msg} = CodeGen.patch(source, change, inject: {:after, matcher}, path: "config/config.exs")
+      assert {:error, _msg} =
+               CodeGen.patch(source, change, inject: {:after, matcher}, path: "config/config.exs")
     end
 
     test "inject head" do
@@ -171,12 +188,12 @@ defmodule Mix.LiveViewNative.CodeGenTest do
       {:ok, source} = CodeGen.patch(source, change, inject: :head)
 
       assert source == """
-      config :live_view_native, plugins: [
-        SwiftUI
-      ]
+             config :live_view_native, plugins: [
+               SwiftUI
+             ]
 
-      config :logger, :level, :debug
-      """
+             config :logger, :level, :debug
+             """
     end
 
     test "inject eof" do
@@ -194,12 +211,12 @@ defmodule Mix.LiveViewNative.CodeGenTest do
       {:ok, source} = CodeGen.patch(source, change, inject: :eof)
 
       assert source == """
-      config :logger, :level, :debug
+             config :logger, :level, :debug
 
-      config :live_view_native, plugins: [
-        SwiftUI
-      ]
-      """
+             config :live_view_native, plugins: [
+               SwiftUI
+             ]
+             """
     end
 
     test "inject eof where last node is a comment" do
@@ -219,15 +236,14 @@ defmodule Mix.LiveViewNative.CodeGenTest do
       {:ok, source} = CodeGen.patch(source, change, inject: :eof)
 
       assert source == """
-      config :logger, :level, :debug
+             config :logger, :level, :debug
 
-      # Some comment
+             # Some comment
 
-      config :live_view_native, plugins: [
-        SwiftUI
-      ]
-      """
-
+             config :live_view_native, plugins: [
+               SwiftUI
+             ]
+             """
     end
 
     test "merge" do
@@ -252,14 +268,14 @@ defmodule Mix.LiveViewNative.CodeGenTest do
       {:ok, source} = CodeGen.patch(source, change, merge: merge)
 
       assert source == """
-      config :logger, :level, :debug
+             config :logger, :level, :debug
 
-      config :live_view_native, plugins: [
-        HTML,
-        Jetpack,
-        SwiftUI
-      ]
-      """
+             config :live_view_native, plugins: [
+               HTML,
+               Jetpack,
+               SwiftUI
+             ]
+             """
     end
 
     test "merge fails, fallback to inject" do
@@ -276,17 +292,22 @@ defmodule Mix.LiveViewNative.CodeGenTest do
 
       merge = &merger/2
 
-      matcher = &(match?({:config, _, [{:__block__, _, [:logger]} | _]}, &1))
+      matcher = &match?({:config, _, [{:__block__, _, [:logger]} | _]}, &1)
 
-      {:ok, source} = CodeGen.patch(source, change, merge: merge, inject: {:after, matcher}, path: "config/config.exs")
+      {:ok, source} =
+        CodeGen.patch(source, change,
+          merge: merge,
+          inject: {:after, matcher},
+          path: "config/config.exs"
+        )
 
       assert source == """
-      config :logger, :level, :debug
+             config :logger, :level, :debug
 
-      config :live_view_native, plugins: [
-        SwiftUI
-      ]
-      """
+             config :live_view_native, plugins: [
+               SwiftUI
+             ]
+             """
     end
   end
 
@@ -298,29 +319,42 @@ defmodule Mix.LiveViewNative.CodeGenTest do
     |> Zipper.zip()
     |> Zipper.find(&match?({:config, _, [{:__block__, _, [:live_view_native]} | _]}, &1))
     |> case do
-      nil -> :error
+      nil ->
+        :error
+
       found ->
-        Zipper.find(found, &match?({{:__block__, _, [:plugins]}, _}, &1))
-        |> case do
-          nil -> :error
-          %{node: {{:__block__, _, [:plugins]}, {:__block__, _, [source_list]} = source_block}} ->
-            {:config, _, [_, [{_, {:__block__, _, [change_list]}}]]} = quoted_change
-            range = Sourceror.get_range(source_block)
-            source_members = Enum.map(source_list, fn(member) -> Code.eval_quoted(member) |> elem(0) end)
-            change_members = Enum.map(change_list, fn(member) -> Code.eval_quoted(member) |> elem(0) end)
-
-            plugins_list = (source_members ++ change_members) |> Enum.uniq() |> Enum.sort()
-
-            change = """
-              [<%= for plugin <- plugins_list do %>
-                <%= inspect plugin %><%= unless last?(plugins_list, plugin) do %>,<% end %><% end %>
-              ]
-              """
-              |> compile_string()
-              |> String.trim()
-
-            [build_patch(range, change)]
-        end
+        found
+        |> Zipper.find(&match?({{:__block__, _, [:plugins]}, _}, &1))
+        |> plugins_patch(quoted_change)
     end
+  end
+
+  defp plugins_patch(nil, _quoted_change), do: :error
+
+  defp plugins_patch(
+         %{node: {{:__block__, _, [:plugins]}, {:__block__, _, [source_list]} = source_block}},
+         quoted_change
+       ) do
+    {:config, _, [_, [{_, {:__block__, _, [change_list]}}]]} = quoted_change
+    range = Sourceror.get_range(source_block)
+
+    source_members =
+      Enum.map(source_list, fn member -> Code.eval_quoted(member) |> elem(0) end)
+
+    change_members =
+      Enum.map(change_list, fn member -> Code.eval_quoted(member) |> elem(0) end)
+
+    plugins_list = (source_members ++ change_members) |> Enum.uniq() |> Enum.sort()
+
+    change =
+      """
+      [<%= for plugin <- plugins_list do %>
+        <%= inspect plugin %><%= unless last?(plugins_list, plugin) do %>,<% end %><% end %>
+      ]
+      """
+      |> compile_string()
+      |> String.trim()
+
+    [build_patch(range, change)]
   end
 end

@@ -105,7 +105,8 @@ defmodule LiveViewNative.MixProject do
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:sourceror, "~> 1.5"},
       {:text_diff, "~> 0.1"},
-      {:live_view_native_test_endpoint, github: "liveview-native/live_view_native_test_endpoint", branch: "main", only: :test}
+      {:live_view_native_test_endpoint,
+       github: "liveview-native/live_view_native_test_endpoint", branch: "main", only: :test}
     ]
   end
 
@@ -137,7 +138,8 @@ defmodule LiveViewNative.MixProject do
       licenses: ["MIT"],
       links: %{
         "GitHub" => @source_url,
-        "Built by DockYard, Expert Elixir & Phoenix Consultants" => "https://dockyard.com/phoenix-consulting"
+        "Built by DockYard, Expert Elixir & Phoenix Consultants" =>
+          "https://dockyard.com/phoenix-consulting"
       }
     }
   end

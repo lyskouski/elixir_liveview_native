@@ -24,7 +24,8 @@ defmodule LiveViewNative.ComponentInterfaceTest do
   end
 
   test "can render the gameboy format with watch interface", %{conn: conn} do
-    {:ok, lv, _markup} = live(conn, "/interface", _format: :gameboy, _interface: %{"target" => "watch"})
+    {:ok, lv, _markup} =
+      live(conn, "/interface", _format: :gameboy, _interface: %{"target" => "watch"})
 
     assert lv |> render() =~ "In Watch"
   end

@@ -43,7 +43,6 @@ defmodule LiveViewNativeTest.UploadLive do
       </Text>
       """
     end
-
   end
 
   def render(assigns), do: ~H""

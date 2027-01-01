@@ -27,6 +27,9 @@ defmodule LiveViewNative.Engine do
   def encode_to_iodata!({:safe, body}), do: body
   def encode_to_iodata!(nil), do: ""
   def encode_to_iodata!(bin) when is_binary(bin), do: Phoenix.HTML.Engine.html_escape(bin)
-  def encode_to_iodata!(list) when is_list(list), do: LiveViewNative.Template.Safe.List.to_iodata(list)
+
+  def encode_to_iodata!(list) when is_list(list),
+    do: LiveViewNative.Template.Safe.List.to_iodata(list)
+
   def encode_to_iodata!(other), do: LiveViewNative.Template.Safe.to_iodata(other)
 end

@@ -41,7 +41,6 @@ defmodule LiveViewNativeTest.ComponentAndNestedInLive do
       format: :gameboy,
       as: :render
 
-
     defmodule NestedComponent do
       use LiveViewNative.LiveComponent,
         format: :gameboy,

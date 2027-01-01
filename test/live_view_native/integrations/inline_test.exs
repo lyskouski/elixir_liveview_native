@@ -14,7 +14,8 @@ defmodule LiveViewNative.InlineRenderTest do
   test "can render the fallback html inline render", %{conn: conn} do
     {:ok, lv, _html} = Phoenix.LiveViewTest.live(conn, "/inline")
 
-    assert lv |> Phoenix.LiveViewTest.element("#inline") |> Phoenix.LiveViewTest.render() =~ "original inline HTML works"
+    assert lv |> Phoenix.LiveViewTest.element("#inline") |> Phoenix.LiveViewTest.render() =~
+             "original inline HTML works"
   end
 
   test "can render the gameboy format", %{conn: conn} do

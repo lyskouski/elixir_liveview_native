@@ -23,7 +23,7 @@ defmodule LiveViewNativeTest.View do
             client: nil
 end
 
-  defmodule LiveViewNativeTest.Element do
+defmodule LiveViewNativeTest.Element do
   @moduledoc """
   The struct returned by `LiveViewNativeTest.element/3`.
 
@@ -71,7 +71,9 @@ defmodule LiveViewNativeTest.Upload do
   @doc false
   def new(pid, %LiveViewNativeTest.View{} = view, form_selector, name, entries, cid) do
     populated_entries = Enum.map(entries, fn entry -> populate_entry(entry) end)
-    selector = "#{form_selector} #{view.client.tags.upload_input}[type=\"file\"][name=\"#{name}\"]"
+
+    selector =
+      "#{form_selector} #{view.client.tags.upload_input}[type=\"file\"][name=\"#{name}\"]"
 
     %Upload{
       pid: pid,

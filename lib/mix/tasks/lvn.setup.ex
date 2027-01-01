@@ -1,9 +1,10 @@
 defmodule Mix.Tasks.Lvn.Setup do
   use Mix.Task
 
-  import Mix.LiveViewNative, only: [
-    detect_necessary_deps: 0
-  ]
+  import Mix.LiveViewNative,
+    only: [
+      detect_necessary_deps: 0
+    ]
 
   @shortdoc "Prints LiveView Native Setup information"
 
@@ -17,9 +18,7 @@ defmodule Mix.Tasks.Lvn.Setup do
   @doc false
   def run(_args) do
     if Mix.Project.umbrella?() do
-      Mix.raise(
-        "mix lvn must be invoked from within your *_web application root directory"
-      )
+      Mix.raise("mix lvn must be invoked from within your *_web application root directory")
     end
 
     detect_necessary_deps()

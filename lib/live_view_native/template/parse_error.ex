@@ -26,7 +26,7 @@ defmodule LiveViewNative.Template.ParseError do
     %__MODULE__{message: msg}
   end
 
-  defp document_line(document, [line: line, column: column]) do
+  defp document_line(document, line: line, column: column) do
     doc_line =
       document
       |> String.split("\n")

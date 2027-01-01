@@ -143,11 +143,16 @@ defmodule LiveViewNative.TagEngine do
   @impl true
   def handle_body(state) do
     %{tokens: tokens, file: file, cont: cont, source: source, caller: caller} = state
-    tokens = Enum.map(tokens, fn
-      {:tag, tag_name, attributes, meta} ->
-        {:tag, tag_name, Enum.map(attributes, &replace_interface_with_if/1), meta}
-      other -> other
-    end)
+
+    tokens =
+      Enum.map(tokens, fn
+        {:tag, tag_name, attributes, meta} ->
+          {:tag, tag_name, Enum.map(attributes, &replace_interface_with_if/1), meta}
+
+        other ->
+          other
+      end)
+
     tokens = Tokenizer.finalize(tokens, file, cont, source)
 
     token_state =
@@ -174,12 +179,15 @@ defmodule LiveViewNative.TagEngine do
   end
 
   defp replace_interface_with_if({":interface-" <> name, value, meta}) do
-    expr = case value do
-      {:string, value, _value_meta} ->
-        {:expr, "get_in(assigns, [:_interface, \"#{name}\"]) == \"#{value}\"", %{line: meta.line, column: meta.column + 5}}
-      {:expr, expr, expr_meta} ->
-        {:expr, "get_in(assigns, [:_interface, \"#{name}\"]) == #{expr}", expr_meta}
-    end
+    expr =
+      case value do
+        {:string, value, _value_meta} ->
+          {:expr, "get_in(assigns, [:_interface, \"#{name}\"]) == \"#{value}\"",
+           %{line: meta.line, column: meta.column + 5}}
+
+        {:expr, expr, expr_meta} ->
+          {:expr, "get_in(assigns, [:_interface, \"#{name}\"]) == #{expr}", expr_meta}
+      end
 
     {":if", expr, meta}
   end
@@ -448,6 +456,7 @@ defmodule LiveViewNative.TagEngine do
     ast =
       quote line: tag_meta.line do
         interface = LiveViewNative.Utils.get_interface(var!(assigns))
+
         LiveViewNative.TagEngine.component(
           &(unquote(call) / 2),
           Map.put(unquote(assigns), :_interface, interface),
@@ -517,6 +526,7 @@ defmodule LiveViewNative.TagEngine do
     ast =
       quote line: line do
         interface = LiveViewNative.Utils.get_interface(var!(assigns))
+
         LiveViewNative.TagEngine.component(
           &(unquote(call) / 2),
           Map.put(unquote(assigns), :_interface, interface),
@@ -606,6 +616,7 @@ defmodule LiveViewNative.TagEngine do
     ast =
       quote line: line do
         interface = LiveViewNative.Utils.get_interface(var!(assigns))
+
         LiveViewNative.TagEngine.component(
           &(unquote(call) / 2),
           Map.put(unquote(assigns), :_interface, interface),
@@ -672,6 +683,7 @@ defmodule LiveViewNative.TagEngine do
     ast =
       quote line: line do
         interface = LiveViewNative.Utils.get_interface(var!(assigns))
+
         LiveViewNative.TagEngine.component(
           &(unquote(call) / 2),
           Map.put(unquote(assigns), :_interface, interface),
@@ -1380,4 +1392,3 @@ defmodule LiveViewNative.TagEngine do
     end
   end
 end
-

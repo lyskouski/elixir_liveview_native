@@ -777,17 +777,18 @@ defmodule LiveViewNative.LVNTest do
                ]
              }
 
-      assert LVN.transition({"shake swirl", "opacity-0 a", "opacity-100 b"}, to: "#modal") == %LVN{
-               ops: [
-                 [
-                   "transition",
-                   %{
-                     transition: [["shake", "swirl"], ["opacity-0", "a"], ["opacity-100", "b"]],
-                     to: "#modal"
-                   }
+      assert LVN.transition({"shake swirl", "opacity-0 a", "opacity-100 b"}, to: "#modal") ==
+               %LVN{
+                 ops: [
+                   [
+                     "transition",
+                     %{
+                       transition: [["shake", "swirl"], ["opacity-0", "a"], ["opacity-100", "b"]],
+                       to: "#modal"
+                     }
+                   ]
                  ]
-               ]
-             }
+               }
     end
 
     test "custom time" do
@@ -807,7 +808,8 @@ defmodule LiveViewNative.LVNTest do
     end
 
     test "composability" do
-      lvn = LVN.transition("shake", to: "#modal") |> LVN.transition("hl", to: "#keyboard", time: 123)
+      lvn =
+        LVN.transition("shake", to: "#modal") |> LVN.transition("hl", to: "#keyboard", time: 123)
 
       assert lvn == %LVN{
                ops: [

@@ -29,18 +29,19 @@ defmodule Mix.Tasks.Lvn.Gen.Live do
   end
 
   @doc false
-  def switches, do: [
-    context_app: :string,
-    web: :string
-  ]
+  def switches,
+    do: [
+      context_app: :string,
+      web: :string
+    ]
 
   @doc false
-  def validate_args!([format, live_view_module| _] = args) do
+  def validate_args!([format, live_view_module | _] = args) do
     cond do
       not Context.valid_format?(format) ->
         formats =
           LiveViewNative.available_formats()
-          |> Enum.map(&("* #{&1}"))
+          |> Enum.map(&"* #{&1}")
           |> Enum.join("\n")
 
         Mix.raise("""
@@ -65,7 +66,7 @@ defmodule Mix.Tasks.Lvn.Gen.Live do
   def validate_args!(_) do
     formats =
       LiveViewNative.available_formats()
-      |> Enum.map(&("* #{&1}"))
+      |> Enum.map(&"* #{&1}")
       |> Enum.join("\n")
 
     Mix.raise("""
@@ -76,7 +77,11 @@ defmodule Mix.Tasks.Lvn.Gen.Live do
     """)
   end
 
-  defp files_to_be_generated(%Context{format: format, schema_module: schema_module, context_app: context_app}) do
+  defp files_to_be_generated(%Context{
+         format: format,
+         schema_module: schema_module,
+         context_app: context_app
+       }) do
     web_prefix = Mix.Phoenix.web_path(context_app)
 
     name =

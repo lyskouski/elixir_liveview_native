@@ -159,7 +159,11 @@ defmodule LiveViewNativeTest.ClientProxy do
         |> put_view(root_view, rendered)
         |> detect_added_or_removed_children(root_view, root_markup, [])
 
-      send_caller(new_state, {:ok, build_client_view(root_view), ViewTree.to_markup(new_state.body)})
+      send_caller(
+        new_state,
+        {:ok, build_client_view(root_view), ViewTree.to_markup(new_state.body)}
+      )
+
       {:ok, new_state}
     catch
       :throw, {:stop, {:shutdown, reason}, _state} ->
@@ -180,8 +184,24 @@ defmodule LiveViewNativeTest.ClientProxy do
   defp maybe_put_container(state, %{} = _resp), do: state
 
   defp build_client_view(%ClientProxy{} = proxy) do
-    %{id: id, ref: ref, topic: topic, module: module, endpoint: endpoint, pid: pid, client: client} = proxy
-    %View{id: id, pid: pid, proxy: {ref, topic, self()}, module: module, endpoint: endpoint, client: client}
+    %{
+      id: id,
+      ref: ref,
+      topic: topic,
+      module: module,
+      endpoint: endpoint,
+      pid: pid,
+      client: client
+    } = proxy
+
+    %View{
+      id: id,
+      pid: pid,
+      proxy: {ref, topic, self()},
+      module: module,
+      endpoint: endpoint,
+      client: client
+    }
   end
 
   defp mount_view(state, view, url, redirect_url) do
@@ -229,7 +249,10 @@ defmodule LiveViewNativeTest.ClientProxy do
       serializer: __MODULE__,
       channel: view.module,
       endpoint: view.endpoint,
-      private: %{connect_info: Map.put_new(view.connect_info, :session, state.session), foobar: "asdf"},
+      private: %{
+        connect_info: Map.put_new(view.connect_info, :session, state.session),
+        foobar: "asdf"
+      },
       topic: view.topic,
       join_ref: state.join_ref
     }
@@ -706,7 +729,11 @@ defmodule LiveViewNativeTest.ClientProxy do
   defp render_reply(reply, from, state) do
     case fetch_view_by_topic(state, reply.topic) do
       {:ok, view} ->
-        GenServer.reply(from, {:ok, state.body |> ViewTree.inner_markup!(view.id) |> ViewTree.to_markup()})
+        GenServer.reply(
+          from,
+          {:ok, state.body |> ViewTree.inner_markup!(view.id) |> ViewTree.to_markup()}
+        )
+
         state
 
       :error ->
@@ -856,7 +883,16 @@ defmodule LiveViewNativeTest.ClientProxy do
     |> put_reply(ref, view.pid, from, callback)
   end
 
-  defp build_child(%ClientProxy{ref: ref, proxy: proxy, endpoint: endpoint, connect_params: connect_params, client: client}, attrs) do
+  defp build_child(
+         %ClientProxy{
+           ref: ref,
+           proxy: proxy,
+           endpoint: endpoint,
+           connect_params: connect_params,
+           client: client
+         },
+         attrs
+       ) do
     attrs_with_defaults =
       Keyword.merge(attrs,
         ref: ref,
@@ -1120,7 +1156,9 @@ defmodule LiveViewNativeTest.ClientProxy do
             _ -> []
           end
 
-        named_btns = ViewTree.filter(named_inputs, fn node -> ViewTree.tag(node) == tags.button end)
+        named_btns =
+          ViewTree.filter(named_inputs, fn node -> ViewTree.tag(node) == tags.button end)
+
         named_inputs = filtered_inputs(named_inputs)
 
         # All inputs including buttons

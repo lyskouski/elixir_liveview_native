@@ -115,9 +115,10 @@ defmodule LiveViewNative do
   You can read more in `LiveViewNative.Component`
   '''
 
-  import LiveViewNative.Utils, only: [
-    stringify: 1
-  ]
+  import LiveViewNative.Utils,
+    only: [
+      stringify: 1
+    ]
 
   @doc """
   Uses LiveViewNative for creating new clients
@@ -145,29 +146,30 @@ defmodule LiveViewNative do
   defmacro __using__(config) do
     quote bind_quoted: [config: config] do
       defstruct format: config[:format],
-        component: config[:component],
-        module_suffix: config[:module_suffix],
-        template_engine: config[:template_engine],
-        stylesheet: config[:stylesheet],
-        stylesheet_rules_parser: config[:stylesheet_rules_parser],
-        test_client: config[:test_client]
+                component: config[:component],
+                module_suffix: config[:module_suffix],
+                template_engine: config[:template_engine],
+                stylesheet: config[:stylesheet],
+                stylesheet_rules_parser: config[:stylesheet_rules_parser],
+                test_client: config[:test_client]
 
       def __lvn_client__, do: true
     end
   end
 
-  @doc"""
+  @doc """
   Fetches a plugin based upon the format name
 
   Follows the same return types as `Map.fetch/2`
   """
   def fetch_plugin(nil),
     do: :error
+
   def fetch_plugin(format) do
     Map.fetch(plugins(), stringify(format))
   end
 
-  @doc"""
+  @doc """
   Fetches a plugin based upon the format name
 
   If the format is not present `LiveViewNative.PluginError` is raised
@@ -179,7 +181,7 @@ defmodule LiveViewNative do
     end
   end
 
-  @doc"""
+  @doc """
   Returns a list of all available LiveView Native plugins
 
   Only the plugins that have been registered in your application
@@ -187,26 +189,30 @@ defmodule LiveViewNative do
   """
   def plugins() do
     case Application.fetch_env(:live_view_native, :plugins_map) do
-      {:ok, plugins} -> plugins
+      {:ok, plugins} ->
+        plugins
+
       :error ->
         plugins =
           Application.fetch_env(:live_view_native, :plugins)
           |> case do
             {:ok, plugins} ->
-              Enum.map(plugins, fn(plugin) ->
+              Enum.map(plugins, fn plugin ->
                 Code.ensure_compiled(plugin)
                 struct(plugin)
               end)
-            :error -> []
+
+            :error ->
+              []
           end
-          |> Enum.into(%{}, &({Atom.to_string(&1.format), &1}))
+          |> Enum.into(%{}, &{Atom.to_string(&1.format), &1})
 
         :ok = Application.put_env(:live_view_native, :plugins_map, plugins)
         plugins
     end
   end
 
-  @doc"""
+  @doc """
   Returns a list of all available formats
 
   The format list is derived from the plugins returned by `LiveViewNative.plugins/0`
@@ -214,6 +220,6 @@ defmodule LiveViewNative do
   def available_formats() do
     plugins()
     |> Map.values()
-    |> Enum.map(&(&1.format))
+    |> Enum.map(& &1.format)
   end
 end
