@@ -93,7 +93,7 @@ defmodule LiveViewNative.MixProject do
       {:file_system, "~> 1.0", optional: true},
       {:phoenix_template, "~> 1.0.4"},
       {:phoenix_html, "~> 3.3 or ~> 4.0 or ~> 4.1"},
-      {:decimal, "~> 2.3", only: :test},
+      {:decimal, "~> 3.2", only: :test},
       {:floki, ">= 0.30.0", only: :test},
       {:gettext, "~> 0.24", only: :test},
       {:plug, "~> 1.15"},
