@@ -178,7 +178,12 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
              "(frame active in its thread: #{inspect(wx(:wxTopLevelWindow, :isActive, [frame]))})"
 
     # WxBackend.page_focused?/1 asks the same page from the frame's process.
-    assert WxBackend.page_focused?(handle) == true
+    # It gets the same 15 s as above: the test's own probe can see the focus
+    # a moment before the backend's 200 ms focus step settles it, and the
+    # backend then reports false once and true ~200 ms later (R-042
+    # validation, seen under Xvfb). It must still end up true.
+    assert wait_until(fn -> WxBackend.page_focused?(handle) == true end, 150),
+           "WxBackend.page_focused?/1 must report the page focus as well"
   end
 
   # R-041: a newly opened window is the active top-level window once its page

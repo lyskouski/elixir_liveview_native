@@ -16,9 +16,12 @@ defmodule LiveViewNative.UI.Build do
       manifest into its `sys.config`.
     * `:linux` in `mode: :run` follows the desktop steps below: the app runs
       in one native window with a WebView (`docs/adr/R-041.md`).
-    * `:linux` in `mode: :package`, `:windows`, `:macos`, `:android` and
-      `:ios` are not built yet. `plan/3` returns `{:error, message}` naming
-      the roadmap item that adds each one.
+    * `:linux` in `mode: :package` follows the desktop package steps below:
+      a self-contained release in a tarball with a `.desktop` entry
+      (`docs/adr/R-042.md`).
+    * `:windows`, `:macos`, `:android` and `:ios` are not built yet.
+      `plan/3` returns `{:error, message}` naming the roadmap item that adds
+      each one.
 
   A later packaging item adds its platform as a clause of `plan/3` and new
   step kinds to `execute/1`. It does not write a new Mix task.
@@ -61,6 +64,29 @@ defmodule LiveViewNative.UI.Build do
   `@desktop_run_targets` (`:linux` today) are enabled; Windows and macOS are
   added by R-043 and R-044.
 
+  The step bodies are in `LiveViewNative.UI.Desktop.Launcher`, which a
+  packaged app runs without Mix. This module only adds the Mix parts
+  (`mix app.config`, `mix app.start`, the shell and `Mix.raise/1`).
+
+  ## Desktop package
+
+  `:linux` in `mode: :package` runs these steps, in this order:
+
+      {:require_host, :linux}
+      {:require_mix_env, :prod}
+      {:put_env, :live_view_native, :target, :linux}
+      {:put_env, :live_view_native, :project, project}
+      {:desktop_release, :linux, app, version}
+      {:patch_desktop_sys_config, :linux, app, version, [target: :linux, project: project]}
+      {:linux_files, project}
+      {:linux_tarball, app, version}
+
+  The package is started with `bin/<app>-desktop`, which runs
+  `LiveViewNative.UI.Desktop.Launcher.run/1` under `bin/<app> eval`, so the
+  app starts after the desktop runtime. `config/runtime.exs` is not
+  evaluated in the package; missing endpoint secrets are generated per
+  launch (`docs/adr/R-042.md`, D2 and D4).
+
   ## Steps
 
     * `{:require_host, target}` - fails unless this machine runs the
@@ -97,12 +123,28 @@ defmodule LiveViewNative.UI.Build do
       is named after `app` and versioned from the project `:version`.
     * `{:patch_sys_config, app, version, entries}` - merges `entries` into
       the `:live_view_native` entry of the release's `sys.config`.
+    * `{:desktop_release, target, app, version}` - deletes
+      `_build/<env>/ui/<target>/<app>-<version>/`, then writes the default
+      release there (`mix release --path`), with ERTS. Fails when the
+      release has no ERTS or no `:wx` application.
+    * `{:patch_desktop_sys_config, target, app, version, entries}` - merges
+      `entries` into the `:live_view_native` entry of that release's
+      `sys.config`, removes the runtime config provider from it and deletes
+      `releases/<version>/runtime.exs`, so `config/runtime.exs` is not
+      evaluated.
+    * `{:linux_files, project}` - writes `bin/<app>-desktop`,
+      `share/applications/<id>.desktop` and the icon
+      `share/icons/hicolor/scalable/apps/<id>.svg` into that release
+      (`LiveViewNative.UI.Package.Linux`).
+    * `{:linux_tarball, app, version}` - writes the release directory to
+      `_build/<env>/ui/linux/<app>-<version>-linux-<arch>.tar.gz` and prints
+      the path as the last line.
   """
 
-  require Logger
-
-  alias LiveViewNative.UI.{Desktop, HotReload, Project, Target, Window}
+  alias LiveViewNative.UI.{HotReload, Project, Target}
+  alias LiveViewNative.UI.Desktop.Launcher
   alias LiveViewNative.UI.HotReload.KeyReader
+  alias LiveViewNative.UI.Package.Linux
 
   @type mode :: :run | :package
   @type step ::
@@ -120,10 +162,17 @@ defmodule LiveViewNative.UI.Build do
           | {:require_mix_env, :prod}
           | {:release, atom()}
           | {:patch_sys_config, atom(), String.t(), keyword()}
+          | {:desktop_release, Target.t(), atom(), String.t()}
+          | {:patch_desktop_sys_config, Target.t(), atom(), String.t(), keyword()}
+          | {:linux_files, Project.t()}
+          | {:linux_tarball, atom(), String.t()}
 
   # The desktop targets whose `mode: :run` is enabled. R-043 and R-044 add
   # :windows and :macos here and remove their @not_yet entries.
   @desktop_run_targets [:linux]
+
+  # The desktop targets whose `mode: :package` is enabled.
+  @desktop_package_targets [:linux]
 
   # Each entry is removed by the roadmap item that builds the platform.
   @not_yet %{
@@ -132,14 +181,6 @@ defmodule LiveViewNative.UI.Build do
     android: "android is not available yet; it is added by R-087",
     ios: "ios is not available yet; it is added by R-088"
   }
-
-  # Packaging of a desktop target whose run is already enabled.
-  @not_yet_package %{
-    linux: "linux packaging is not available yet; it is added by R-042"
-  }
-
-  @host_names %{linux: "Linux", windows: "Windows", macos: "macOS"}
-  @wx_exit_guard_key {__MODULE__, :wx_exit_guard}
 
   @doc """
   Returns the steps that run (`mode: :run`) or package (`mode: :package`)
@@ -206,7 +247,7 @@ defmodule LiveViewNative.UI.Build do
   def plan(%Project{} = project, target, opts) when target in @desktop_run_targets do
     case Keyword.fetch!(opts, :mode) do
       :run -> {:ok, desktop_run(project, target, opts)}
-      :package -> {:error, Map.fetch!(@not_yet_package, target)}
+      :package when target in @desktop_package_targets -> {:ok, desktop_package(project, target)}
     end
   end
 
@@ -231,15 +272,53 @@ defmodule LiveViewNative.UI.Build do
     ] ++ await
   end
 
+  # The package steps of a desktop target (docs/adr/R-042.md, D1). Only
+  # {:linux_files, _} and {:linux_tarball, _, _} are specific to Linux.
+  defp desktop_package(project, :linux) do
+    env = Project.to_env(project)
+
+    [
+      {:require_host, :linux},
+      {:require_mix_env, :prod},
+      {:put_env, :live_view_native, :target, :linux},
+      {:put_env, :live_view_native, :project, env},
+      {:desktop_release, :linux, project.app, project.version},
+      {:patch_desktop_sys_config, :linux, project.app, project.version,
+       [target: :linux, project: env]},
+      {:linux_files, project},
+      {:linux_tarball, project.app, project.version}
+    ]
+  end
+
   @doc """
   Runs the steps returned by `plan/3`, in order.
 
   Errors are raised with `Mix.raise/1`, so a Mix task exits with status 1.
+
+  ## Options
+
+    * `:command` - the command as the user typed it, such as
+      `"mix ui.package linux"`. The host check and the `MIX_ENV` check name
+      it in their messages. Without it they name `mix ui.run <target>` and
+      `mix ui.package web`.
   """
-  @spec execute([step()]) :: :ok
-  def execute(steps) when is_list(steps) do
-    Enum.each(steps, &run_step/1)
+  @spec execute([step()], keyword()) :: :ok
+  def execute(steps, opts \\ []) when is_list(steps) and is_list(opts) do
+    command = Keyword.get(opts, :command)
+
+    steps
+    |> Enum.map(&with_command(&1, command))
+    |> Enum.each(&run_step/1)
   end
+
+  # The checks whose message names the command get it in an internal form.
+  defp with_command({:require_host, target}, command),
+    do: {:require_host, target, command || "mix ui.run #{target}"}
+
+  defp with_command({:require_mix_env, env}, command),
+    do: {:require_mix_env, env, command || "mix ui.package web"}
+
+  defp with_command(step, _command), do: step
 
   defp run_step({:put_env, app, key, value}) do
     Application.put_env(app, key, value, persistent: true)
@@ -260,18 +339,11 @@ defmodule LiveViewNative.UI.Build do
   # a stop (as in the counter's desktop test) it would stay down otherwise.
   defp run_step({:start_app, app}) do
     Mix.Task.run("app.start")
-
-    case Application.ensure_all_started(app) do
-      {:ok, _} -> :ok
-      {:error, reason} -> Mix.raise("#{app} did not start: #{inspect(reason)}")
-    end
+    ok!(Launcher.start_app(app))
   end
 
-  defp run_step({:require_host, target}) do
-    case check_host(target, host_os()) do
-      :ok -> :ok
-      {:error, message} -> Mix.raise(message)
-    end
+  defp run_step({:require_host, target, command}) do
+    ok!(Launcher.check_host(command, target, host_os()))
   end
 
   defp run_step({:desktop_runtime, app}) do
@@ -284,38 +356,12 @@ defmodule LiveViewNative.UI.Build do
 
     # The runtime's listener needs Cowboy and Ranch; the app itself must
     # not start before the runtime.
-    case Application.ensure_all_started(:plug_cowboy) do
-      {:ok, _} -> :ok
-      {:error, reason} -> Mix.raise("the desktop runtime did not start: #{inspect(reason)}")
-    end
-
-    case Desktop.start(endpoint: endpoint, start: Project.current().start) do
-      {:ok, _desktop} ->
-        :ok
-
-      {:error, :endpoint_already_started} ->
-        Mix.raise(
-          "the endpoint #{inspect(endpoint)} is already running; a desktop target " <>
-            "starts it after the loopback runtime (stop the app first)"
-        )
-
-      {:error, reason} ->
-        Mix.raise("the desktop runtime did not start: #{inspect(reason)}")
-    end
+    ok!(Launcher.start_runtime(endpoint, Project.current().start))
   end
 
   defp run_step({:open_window, _app}) do
-    desktop = Desktop.info(Desktop)
-
-    case Window.open(url: desktop, title: Project.current().name) do
-      {:ok, window} ->
-        if window.backend == Window.WxBackend, do: install_wx_exit_guard()
-        Mix.shell().info(~s(Opened window "#{window.title}"))
-
-      {:error, reason} ->
-        Desktop.stop(Desktop)
-        Mix.raise(window_error(reason))
-    end
+    {:ok, window} = ok!(Launcher.open_window(Project.current().name))
+    Mix.shell().info(~s(Opened window "#{window.title}"))
   end
 
   defp run_step({:await_window}) do
@@ -381,9 +427,9 @@ defmodule LiveViewNative.UI.Build do
     end
   end
 
-  defp run_step({:require_mix_env, env}) do
+  defp run_step({:require_mix_env, env, command}) do
     if Mix.env() != env do
-      Mix.raise("mix ui.package web must run with MIX_ENV=#{env}")
+      Mix.raise("#{command} must run with MIX_ENV=#{env}")
     end
   end
 
@@ -397,196 +443,182 @@ defmodule LiveViewNative.UI.Build do
     |> patch_sys_config(entries)
   end
 
+  # A fresh directory per desktop target, so nothing of an earlier web or
+  # desktop build goes into the package (docs/adr/R-042.md, D2).
+  defp run_step({:desktop_release, target, app, version}) do
+    dir = desktop_dir(target, app, version)
+    command = "mix ui.package #{target}"
+    File.rm_rf!(dir)
+    # No name: an app without a `releases:` key has only the default release,
+    # and `mix release <name>` refuses it.
+    Mix.Task.run("release", ["--path", dir, "--overwrite"])
+
+    if Path.wildcard(Path.join([dir, "erts-*", "bin", "beam.smp"])) == [] do
+      Mix.raise("#{command}: the release has no ERTS")
+    end
+
+    if Path.wildcard(Path.join([dir, "lib", "wx-*", "ebin"])) == [] do
+      Mix.raise(
+        "#{command}: the release has no :wx application " <>
+          "(install erlang-wx or an OTP build with wx)"
+      )
+    end
+
+    :ok
+  end
+
+  defp run_step({:patch_desktop_sys_config, target, app, version, entries}) do
+    releases = Path.join([desktop_dir(target, app, version), "releases", version])
+    sys_config = Path.join(releases, "sys.config")
+
+    patch_sys_config(sys_config, entries)
+    update_sys_config(sys_config, &drop_runtime_config/1)
+    File.rm_rf!(Path.join(releases, "runtime.exs"))
+    :ok
+  end
+
+  defp run_step({:linux_files, %Project{} = project}) do
+    dir = desktop_dir(:linux, project.app, project.version)
+
+    case Linux.write_files(project, dir) do
+      :ok -> :ok
+      {:error, line} -> Mix.raise("mix ui.package linux: " <> line)
+    end
+  end
+
+  defp run_step({:linux_tarball, app, version}) do
+    arch =
+      case Linux.arch(to_string(:erlang.system_info(:system_architecture))) do
+        {:ok, arch} -> arch
+        {:error, line} -> Mix.raise(line)
+      end
+
+    paths = Linux.paths(Mix.Project.build_path(), {app, version}, arch)
+
+    case Linux.write_tarball(paths.dir, paths.top, paths.tarball) do
+      :ok -> Mix.shell().info(Path.relative_to_cwd(paths.tarball))
+      {:error, line} -> Mix.raise("mix ui.package linux: " <> line)
+    end
+  end
+
+  defp desktop_dir(target, app, version) do
+    Path.join([Mix.Project.build_path(), "ui", Atom.to_string(target), "#{app}-#{version}"])
+  end
+
+  defp ok!(:ok), do: :ok
+  defp ok!({:ok, _} = ok), do: ok
+  defp ok!({:error, line}), do: Mix.raise(line)
+
+  @doc false
+  # Removes the runtime config provider (`config_provider_init` under
+  # `:elixir`) from a sys.config term, so config/runtime.exs is not
+  # evaluated when the release boots (docs/adr/R-042.md, D2). Pure.
+  @spec drop_runtime_config(list()) :: list()
+  def drop_runtime_config(config) when is_list(config) do
+    case List.keyfind(config, :elixir, 0) do
+      {:elixir, elixir} when is_list(elixir) ->
+        if Keyword.has_key?(elixir, :config_provider_init) do
+          List.keystore(
+            config,
+            :elixir,
+            0,
+            {:elixir, Keyword.delete(elixir, :config_provider_init)}
+          )
+        else
+          config
+        end
+
+      _ ->
+        config
+    end
+  end
+
   @doc false
   # Merges `entries` into the :live_view_native entry of the sys.config at
   # `path` and writes it back. Raises Mix.Error naming the path when the file
   # is missing or is not one list term.
   @spec patch_sys_config(Path.t(), keyword()) :: :ok
   def patch_sys_config(path, entries) do
-    config =
-      case :file.consult(String.to_charlist(path)) do
-        {:ok, [config]} when is_list(config) -> config
-        _ -> Mix.raise("cannot update #{path}: expected a sys.config holding one list")
-      end
+    update_sys_config(path, fn config ->
+      current =
+        case List.keyfind(config, :live_view_native, 0) do
+          {_, kw} when is_list(kw) -> kw
+          _ -> []
+        end
 
-    current =
-      case List.keyfind(config, :live_view_native, 0) do
-        {_, kw} when is_list(kw) -> kw
-        _ -> []
-      end
-
-    config =
       List.keystore(
         config,
         :live_view_native,
         0,
         {:live_view_native, Keyword.merge(current, entries)}
       )
+    end)
+  end
 
-    data = :unicode.characters_to_binary(:io_lib.format(~c"~tp.~n", [config]))
+  # Reads the sys.config at `path`, applies `fun` to its list and writes it
+  # back. Raises Mix.Error naming the path when the file is missing or is
+  # not one list term.
+  defp update_sys_config(path, fun) do
+    config =
+      case :file.consult(String.to_charlist(path)) do
+        {:ok, [config]} when is_list(config) -> config
+        _ -> Mix.raise("cannot update #{path}: expected a sys.config holding one list")
+      end
+
+    data = :unicode.characters_to_binary(:io_lib.format(~c"~tp.~n", [fun.(config)]))
     File.write!(path, data)
   end
 
   # -- desktop helpers (docs/adr/R-041.md) -----------------------------------------
+  #
+  # The bodies are in LiveViewNative.UI.Desktop.Launcher, which runs without
+  # Mix in a packaged app (docs/adr/R-042.md, D3). These wrappers keep the
+  # names and the Mix.Error raises of `mix ui.run`.
 
   @doc false
   # Whether a desktop `target` can run on a machine whose `:os.type()` is
-  # `os_type`. Pure. The message is one line.
+  # `os_type`. Pure. The message is one line and names `mix ui.run`.
   @spec check_host(Target.t(), {atom(), atom()}) :: :ok | {:error, String.t()}
-  def check_host(:linux, {:unix, :linux}), do: :ok
-  def check_host(:windows, {:win32, _}), do: :ok
-  def check_host(:macos, {:unix, :darwin}), do: :ok
-
-  def check_host(target, os_type) when is_map_key(@host_names, target) do
-    {:error,
-     "mix ui.run #{target} runs only on #{Map.fetch!(@host_names, target)}; " <>
-       "this machine is #{inspect(os_type)}"}
-  end
+  def check_host(target, os_type),
+    do: Launcher.check_host("mix ui.run #{target}", target, os_type)
 
   @doc false
   # `:os.type()`, unless the test-only `config :live_view_native, :host_os`
   # is set.
   @spec host_os() :: {atom(), atom()}
-  def host_os, do: Application.get_env(:live_view_native, :host_os, :os.type())
+  defdelegate host_os, to: Launcher
 
   @doc false
   # The single endpoint a desktop target serves. Raises Mix.Error with one
   # line for zero endpoints or more than one.
   @spec desktop_endpoint!(atom(), [module()]) :: module()
-  def desktop_endpoint!(_app, [endpoint]), do: endpoint
-
-  def desktop_endpoint!(app, []) do
-    Mix.raise(
-      "mix ui.run: #{inspect(app)} has no Phoenix endpoint; a desktop target needs exactly one"
-    )
+  def desktop_endpoint!(app, endpoints) do
+    {:ok, endpoint} = ok!(Launcher.desktop_endpoint(app, endpoints))
+    endpoint
   end
-
-  def desktop_endpoint!(app, endpoints) when is_list(endpoints) do
-    names = Enum.map_join(endpoints, ", ", &inspect/1)
-
-    Mix.raise(
-      "mix ui.run: #{inspect(app)} has #{length(endpoints)} Phoenix endpoints (#{names}); " <>
-        "a desktop target needs exactly one"
-    )
-  end
-
-  # One line per Window.open/1 error. No message holds the URL or the token.
-  defp window_error(:unsupported),
-    do: "cannot open a desktop window: " <> Window.unsupported_reason()
-
-  defp window_error({:backend, reason}),
-    do: "the desktop window failed to open: " <> inspect(reason)
-
-  defp window_error(:already_started), do: "a desktop window is already open in this VM"
-
-  defp window_error([_ | _] = errors) do
-    "invalid window options: " <>
-      Enum.map_join(errors, "; ", fn %{field: field, message: message} ->
-        "#{field} #{message}"
-      end)
-  end
-
-  defp window_error(other), do: "the desktop window failed to open: " <> inspect(other)
 
   @doc false
   # Waits until the window `LiveViewNative.UI.Window` closes, then stops the
   # runtime `LiveViewNative.UI.Desktop`. A window that stopped for another
   # reason than a close raises Mix.Error (`:raise`) or logs a warning
-  # (`:log`). Works from any process: the window process is monitored, and
-  # the owner's `{:lvn_window, _, :closed}` message is accepted too.
+  # (`:log`).
   @spec await_window(:raise | :log) :: :ok
-  def await_window(on_crash) when on_crash in [:raise, :log] do
-    case Process.whereis(Window) do
-      nil ->
-        Desktop.stop(Desktop)
-
-      pid ->
-        ref = Process.monitor(pid)
-        reason = wait_for_close(ref)
-        flush_closed()
-        Desktop.stop(Desktop)
-        window_stopped(reason, on_crash)
-    end
-  end
-
-  defp wait_for_close(ref) do
-    receive do
-      {:lvn_window, _window, :closed} ->
-        # The window exits :normal right after the message.
-        receive do
-          {:DOWN, ^ref, :process, _, reason} -> reason
-        after
-          5_000 ->
-            Process.demonitor(ref, [:flush])
-            :normal
-        end
-
-      {:DOWN, ^ref, :process, _, reason} ->
-        reason
-    end
-  end
-
-  defp flush_closed do
-    receive do
-      {:lvn_window, _window, :closed} -> flush_closed()
-    after
-      0 -> :ok
-    end
-  end
-
-  defp window_stopped(reason, _on_crash)
-       when reason in [:normal, :shutdown] or
-              (is_tuple(reason) and tuple_size(reason) == 2 and elem(reason, 0) == :shutdown),
-       do: :ok
-
-  defp window_stopped(reason, on_crash) do
-    # The window process redacts backend reasons before it exits.
-    message = "the desktop window stopped unexpectedly: " <> inspect(reason)
-
-    case on_crash do
-      :raise -> Mix.raise(message)
-      :log -> Logger.warning(message)
-    end
-
-    :ok
-  end
+  def await_window(on_crash), do: ok!(Launcher.await_window(on_crash))
 
   @doc false
-  # Makes the VM halt without C atexit handlers, keeping the exit status:
-  # WebKitGTK aborts the VM in its atexit handler once a WebView has been
-  # destroyed (docs/adr/R-041.md, D7). Registered once per VM.
+  # Makes the VM halt without C atexit handlers, keeping the exit status
+  # (docs/adr/R-041.md, D7). Registered once per VM.
   @spec install_wx_exit_guard() :: :ok
-  def install_wx_exit_guard do
-    unless :persistent_term.get(@wx_exit_guard_key, false) do
-      :persistent_term.put(@wx_exit_guard_key, true)
-
-      System.at_exit(fn status ->
-        # Lets the stdio port write the last lines before the halt.
-        Process.sleep(100)
-        :erlang.halt(status, flush: false)
-      end)
-    end
-
-    :ok
-  end
+  defdelegate install_wx_exit_guard, to: Launcher
 
   @doc false
   # Whether install_wx_exit_guard/0 has run in this VM. For tests.
   @spec wx_exit_guard_installed?() :: boolean()
-  def wx_exit_guard_installed?, do: :persistent_term.get(@wx_exit_guard_key, false)
+  defdelegate wx_exit_guard_installed?, to: Launcher
 
   @doc false
   # The Phoenix endpoints of `app`: its modules that export the functions
   # every `use Phoenix.Endpoint` module defines.
   @spec endpoints(atom()) :: [module()]
-  def endpoints(app) do
-    _ = Application.load(app)
-
-    for module <- Application.spec(app, :modules) || [],
-        Code.ensure_loaded?(module),
-        function_exported?(module, :config_change, 2),
-        function_exported?(module, :url, 0),
-        function_exported?(module, :__sockets__, 0),
-        do: module
-  end
+  defdelegate endpoints(app), to: Launcher
 end

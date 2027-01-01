@@ -45,7 +45,7 @@ The project is in active development:
 | Platform | Status |
 |---|---|
 | Web | Works today |
-| Linux | Runs with `mix ui.run linux`; packaging planned (R-042) |
+| Linux | Runs with `mix ui.run linux` and packages with `mix ui.package linux` |
 | Windows, macOS | Planned, [phase 5](#phase-5-desktop-linux-windows-macos) |
 | Android, iOS | Planned, [phase 6](#phase-6-mobile-android-ios) |
 
@@ -95,7 +95,6 @@ A broad set of layout, input, navigation and feedback widgets with theming is av
 
 The same apps, from the same sources, run in a native desktop window with menus and file dialogs. CI builds and starts the packages for Linux, Windows and macOS, and CI sends them to the Snap Store, the Microsoft Store and the Mac App Store. Flathub is prepared by CI and submitted by a person.
 
-- [ ] **R-042** Linux packaging: `mix ui.package linux` builds a self-contained release tarball with a `.desktop` file, verified by a CI job that builds and starts it headless
 - [ ] **R-043** Windows packaging: `mix ui.package windows` builds a release that uses WebView2, verified by a CI job that builds and starts it headless
 - [ ] **R-044** macOS packaging: `mix ui.package macos` builds a signed and notarized `.app` bundle, verified by a CI job that builds and starts it headless
 - [ ] **R-097** Snap Store: `mix ui.package snap` builds a strictly confined snap that a CI job installs and starts headless, and the release pipeline uploads it with `snapcraft upload` to the channel the app chooses, using `SNAPCRAFT_STORE_CREDENTIALS`
@@ -324,9 +323,10 @@ $ mix ui.run                       # the same as mix ui.run web
 $ mix ui.run web                   # starts the server and prints the URL of the start screen
 $ mix ui.run linux                 # opens the app in a desktop window on Linux
 $ MIX_ENV=prod mix ui.package web  # builds a release in _build/prod/rel/<app>
+$ MIX_ENV=prod mix ui.package linux  # writes _build/prod/ui/linux/<app>-<version>-linux-<arch>.tar.gz
 ```
 
-The page title comes from `name`. `web` runs and packages. `linux` runs: `mix ui.run linux` opens one window titled with `name`, serves the app on a random loopback port behind a per-launch token, and exits when the window is closed. It needs a display, Erlang/OTP with `wx` (`erlang-wx`) and WebKitGTK. `mix ui.package linux`, `windows`, `macos`, `android` and `ios` stop with a message that names the roadmap item that adds them. See the implementation notes for [R-092](docs/implementation-flow/R-092.md) and [R-041](docs/implementation-flow/R-041.md).
+The page title comes from `name`. `web` and `linux` run and package. `mix ui.run linux` opens one window titled with `name`, serves the app on a random loopback port behind a per-launch token, and exits when the window is closed. It needs a display, Erlang/OTP with `wx` (`erlang-wx`) and WebKitGTK. `mix ui.package linux` writes a self-contained tarball with ERTS, the release, a `bin/<app>-desktop` launcher, a `.desktop` menu entry and the icon. The user's machine needs no Erlang, Elixir or Mix, only GTK 3, WebKitGTK and the wxGTK libraries. `mix ui.package windows`, `macos`, `android` and `ios` stop with a message that names the roadmap item that adds them. See the implementation notes for [R-092](docs/implementation-flow/R-092.md), [R-041](docs/implementation-flow/R-041.md) and [R-042](docs/implementation-flow/R-042.md).
 
 In `MIX_ENV=dev`, `mix ui.run web` has hot reload; desktop targets do not. Save a file and every open page shows the change in about a second, on the same screen and with the same values. A compile error keeps the app running on the old code and is shown in a panel over the screen; its "Hide" button has the hotkey `Escape`. A change to a screen host's `:screens`, `:widgets`, `:transition` or `:path`, or to a screen's options, restarts the app and sends every page to the start screen. A change to `mix.exs` or `config/` needs a new `mix ui.run`. In the terminal, `r` reloads, `R` restarts with fresh state, `h` lists the keys and `q` quits. These are terminal keys, not hotkeys of the app. Under `iex -S mix ui.run`, call `LiveViewNative.UI.HotReload.reload/0` and `restart/0` instead. `mix ui.run --no-hot-reload` turns it off. Apps need no code or config for it, and a release never contains it. See [the implementation notes](docs/implementation-flow/R-095.md).
 

@@ -217,7 +217,9 @@ defmodule LiveViewNative.UI.ScreenHostTest do
         end)
 
       assert log =~ ":unknown_widget"
-      assert length(String.split(log, "ignored a widget event")) == 2
+      # `capture_log/2` also sees the logs of test modules that run at the
+      # same time, so only this host's warnings are counted.
+      assert length(Regex.scan(~r/ScreenHostLive ignored a widget event/, log)) == 1
       assert Process.alive?(view.pid)
       # No screen's handle_event/3 ran: the manager is exactly the same.
       assert manager(view) == before

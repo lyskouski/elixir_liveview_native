@@ -155,11 +155,18 @@ defmodule LiveViewNative.UI.BuildTest do
       refute {:read_keys} in steps
     end
 
-    test "mode: :package names R-042 and no longer R-041" do
-      assert {:error, message} = Build.plan(@project, :linux, mode: :package)
-      assert message =~ "R-042"
-      refute message =~ "R-041"
-      assert message =~ "linux packaging is not available yet"
+    test "no error message names R-042 any more, and Windows and macOS still name R-043 and R-044 (R-042)" do
+      for target <- LiveViewNative.UI.Target.all(), mode <- [:run, :package] do
+        case Build.plan(@project, target, mode: mode) do
+          {:error, message} -> refute message =~ "R-042"
+          {:ok, _} -> :ok
+        end
+      end
+
+      for {target, item} <- [windows: "R-043", macos: "R-044"], mode <- [:run, :package] do
+        assert {:error, message} = Build.plan(@project, target, mode: mode)
+        assert message =~ item
+      end
     end
 
     test "the R-041 message is gone from every target and mode" do
@@ -168,6 +175,89 @@ defmodule LiveViewNative.UI.BuildTest do
           {:error, message} -> refute message =~ "R-041"
           {:ok, _} -> :ok
         end
+      end
+    end
+  end
+
+  describe "plan/3 for :linux packaging (R-042)" do
+    defp linux_package do
+      [
+        {:require_host, :linux},
+        {:require_mix_env, :prod},
+        {:put_env, :live_view_native, :target, :linux},
+        {:put_env, :live_view_native, :project, env()},
+        {:desktop_release, :linux, :counter, "0.1.0"},
+        {:patch_desktop_sys_config, :linux, :counter, "0.1.0", [target: :linux, project: env()]},
+        {:linux_files, @project},
+        {:linux_tarball, :counter, "0.1.0"}
+      ]
+    end
+
+    test "mode: :package returns the desktop package steps in order" do
+      assert {:ok, steps} = Build.plan(@project, :linux, mode: :package)
+      assert steps == linux_package()
+
+      assert Enum.at(steps, 0) == {:require_host, :linux}
+      assert Enum.at(steps, 1) == {:require_mix_env, :prod}
+
+      release = Enum.find_index(steps, &match?({:desktop_release, _, _, _}, &1))
+      patch = Enum.find_index(steps, &match?({:patch_desktop_sys_config, _, _, _, _}, &1))
+      assert release < patch
+
+      {:patch_desktop_sys_config, :linux, :counter, "0.1.0", entries} = Enum.at(steps, patch)
+      assert entries == [target: :linux, project: Project.to_env(@project)]
+      assert entries[:project][:name] == "Counter"
+
+      assert List.last(steps) == {:linux_tarball, :counter, "0.1.0"}
+    end
+
+    test "hot_reload: and no_halt: do not change the package steps" do
+      for hot_reload <- [true, false], no_halt <- [true, false] do
+        assert Build.plan(@project, :linux,
+                 mode: :package,
+                 hot_reload: hot_reload,
+                 no_halt: no_halt
+               ) ==
+                 {:ok, linux_package()}
+      end
+    end
+  end
+
+  describe "execute/2 with command: (R-042)" do
+    test "the MIX_ENV check names the command that was called" do
+      error =
+        assert_raise Mix.Error, fn ->
+          Build.execute([{:require_mix_env, :prod}], command: "mix ui.package linux")
+        end
+
+      assert error.message == "mix ui.package linux must run with MIX_ENV=prod"
+
+      error = assert_raise Mix.Error, fn -> Build.execute([{:require_mix_env, :prod}]) end
+      assert error.message == "mix ui.package web must run with MIX_ENV=prod"
+    end
+
+    # The host check with a command is in build_desktop_test.exs, because it
+    # writes the application env.
+  end
+
+  describe "drop_runtime_config/1 (R-042)" do
+    test "removes config_provider_init from :elixir and keeps everything else" do
+      config = [
+        kernel: [logger_level: :info],
+        elixir: [ansi_enabled: true, config_provider_init: %{providers: []}, other: 1],
+        counter: [key: "v"]
+      ]
+
+      assert Build.drop_runtime_config(config) == [
+               kernel: [logger_level: :info],
+               elixir: [ansi_enabled: true, other: 1],
+               counter: [key: "v"]
+             ]
+    end
+
+    test "returns the config unchanged without the key" do
+      for config <- [[], [kernel: []], [elixir: [ansi_enabled: true]]] do
+        assert Build.drop_runtime_config(config) == config
       end
     end
   end

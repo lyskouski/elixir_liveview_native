@@ -48,6 +48,39 @@ The window's title is its accessible name, the page has keyboard focus as
 soon as it has loaded, and the hotkeys below work the same as in the
 browser. The window can be made as narrow as 320 px, and the page reflows.
 
+## Package it for Linux
+
+The same sources become a tarball that runs on a Linux desktop without
+Erlang, Elixir or Mix:
+
+```
+cd examples/counter
+mix deps.get
+MIX_ENV=prod mix ui.package linux
+```
+
+The last line printed is the path of the tarball, for example
+`_build/prod/ui/linux/counter-0.1.0-linux-x86_64.tar.gz`. Unpack it
+anywhere and start it:
+
+```
+tar -xzf counter-0.1.0-linux-x86_64.tar.gz
+counter-0.1.0/bin/counter-desktop
+```
+
+The same "Counter" window opens. For a menu entry with the icon, put
+`counter-0.1.0/bin` on your `PATH` (or link `bin/counter-desktop` into
+`~/.local/bin`) and copy `counter-0.1.0/share` into `~/.local/share`. The
+menu entry is named "Counter", so a keyboard launcher finds it too.
+
+The tarball contains Erlang, Elixir and every library the app uses. The
+machine that runs it needs a desktop session, GTK 3, WebKitGTK
+(`libwebkit2gtk-4.1-0` on Debian and Ubuntu) and the wxGTK libraries of the
+building machine's `erlang-wx`. Build it on the same architecture as the
+target machines. The package does not read `config/runtime.exs`, and it
+needs no `SECRET_KEY_BASE`: the secrets are generated each time it starts.
+Set `LVN_LOG_LEVEL=debug` to see every LiveView event in its output.
+
 ## Use it
 
 | Control | Pointer or keyboard | Hotkey |
@@ -80,6 +113,9 @@ by default. On Linux with the packages above, run it with:
 ```
 xvfb-run -a mix test --only desktop
 ```
+
+`mix test --only ui_task` runs `mix ui.run web`, `mix ui.package web` and,
+on Linux, `mix ui.package linux` for real. It takes a few minutes.
 
 The library's own suite also tests `CounterWeb.CounterLive`: the root
 `mix.exs` compiles `lib/counter_web/live/` into its test build, and

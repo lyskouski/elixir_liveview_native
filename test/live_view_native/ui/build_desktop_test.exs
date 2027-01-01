@@ -9,6 +9,7 @@ defmodule LiveViewNative.UI.BuildDesktopTest do
   import ExUnit.CaptureLog
 
   alias LiveViewNative.UI.{Build, Desktop, Window}
+  alias LiveViewNative.UI.Desktop.Launcher
   alias LiveViewNative.UI.Window.MockBackend
   alias LiveViewNativeTest.DesktopEndpoint
 
@@ -117,7 +118,8 @@ defmodule LiveViewNative.UI.BuildDesktopTest do
     {:current_function, current} = Process.info(task.pid, :current_function)
 
     cond do
-      {:process, pid} in monitors and current == {Build, :wait_for_close, 1} -> :ok
+      # The wait moved from Build to the shared Launcher (docs/adr/R-042.md, D3).
+      {:process, pid} in monitors and current == {Launcher, :wait_for_close, 1} -> :ok
       tries == 0 -> flunk("the task never started waiting for the window")
       true -> Process.sleep(10) && wait_until_awaiting(task, pid, tries - 1)
     end
@@ -136,6 +138,26 @@ defmodule LiveViewNative.UI.BuildDesktopTest do
     test "Linux passes" do
       Application.put_env(:live_view_native, :host_os, {:unix, :linux})
       assert Build.execute([{:require_host, :linux}]) == :ok
+    end
+
+    test "with command: the line names the command that was called (R-042)" do
+      Application.put_env(:live_view_native, :host_os, {:unix, :darwin})
+
+      error =
+        assert_raise Mix.Error, fn ->
+          Build.execute([{:require_host, :linux}], command: "mix ui.package linux")
+        end
+
+      assert error.message ==
+               "mix ui.package linux runs only on Linux; this machine is {:unix, :darwin}"
+
+      error =
+        assert_raise Mix.Error, fn ->
+          Build.execute([{:require_host, :linux}], command: "mix ui.run linux")
+        end
+
+      assert error.message ==
+               "mix ui.run linux runs only on Linux; this machine is {:unix, :darwin}"
     end
   end
 

@@ -25,7 +25,9 @@ defmodule LiveViewNative.UI.Desktop.Guard do
     4. **Cookie.** A request with the right cookie passes to the endpoint.
        The cookie is removed from the request first, so app code, the
        endpoint's logger and crash reports never see it. Other cookies are
-       kept. Its response's Content-Security-Policy, if any, allows
+       kept, and `conn.host` is set to `"localhost"`, so `Plug.SSL`
+       (`force_ssl`) with its default exclusion does not redirect the window
+       to `https`. Its response's Content-Security-Policy, if any, allows
        `'unsafe-eval'` for the window's own scripts
        (`LiveViewNative.UI.Desktop.WebViewCSP`).
     5. Everything else is refused.
@@ -93,7 +95,11 @@ defmodule LiveViewNative.UI.Desktop.Guard do
           exchange(conn, port, token, Map.pop(query, param))
 
         cookie_ok?(conn, port, token) ->
-          conn
+          # The Host header is 127.0.0.1:<port> or localhost:<port>, the same
+          # loopback origin. "localhost" is what Plug.SSL exempts by default,
+          # so an app built with force_ssl is not redirected to https
+          # (docs/adr/R-042.md, D6).
+          %{conn | host: "localhost"}
           |> drop_cookie(cookie_name(port))
           |> register_before_send(&WebViewCSP.allow_eval/1)
           |> endpoint.call(endpoint.init([]))

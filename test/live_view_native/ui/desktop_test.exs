@@ -482,6 +482,19 @@ defmodule LiveViewNative.UI.DesktopTest do
       end
     end
 
+    defmodule HostEndpoint do
+      def init(opts), do: opts
+
+      def call(conn, _opts) do
+        send(self(), {:endpoint_host, conn.host})
+        # What an app compiled with force_ssl runs first, with the default
+        # exclusion of Plug before 1.15 (only "localhost").
+        conn = Plug.SSL.call(conn, Plug.SSL.init(exclude: [hosts: ["localhost"]]))
+        send(self(), {:ssl_halted, conn.halted})
+        if conn.halted, do: conn, else: Plug.Conn.send_resp(conn, 200, "app")
+      end
+    end
+
     defmodule StrictCSPEndpoint do
       def init(opts), do: opts
 
@@ -500,6 +513,42 @@ defmodule LiveViewNative.UI.DesktopTest do
     setup do
       table = :ets.new(:guard_test, [:set, :protected])
       {:ok, opts: Guard.init(%{table: table, endpoint: NeverEndpoint}), table: table}
+    end
+
+    test "an accepted request reaches the endpoint as localhost, so force_ssl does not redirect (R-042)",
+         %{table: table} do
+      :ets.insert(table, {:guard, 4000, "tok"})
+      opts = Guard.init(%{table: table, endpoint: HostEndpoint})
+
+      # Without the guard's normalisation, that Plug.SSL redirects a
+      # 127.0.0.1 request to https.
+      plain =
+        Plug.SSL.call(
+          %{Plug.Test.conn(:get, "/desk") | host: "127.0.0.1"},
+          Plug.SSL.init(exclude: [hosts: ["localhost"]])
+        )
+
+      assert plain.halted and plain.status == 301
+
+      for host <- ["127.0.0.1:4000", "localhost:4000"] do
+        conn =
+          %{Plug.Test.conn(:get, "/desk") | host: "127.0.0.1"}
+          |> Map.update!(:req_headers, &[{"host", host} | &1])
+          |> Plug.Conn.put_req_header("cookie", "_lvn_desktop_token_4000=tok")
+          |> Guard.call(opts)
+
+        assert_received {:endpoint_host, "localhost"}
+        assert_received {:ssl_halted, false}
+        assert conn.status == 200
+      end
+
+      # A refused request never reaches the endpoint.
+      %{Plug.Test.conn(:get, "/desk") | host: "127.0.0.1"}
+      |> Map.update!(:req_headers, &[{"host", "evil.example:4000"} | &1])
+      |> Plug.Conn.put_req_header("cookie", "_lvn_desktop_token_4000=tok")
+      |> Guard.call(opts)
+
+      refute_received {:endpoint_host, _}
     end
 
     test "refuses every request until the runtime is ready", %{opts: opts} do

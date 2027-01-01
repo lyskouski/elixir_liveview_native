@@ -119,4 +119,44 @@ defmodule CounterWeb.UiTaskTest do
     assert lvn[:project][:name] == @name
     assert lvn[:project][:start] == @start
   end
+
+  # R-042 (docs/adr/R-042.md): the Linux desktop package. The tarball's
+  # contents, the .desktop file and the headless start are checked by
+  # ci/platform/linux/R-042.sh.
+  if :os.type() != {:unix, :linux} do
+    @tag skip: "mix ui.package linux runs only on Linux"
+  end
+
+  @tag timeout: 900_000
+  test "MIX_ENV=prod mix ui.package linux writes the tarball" do
+    {output, status} =
+      System.cmd(mix!(), ["ui.package", "linux"],
+        env: [{"MIX_ENV", "prod"}],
+        cd: @root,
+        stderr_to_stdout: true
+      )
+
+    assert status == 0, output
+
+    {:ok, arch} =
+      LiveViewNative.UI.Package.Linux.arch(to_string(:erlang.system_info(:system_architecture)))
+
+    expected = "_build/prod/ui/linux/#{@app}-0.1.0-linux-#{arch}.tar.gz"
+    last = output |> String.split("\n", trim: true) |> List.last() |> String.trim()
+    assert last == expected, output
+
+    tarball = Path.join(@root, expected)
+    assert File.regular?(tarball)
+
+    assert {:ok, names} = :erl_tar.table(String.to_charlist(tarball), [:compressed])
+    names = Enum.map(names, &to_string/1)
+
+    assert Enum.all?(names, &String.starts_with?(&1, "#{@app}-0.1.0/"))
+    assert "#{@app}-0.1.0/bin/#{@app}-desktop" in names
+    assert "#{@app}-0.1.0/bin/#{@app}" in names
+    assert "#{@app}-0.1.0/share/applications/dev.livien.counter.desktop" in names
+    assert "#{@app}-0.1.0/share/icons/hicolor/scalable/apps/dev.livien.counter.svg" in names
+    assert Enum.any?(names, &(&1 =~ ~r"\A#{@app}-0\.1\.0/erts-[^/]+/bin/beam\.smp\z"))
+    assert Enum.any?(names, &(&1 =~ ~r"\A#{@app}-0\.1\.0/lib/wx-[^/]+/"))
+  end
 end
