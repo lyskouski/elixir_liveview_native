@@ -54,21 +54,21 @@ defmodule LiveViewNative.LiveViewTest do
       markup = lvn_response(conn, 200, :gameboy)
 
       assert markup =~ """
-              <Text>The temp is: 0</Text>
-              <Button phx-click="dec">-</Button>
-              <Button phx-click="inc">+</Button>
-              """
+             <Text>The temp is: 0</Text>
+             <Button phx-click="dec">-</Button>
+             <Button phx-click="inc">+</Button>
+             """
 
       {:ok, view, markup} = live(conn, _format: :gameboy)
       assert is_pid(view.pid)
       {_tag, _attrs, children} = markup |> ViewTree.parse() |> ViewTree.by_id!(view.id)
 
       assert children == [
-                {"Text", [], ["Redirect: none"]},
-                {"Text", [], ["The temp is: 1"]},
-                {"Button", [{"phx-click", "dec"}], ["-"]},
-                {"Button", [{"phx-click", "inc"}], ["+"]}
-              ]
+               {"Text", [], ["Redirect: none"]},
+               {"Text", [], ["The temp is: 1"]},
+               {"Button", [{"phx-click", "dec"}], ["-"]},
+               {"Button", [{"phx-click", "inc"}], ["+"]}
+             ]
     end
 
     @tag session: %{nest: [], users: [%{name: "Annette O'Connor", email: "anne@email.com"}]}
@@ -101,13 +101,13 @@ defmodule LiveViewNative.LiveViewTest do
       assert render_change(view, :save, %{_target: "", temp: 21}) =~ "The temp is: 21[]"
 
       assert render_change(view, :save, %{_target: ["user"], temp: 21}) =~
-                "The temp is: 21[&quot;user&quot;]"
+               "The temp is: 21[&quot;user&quot;]"
 
       assert render_change(view, :save, %{_target: ["user", "name"], temp: 21}) =~
-                "The temp is: 21[&quot;user&quot;, &quot;name&quot;]"
+               "The temp is: 21[&quot;user&quot;, &quot;name&quot;]"
 
       assert render_change(view, :save, %{_target: ["another", "field"], temp: 21}) =~
-                "The temp is: 21[&quot;another&quot;, &quot;field&quot;]"
+               "The temp is: 21[&quot;another&quot;, &quot;field&quot;]"
     end
 
     test "render_key|up|down", %{conn: conn} do
@@ -149,30 +149,30 @@ defmodule LiveViewNative.LiveViewTest do
       GenServer.call(view.pid, {:set, :val, 3})
 
       assert ViewTree.parse(render_click(view, :inc)) ==
-                ViewTree.parse("""
-                <Text>Redirect: none</Text>
-                <Text>The temp is: 4</Text>
-                <Button phx-click="dec">-</Button>
-                <Button phx-click="inc">+</Button>
-                """)
+               ViewTree.parse("""
+               <Text>Redirect: none</Text>
+               <Text>The temp is: 4</Text>
+               <Button phx-click="dec">-</Button>
+               <Button phx-click="inc">+</Button>
+               """)
 
       assert ViewTree.parse(render_click(view, :dec)) ==
-                ViewTree.parse("""
-                <Text>Redirect: none</Text>
-                <Text>The temp is: 3</Text>
-                <Button phx-click="dec">-</Button>
-                <Button phx-click="inc">+</Button>
-                """)
+               ViewTree.parse("""
+               <Text>Redirect: none</Text>
+               <Text>The temp is: 3</Text>
+               <Button phx-click="dec">-</Button>
+               <Button phx-click="inc">+</Button>
+               """)
 
       [{_, _, child_nodes} | _] = ViewTree.parse(render(view))
 
       assert child_nodes ==
-                ViewTree.parse("""
-                <Text>Redirect: none</Text>
-                <Text>The temp is: 3</Text>
-                <Button phx-click="dec">-</Button>
-                <Button phx-click="inc">+</Button>
-                """)
+               ViewTree.parse("""
+               <Text>Redirect: none</Text>
+               <Text>The temp is: 3</Text>
+               <Button phx-click="dec">-</Button>
+               <Button phx-click="inc">+</Button>
+               """)
     end
   end
 
@@ -212,8 +212,10 @@ defmodule LiveViewNative.LiveViewTest do
 
     test "raises if handle_params is implemented", %{conn: conn} do
       assert_raise ArgumentError,
-                    ~r/it is not mounted nor accessed through the router live\/3 macro/,
-                    fn -> live_isolated(conn, LiveViewNativeTest.ParamCounterLive, _format: :gameboy) end
+                   ~r/it is not mounted nor accessed through the router live\/3 macro/,
+                   fn ->
+                     live_isolated(conn, LiveViewNativeTest.ParamCounterLive, _format: :gameboy)
+                   end
     end
 
     test "works without an initialized session" do

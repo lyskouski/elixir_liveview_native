@@ -3,9 +3,10 @@ defmodule LiveViewNative.Renderer do
   This module contains logic on how template rendering and embedding is implemented
   """
 
-  import LiveViewNative.Utils, only: [
-    get_interface: 1
-  ]
+  import LiveViewNative.Utils,
+    only: [
+      get_interface: 1
+    ]
 
   @doc false
   defmacro __before_compile__(%{module: module, file: file}) do
@@ -16,11 +17,12 @@ defmodule LiveViewNative.Renderer do
     # TODO: change to have co-location by default for 0.5.0
     # {:ok, nil} -> file_path
     # :error -> file_path
-    root = case Map.fetch(opts, :root) do
-      {:ok, nil} -> Path.join(file_path, Atom.to_string(opts[:format]))
-      {:ok, root} -> Path.join(file_path, root)
-      :error -> Path.join(file_path, Atom.to_string(opts[:format]))
-    end
+    root =
+      case Map.fetch(opts, :root) do
+        {:ok, nil} -> Path.join(file_path, Atom.to_string(opts[:format]))
+        {:ok, root} -> Path.join(file_path, root)
+        :error -> Path.join(file_path, Atom.to_string(opts[:format]))
+      end
 
     quote do
       embed_templates(unquote(pattern), root: unquote(root), name: unquote(opts[:as]))
@@ -36,7 +38,7 @@ defmodule LiveViewNative.Renderer do
       def __mix_recompile__? do
         files =
           @embeded_templates_opts
-          |> Enum.reduce([], fn({root, pattern, name}, templates_acc) ->
+          |> Enum.reduce([], fn {root, pattern, name}, templates_acc ->
             root
             |> LiveViewNative.Renderer.find_templates(pattern, __MODULE__, name)
             |> Enum.reduce(templates_acc, fn
@@ -59,12 +61,15 @@ defmodule LiveViewNative.Renderer do
   defmacro delegate_to_target(name, opts \\ []) do
     %{module: module} = env = __CALLER__
     render? = Module.defines?(module, {name, 1})
-    suppress_render_warning? = opts[:supress_warning] || Application.get_env(:live_view_native, :suppress_render_warning, false)
+
+    suppress_render_warning? =
+      opts[:supress_warning] ||
+        Application.get_env(:live_view_native, :suppress_render_warning, false)
 
     if render? and !suppress_render_warning? do
       IO.warn(
         "#{module}.#{name}/1 is already defined. If you want to define your own and suppress this warning add:\n" <>
-        "`config :live_view_native, suppress_render_warning: true`\nto your application config.",
+          "`config :live_view_native, suppress_render_warning: true`\nto your application config.",
         Macro.Env.stacktrace(env)
       )
 
@@ -113,24 +118,27 @@ defmodule LiveViewNative.Renderer do
     root = Keyword.get(opts, :root, Path.dirname(file))
     name = opts[:name]
 
-    attr_ast = quote do
-      Module.put_attribute(__MODULE__, :embeded_templates_opts, {
-        unquote(root),
-        unquote(pattern),
-        unquote(name)
-      })
-    end
+    attr_ast =
+      quote do
+        Module.put_attribute(__MODULE__, :embeded_templates_opts, {
+          unquote(root),
+          unquote(pattern),
+          unquote(name)
+        })
+      end
 
     templates_ast =
       root
       |> find_templates(pattern, module, name)
-      |> Enum.map(&(__embed_templates__(&1,
-        format: format,
-        name: opts[:name],
-        env: env,
-        root: root,
-        pattern: pattern
-      )))
+      |> Enum.map(
+        &__embed_templates__(&1,
+          format: format,
+          name: opts[:name],
+          env: env,
+          root: root,
+          pattern: pattern
+        )
+      )
 
     [attr_ast | templates_ast]
   end
@@ -141,12 +149,14 @@ defmodule LiveViewNative.Renderer do
     |> Phoenix.Template.find_all(pattern)
     |> Enum.chunk_by(&chunk_name(&1))
     |> ensure_naming_uniq(pattern, default_name)
-    |> Enum.map(fn(templates) ->
+    |> Enum.map(fn templates ->
       name = build_name(templates, default_name)
-      render? = case Code.ensure_compiled(module) do
-        {:error, _} -> Module.defines?(module, {name, 2})
-        {:module, _} -> false
-      end
+
+      render? =
+        case Code.ensure_compiled(module) do
+          {:error, _} -> Module.defines?(module, {name, 2})
+          {:module, _} -> false
+        end
 
       case {render?, templates} do
         {true, [_template | _templates]} -> {:no_embed, :render_defined_with_templates}
@@ -161,22 +171,26 @@ defmodule LiveViewNative.Renderer do
   # if there is more than one grouping of templates and a custom render function name
   # then the naming is ambiguous and we `raise`
   defp ensure_naming_uniq([], _pattern, _name), do: []
-  defp ensure_naming_uniq([_template_group] = templates, _pattern, name) when not is_nil(name) and is_atom(name), do: templates
+
+  defp ensure_naming_uniq([_template_group] = templates, _pattern, name)
+       when not is_nil(name) and is_atom(name),
+       do: templates
+
   defp ensure_naming_uniq(templates, _pattern, nil), do: templates
+
   defp ensure_naming_uniq(templates, pattern, name) when not is_nil(name) and is_atom(name) do
     chunk_names =
       templates
-      |> Enum.map(fn([template | _templates]) ->
+      |> Enum.map(fn [template | _templates] ->
         "* #{chunk_name(template)}"
       end)
       |> Enum.join("\n")
 
     raise ArgumentError,
-      "cannot apply custom render function name `#{inspect(name)} " <>
-      "when the following template groupings matched the pattern `#{inspect(pattern)}\n" <>
-      chunk_names
+          "cannot apply custom render function name `#{inspect(name)} " <>
+            "when the following template groupings matched the pattern `#{inspect(pattern)}\n" <>
+            chunk_names
   end
-
 
   defp chunk_name(template) do
     template
@@ -193,12 +207,15 @@ defmodule LiveViewNative.Renderer do
       :render_defined_with_templates ->
         IO.warn(
           "You have #{module}.#{name}/2 defined as well as at least one template file. You must remove " <>
-          " #{module}.#{name}/2 if you wish to use any template files.",
+            " #{module}.#{name}/2 if you wish to use any template files.",
           Macro.Env.stacktrace(env)
         )
 
         []
-      :render_defined_no_templates -> []
+
+      :render_defined_no_templates ->
+        []
+
       :no_render_no_templates ->
         IO.warn(
           "You do not have any templates or any `render/2` functions defined for #{module}.",
@@ -206,7 +223,9 @@ defmodule LiveViewNative.Renderer do
         )
 
         []
-      _unmatched_reason -> []
+
+      _unmatched_reason ->
+        []
     end
   end
 
@@ -218,8 +237,7 @@ defmodule LiveViewNative.Renderer do
 
     templates
     |> Enum.sort(&(String.length(&1) >= String.length(&2)))
-    |> Enum.map(fn(template) ->
-
+    |> Enum.map(fn template ->
       engine = Map.fetch!(LiveViewNative.Template.engines(), format)
       ast = engine.compile(template, filename)
 
@@ -247,9 +265,12 @@ defmodule LiveViewNative.Renderer do
           end
       end
     end)
-    |> List.insert_at(-1, quote do
-      delegate_to_target unquote(name)
-    end)
+    |> List.insert_at(
+      -1,
+      quote do
+        delegate_to_target(unquote(name))
+      end
+    )
   end
 
   defp extract_target(template, format) do
@@ -287,6 +308,7 @@ defmodule LiveViewNative.Renderer do
         |> Enum.reject(&(&1 == module_suffix))
         |> List.last()
         |> Macro.underscore()
+
       :error ->
         IO.warn("missing LiveViewNative plugin for format #{inspect(format)}")
     end

@@ -7,18 +7,18 @@ defmodule LiveViewNative.TemplateTest do
       assigns = %{foo: "bar"}
 
       assert ~LVN"""
-      <Foo>{@foo}</Foo>
-      """
-      |> render() =~ ~S(<Foo>bar</Foo>)
+             <Foo>{@foo}</Foo>
+             """
+             |> render() =~ ~S(<Foo>bar</Foo>)
     end
 
     test "can embed values with curly braces" do
       assigns = %{foo: "bar"}
 
       assert ~LVN"""
-      <Foo>{@foo}</Foo>
-      """
-      |> render() =~ ~S(<Foo>bar</Foo>)
+             <Foo>{@foo}</Foo>
+             """
+             |> render() =~ ~S(<Foo>bar</Foo>)
     end
 
     test "can embed values from maps" do
@@ -26,9 +26,9 @@ defmodule LiveViewNative.TemplateTest do
       assigns = %{data: data}
 
       assert ~LVN"""
-      <Foo>{@data["foo"]}</Foo>
-      """
-      |> render() =~ ~S(<Foo>bar</Foo>)
+             <Foo>{@data["foo"]}</Foo>
+             """
+             |> render() =~ ~S(<Foo>bar</Foo>)
     end
   end
 
@@ -37,54 +37,54 @@ defmodule LiveViewNative.TemplateTest do
       assigns = %{}
 
       assert ~LVN"""
-      <Foo foo_bar="123" />
-      """
-      |> render() =~ ~S(<Foo foo_bar="123"></Foo>)
+             <Foo foo_bar="123" />
+             """
+             |> render() =~ ~S(<Foo foo_bar="123"></Foo>)
     end
 
     test "accepts string values" do
       assigns = %{}
 
       assert ~LVN"""
-      <Foo foo={"bar"} />
-      """
-      |> render() =~ ~S(<Foo foo="bar"></Foo>)
+             <Foo foo={"bar"} />
+             """
+             |> render() =~ ~S(<Foo foo="bar"></Foo>)
     end
 
     test "accepts values from maps" do
       assigns = %{}
 
       assert ~LVN"""
-      <Foo foo={%{"foo" => "bar"}["foo"]} />
-      """
-      |> render() =~ ~S(<Foo foo="bar"></Foo>)
+             <Foo foo={%{"foo" => "bar"}["foo"]} />
+             """
+             |> render() =~ ~S(<Foo foo="bar"></Foo>)
     end
 
     test "accepts values from lists" do
       assigns = %{}
 
       assert ~LVN"""
-      <Foo foo={[foo: "bar"][:foo]} />
-      """
-      |> render() =~ ~S(<Foo foo="bar"></Foo>)
+             <Foo foo={[foo: "bar"][:foo]} />
+             """
+             |> render() =~ ~S(<Foo foo="bar"></Foo>)
     end
 
     test "accepts numbers for id" do
       assigns = %{}
 
       assert ~LVN"""
-      <Foo id={123} />
-      """
-      |> render() =~ ~S(<Foo id="123"></Foo>)
+             <Foo id={123} />
+             """
+             |> render() =~ ~S(<Foo id="123"></Foo>)
     end
 
     test "accepts false for a value and doesn't drop the attribute" do
       assigns = %{}
 
       assert ~LVN"""
-      <Foo bar={false}/>
-      """
-      |> render() =~ ~S(<Foo bar="false"></Foo>)
+             <Foo bar={false}/>
+             """
+             |> render() =~ ~S(<Foo bar="false"></Foo>)
     end
 
     test "json encode maps" do
@@ -107,30 +107,30 @@ defmodule LiveViewNative.TemplateTest do
       assigns = %{}
 
       assert ~LVN"""
-        <Foo data={[1, 2, 3]}/>
-        """
-        |> render() =~ ~S(<Foo data="[1,2,3]"></Foo>)
+             <Foo data={[1, 2, 3]}/>
+             """
+             |> render() =~ ~S(<Foo data="[1,2,3]"></Foo>)
     end
 
     test "style will encode quotes" do
       assigns = %{}
 
       assert ~LVN"""
-      <Foo style={"foo(bar);foo(\"bar\")"}></Foo>
-      """
-      |> render() =~ ~S'<Foo style="foo(bar);foo(&quot;bar&quot;)"></Foo>'
+             <Foo style={"foo(bar);foo(\"bar\")"}></Foo>
+             """
+             |> render() =~ ~S'<Foo style="foo(bar);foo(&quot;bar&quot;)"></Foo>'
     end
 
     test "style as a list" do
       assigns = %{}
 
       assert ~LVN"""
-      <Foo style={[
-        "foo(bar)",
-        ~S'foo("bar")'
-      ]}></Foo>
-      """
-      |> render() =~ ~S'<Foo style="foo(bar);foo(&quot;bar&quot;)"></Foo>'
+             <Foo style={[
+               "foo(bar)",
+               ~S'foo("bar")'
+             ]}></Foo>
+             """
+             |> render() =~ ~S'<Foo style="foo(bar);foo(&quot;bar&quot;)"></Foo>'
     end
   end
 
@@ -139,9 +139,9 @@ defmodule LiveViewNative.TemplateTest do
       assigns = %{}
 
       assert ~LVN"""
-      <FooBar/>
-      """
-      |> render() =~ "<FooBar></FooBar>"
+             <FooBar/>
+             """
+             |> render() =~ "<FooBar></FooBar>"
     end
   end
 

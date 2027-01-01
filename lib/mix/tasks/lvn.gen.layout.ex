@@ -30,16 +30,17 @@ defmodule Mix.Tasks.Lvn.Gen.Layout do
   end
 
   @doc false
-  def switches, do: [
-    context_app: :string,
-    web: :string
-  ]
+  def switches,
+    do: [
+      context_app: :string,
+      web: :string
+    ]
 
   @doc false
   def validate_args!([]) do
     formats =
       LiveViewNative.available_formats()
-      |> Enum.map(&("* #{&1}"))
+      |> Enum.map(&"* #{&1}")
       |> Enum.join("\n")
 
     Mix.raise("""
@@ -54,7 +55,7 @@ defmodule Mix.Tasks.Lvn.Gen.Layout do
       not Context.valid_format?(format) ->
         formats =
           LiveViewNative.available_formats()
-          |> Enum.map(&("* #{&1}"))
+          |> Enum.map(&"* #{&1}")
           |> Enum.join("\n")
 
         Mix.raise("""

@@ -1,18 +1,19 @@
 defmodule Mix.LiveViewNative do
-
-  import Mix.LiveViewNative.Context, only: [
-    compile_string: 1
-  ]
+  import Mix.LiveViewNative.Context,
+    only: [
+      compile_string: 1
+    ]
 
   def plugins() do
     config_plugins = LiveViewNative.plugins()
 
     found_plugins =
       Mix.Project.deps_tree()
-      |> Enum.filter(fn({_app, deps}) -> Enum.member?(deps, :live_view_native) end)
-      |> Enum.reduce(%{}, fn({app, _deps}, plugins) ->
+      |> Enum.filter(fn {_app, deps} -> Enum.member?(deps, :live_view_native) end)
+      |> Enum.reduce(%{}, fn {app, _deps}, plugins ->
         spec = Application.spec(app)
-        Enum.reduce(spec[:modules], %{}, fn(module, plugins) ->
+
+        Enum.reduce(spec[:modules], %{}, fn module, plugins ->
           if Code.ensure_loaded?(module) && Kernel.function_exported?(module, :__lvn_client__, 0) do
             client = struct(module)
             format = Atom.to_string(client.format)
@@ -37,18 +38,21 @@ defmodule Mix.LiveViewNative do
     installed_deps = Mix.Project.deps_tree() |> Map.keys()
 
     deps
-    |> Enum.reject(fn(dep) -> dep in installed_deps end)
+    |> Enum.reject(fn dep -> dep in installed_deps end)
     |> case do
-      [] -> :noop
-      deps ->
-        msg = """
-        <%= IO.ANSI.red() %><%= IO.ANSI.bright() %>The following dependencies are missing from your application:<%= IO.ANSI.reset() %>
-        <%= for dep <- deps do %>
-        * <%= dep %><% end %>
+      [] ->
+        :noop
 
-        These are necessary for LiveView Native that you must install before continuing.
-        """
-        |> compile_string()
+      deps ->
+        msg =
+          """
+          <%= IO.ANSI.red() %><%= IO.ANSI.bright() %>The following dependencies are missing from your application:<%= IO.ANSI.reset() %>
+          <%= for dep <- deps do %>
+          * <%= dep %><% end %>
+
+          These are necessary for LiveView Native that you must install before continuing.
+          """
+          |> compile_string()
 
         raise msg
     end

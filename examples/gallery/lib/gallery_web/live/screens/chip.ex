@@ -41,7 +41,7 @@ defmodule GalleryWeb.Screens.Chip do
   end
 
   @impl GalleryWeb.WidgetScreen
-  @doc "`\"toggle\"` flips the filter, `\"remove\"` removes the tag and `\"restore\"` brings it back."
+  @doc ~s|`"toggle"` flips the filter, `"remove"` removes the tag and `"restore"` brings it back.|
   @spec demo_event(String.t(), Event.t(), Screen.t()) :: {:noreply, Screen.t()}
   def demo_event("toggle", _event, screen), do: {:noreply, update(screen, :selected, &(not &1))}
   def demo_event("remove", _event, screen), do: {:noreply, assign(screen, removed: true)}

@@ -4,9 +4,9 @@ defmodule LiveViewNative.Template.Parser.Guards do
   for different parts of a VML document.
   """
 
-  #--------------------------------------------------------------------------------
+  # --------------------------------------------------------------------------------
   # Region: Module Attributes (Ranges and Forbidden Codepoints for Guards)
-  #--------------------------------------------------------------------------------
+  # --------------------------------------------------------------------------------
 
   # The @valid_text_attribute_ranges attribute below was the source for the hardcoded ranges
   # in the `is_valid_attribute_value_char` guard. It's commented out to prevent Elixir
@@ -47,115 +47,118 @@ defmodule LiveViewNative.Template.Parser.Guards do
   # ]
 
   base_nonchars = Enum.to_list(0xFDD0..0xFDEF)
+
   plane_end_nonchars =
     for plane_idx <- 0..16, suffix <- [0xFFFE, 0xFFFF], do: plane_idx * 0x10000 + suffix
-    
-  @noncharacter_codepoints (base_nonchars ++ plane_end_nonchars)
+
+  noncharacter_codepoints =
+    (base_nonchars ++ plane_end_nonchars)
     |> Enum.uniq()
     |> Enum.filter(&(&1 <= 0x10FFFF))
 
+  @noncharacter_codepoints noncharacter_codepoints
+
   @forbidden_attr_name_specific_codepoints [
-    0x0020, # SPACE
-    0x0022, # " (Quotation Mark)
-    0x0027, # ' (Apostrophe)
-    0x003C, # < (Less-than Sign)
-    0x003E, # > (Greater-than Sign)
-    0x002F, # / (Solidus / Slash)
-    0x003D  # = (Equals Sign)
+    # SPACE
+    0x0020,
+    # " (Quotation Mark)
+    0x0022,
+    # ' (Apostrophe)
+    0x0027,
+    # < (Less-than Sign)
+    0x003C,
+    # > (Greater-than Sign)
+    0x003E,
+    # / (Solidus / Slash)
+    0x002F,
+    # = (Equals Sign)
+    0x003D
   ]
 
-  #--------------------------------------------------------------------------------
+  # --------------------------------------------------------------------------------
   # Region: Private Helper Guards
-  #--------------------------------------------------------------------------------
+  # --------------------------------------------------------------------------------
 
-  defguardp is_control_character_guard(codepoint) when
-    is_integer(codepoint) and
-    (
-      (codepoint >= 0x0000 and codepoint <= 0x001F) or # C0 controls (includes NUL)
-      (codepoint >= 0x007F and codepoint <= 0x009F)    # DEL and C1 controls
-    )
+  # 0x00..0x1F: C0 controls (includes NUL); 0x7F..0x9F: DEL and C1 controls.
+  defguardp is_control_character_guard(codepoint)
+            when is_integer(codepoint) and
+                   ((codepoint >= 0x0000 and codepoint <= 0x001F) or
+                      (codepoint >= 0x007F and codepoint <= 0x009F))
 
-  defguardp is_noncharacter_guard(codepoint) when
-    is_integer(codepoint) and codepoint in @noncharacter_codepoints
+  defguardp is_noncharacter_guard(codepoint)
+            when is_integer(codepoint) and codepoint in @noncharacter_codepoints
 
-  defguardp is_forbidden_attr_name_specific_char_guard(codepoint) when
-    is_integer(codepoint) and codepoint in @forbidden_attr_name_specific_codepoints
+  defguardp is_forbidden_attr_name_specific_char_guard(codepoint)
+            when is_integer(codepoint) and codepoint in @forbidden_attr_name_specific_codepoints
 
-  defguardp is_ascii_letter_guard(codepoint) when
-    is_integer(codepoint) and
-    (
-      (codepoint >= ?a and codepoint <= ?z) or
-      (codepoint >= ?A and codepoint <= ?Z)
-    )
+  defguardp is_ascii_letter_guard(codepoint)
+            when is_integer(codepoint) and
+                   ((codepoint >= ?a and codepoint <= ?z) or
+                      (codepoint >= ?A and codepoint <= ?Z))
 
-  defguardp is_ascii_digit_guard(codepoint) when
-    is_integer(codepoint) and
-    (codepoint >= ?0 and codepoint <= ?9)
+  defguardp is_ascii_digit_guard(codepoint)
+            when is_integer(codepoint) and
+                   (codepoint >= ?0 and codepoint <= ?9)
 
-  #--------------------------------------------------------------------------------
+  # --------------------------------------------------------------------------------
   # Region: Public Guards for Single Codepoint Validation
-  #--------------------------------------------------------------------------------
+  # --------------------------------------------------------------------------------
 
   @doc """
   Guard: Checks if a given Unicode code point is valid for VML text content or attribute values.
   The conditions below are an expansion of the (now commented out) @valid_text_attribute_ranges.
   """
-  defguard is_valid_attribute_value_char(codepoint) when
-    is_integer(codepoint) and
-    (
-      (codepoint >= 9 and codepoint <= 9) or # Tab
-      (codepoint >= 10 and codepoint <= 10) or # LF
-      (codepoint >= 12 and codepoint <= 12) or # FF
-      (codepoint >= 13 and codepoint <= 13) or # CR
-      (codepoint >= 32 and codepoint <= 126) or
-      (codepoint >= 160 and codepoint <= 55295) or
-      (codepoint >= 57344 and codepoint <= 64975) or
-      (codepoint >= 65008 and codepoint <= 65533) or
-      (codepoint >= 65536 and codepoint <= 131069) or
-      (codepoint >= 131072 and codepoint <= 196605) or
-      (codepoint >= 196608 and codepoint <= 262141) or
-      (codepoint >= 262144 and codepoint <= 327677) or
-      (codepoint >= 327680 and codepoint <= 393213) or
-      (codepoint >= 393216 and codepoint <= 458749) or
-      (codepoint >= 458752 and codepoint <= 524285) or
-      (codepoint >= 524288 and codepoint <= 589821) or
-      (codepoint >= 589824 and codepoint <= 655357) or
-      (codepoint >= 655360 and codepoint <= 720893) or
-      (codepoint >= 720896 and codepoint <= 786429) or
-      (codepoint >= 786432 and codepoint <= 851965) or
-      (codepoint >= 851968 and codepoint <= 917501) or
-      (codepoint >= 917504 and codepoint <= 983037) or
-      (codepoint >= 983040 and codepoint <= 1048573) or
-      (codepoint >= 1048576 and codepoint <= 1114109)
-    )
+  # 9: Tab, 10: LF, 12: FF, 13: CR.
+  defguard is_valid_attribute_value_char(codepoint)
+           when is_integer(codepoint) and
+                  ((codepoint >= 9 and codepoint <= 9) or
+                     (codepoint >= 10 and codepoint <= 10) or
+                     (codepoint >= 12 and codepoint <= 12) or
+                     (codepoint >= 13 and codepoint <= 13) or
+                     (codepoint >= 32 and codepoint <= 126) or
+                     (codepoint >= 160 and codepoint <= 55_295) or
+                     (codepoint >= 57_344 and codepoint <= 64_975) or
+                     (codepoint >= 65_008 and codepoint <= 65_533) or
+                     (codepoint >= 65_536 and codepoint <= 131_069) or
+                     (codepoint >= 131_072 and codepoint <= 196_605) or
+                     (codepoint >= 196_608 and codepoint <= 262_141) or
+                     (codepoint >= 262_144 and codepoint <= 327_677) or
+                     (codepoint >= 327_680 and codepoint <= 393_213) or
+                     (codepoint >= 393_216 and codepoint <= 458_749) or
+                     (codepoint >= 458_752 and codepoint <= 524_285) or
+                     (codepoint >= 524_288 and codepoint <= 589_821) or
+                     (codepoint >= 589_824 and codepoint <= 655_357) or
+                     (codepoint >= 655_360 and codepoint <= 720_893) or
+                     (codepoint >= 720_896 and codepoint <= 786_429) or
+                     (codepoint >= 786_432 and codepoint <= 851_965) or
+                     (codepoint >= 851_968 and codepoint <= 917_501) or
+                     (codepoint >= 917_504 and codepoint <= 983_037) or
+                     (codepoint >= 983_040 and codepoint <= 1_048_573) or
+                     (codepoint >= 1_048_576 and codepoint <= 1_114_109))
 
   @doc """
   Guard: Checks if a given Unicode code point is valid for a VML attribute name.
   """
-  defguard is_valid_attribute_name_char(codepoint) when
-    is_integer(codepoint) and
-    not (
-      is_control_character_guard(codepoint) or
-      is_noncharacter_guard(codepoint) or
-      is_forbidden_attr_name_specific_char_guard(codepoint)
-    )
+  defguard is_valid_attribute_name_char(codepoint)
+           when is_integer(codepoint) and
+                  not (is_control_character_guard(codepoint) or
+                         is_noncharacter_guard(codepoint) or
+                         is_forbidden_attr_name_specific_char_guard(codepoint))
 
   @doc """
   Guard: Checks if a codepoint is valid as the first character of a VML tag name.
   """
-  defguard is_valid_tag_name_first_char(codepoint) when
-    is_ascii_letter_guard(codepoint)
+  defguard is_valid_tag_name_first_char(codepoint)
+           when is_ascii_letter_guard(codepoint)
 
   @doc """
   Guard: Checks if a codepoint is valid as a subsequent character in a VML tag name.
   """
-  defguard is_valid_tag_name_subsequent_char(codepoint) when
-    is_integer(codepoint) and
-    (
-      is_ascii_letter_guard(codepoint) or
-      is_ascii_digit_guard(codepoint) or
-      codepoint == ?- or # hyphen
-      codepoint == ?.    # period
-    )
-
+  # ?- is the hyphen, ?. the period.
+  defguard is_valid_tag_name_subsequent_char(codepoint)
+           when is_integer(codepoint) and
+                  (is_ascii_letter_guard(codepoint) or
+                     is_ascii_digit_guard(codepoint) or
+                     codepoint == ?- or
+                     codepoint == ?.)
 end

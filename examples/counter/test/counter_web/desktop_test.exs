@@ -16,6 +16,7 @@ defmodule CounterWeb.DesktopTest do
   alias LiveViewNative.UI.{Build, Desktop, Window}
   alias LiveViewNative.UI.Desktop.Guard
   alias LiveViewNative.UI.Window.WxBackend
+  alias Mix.Tasks.Ui.Run
 
   @moduletag :desktop
 
@@ -63,7 +64,7 @@ defmodule CounterWeb.DesktopTest do
   test "R-041 runs the unchanged counter in a Linux desktop window" do
     {desktop, log} =
       with_log([level: :debug], fn ->
-        project = Mix.Tasks.Ui.Run.load_project!()
+        project = Run.load_project!()
         assert project.name == "Counter"
 
         # The path of `mix ui.run linux --halt`.

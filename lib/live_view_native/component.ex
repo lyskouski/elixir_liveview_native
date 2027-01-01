@@ -115,6 +115,7 @@ defmodule LiveViewNative.Component do
     format = opts[:format]
 
     declarative_opts = Keyword.drop(opts, [:as, :format, :root])
+
     Module.put_attribute(module, :native_opts, %{
       as: opts[:as],
       format: format,
@@ -127,21 +128,28 @@ defmodule LiveViewNative.Component do
       require Phoenix.Template
       import Phoenix.Component.Declarative, only: []
       import LiveViewNative.Component
-      import Phoenix.Component, only: [
-        assign: 2, assign: 3,
-        assign_new: 3,
-        assigns_to_attributes: 2,
-        attr: 2, attr: 3,
-        changed?: 2,
-        live_flash: 2,
-        live_render: 3,
-        render_slot: 1, render_slot: 2,
-        update: 3,
-        upload_errors: 1,
-        upload_errors: 2,
-        used_input?: 1,
-        slot: 1, slot: 2, slot: 3
-      ]
+
+      import Phoenix.Component,
+        only: [
+          assign: 2,
+          assign: 3,
+          assign_new: 3,
+          assigns_to_attributes: 2,
+          attr: 2,
+          attr: 3,
+          changed?: 2,
+          live_flash: 2,
+          live_render: 3,
+          render_slot: 1,
+          render_slot: 2,
+          update: 3,
+          upload_errors: 1,
+          upload_errors: 2,
+          used_input?: 1,
+          slot: 1,
+          slot: 2,
+          slot: 3
+        ]
 
       @doc false
       def __native_opts__, do: @native_opts
@@ -149,14 +157,15 @@ defmodule LiveViewNative.Component do
       Module.register_attribute(__MODULE__, :template_files, accumulate: true)
       Module.register_attribute(__MODULE__, :embeded_templates_opts, accumulate: true)
 
-      import LiveViewNative.Renderer, only: [
-        delegate_to_target: 1,
-        delegate_to_target: 2,
-        embed_templates: 1,
-        embed_templates: 2
-      ]
+      import LiveViewNative.Renderer,
+        only: [
+          delegate_to_target: 1,
+          delegate_to_target: 2,
+          embed_templates: 1,
+          embed_templates: 2
+        ]
 
-      if (unquote(opts[:as])) do
+      if unquote(opts[:as]) do
         @before_compile LiveViewNative.Renderer
         @before_compile {LiveViewNative.Renderer, :__inject_mix_recompile__}
       end
@@ -165,10 +174,15 @@ defmodule LiveViewNative.Component do
 
       import Kernel, except: [def: 2, defp: 2]
       import LiveViewNative.Component.Declarative
+
       unquote(
         case LiveViewNative.fetch_plugin(format) do
-          {:ok, %{component: component}} -> quote do: use unquote(component)
-          :error -> quote do end
+          {:ok, %{component: component}} ->
+            quote do: use(unquote(component))
+
+          :error ->
+            quote do
+            end
         end
       )
 
@@ -182,7 +196,7 @@ defmodule LiveViewNative.Component do
   @doc false
   defmacro __before_compile__(_env) do
     quote do
-      delegate_to_target :render, supress_warning: true
+      delegate_to_target(:render, supress_warning: true)
     end
   end
 
@@ -274,9 +288,10 @@ defmodule LiveViewNative.Component do
       "rendered when the assign is loaded successfully via `AsyncResult.ok/2`. Receives the result as a `:let`"
   )
 
-  import Phoenix.Component, only: [
-    render_slot: 2
-  ]
+  import Phoenix.Component,
+    only: [
+      render_slot: 2
+    ]
 
   def async_result(%{assign: async_assign} = var!(assigns), _interface) do
     cond do
@@ -298,7 +313,9 @@ defmodule LiveViewNative.Component do
   Embed the CSRF token for LiveView as a tag
   """
   def csrf_token(assigns, _interface) do
-    IO.warn("csrf_token component has been deprecated. Please chance to raw dog markup: <csrf-token value={Phoenix.Controller.get_csrf_token()}/>")
+    IO.warn(
+      "csrf_token component has been deprecated. Please chance to raw dog markup: <csrf-token value={Phoenix.Controller.get_csrf_token()}/>"
+    )
 
     csrf_token = Phoenix.Controller.get_csrf_token()
 

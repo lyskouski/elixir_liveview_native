@@ -9,10 +9,11 @@ defmodule LiveViewNative.LiveView do
   Please refer to `LiveViewNative.Component` for more information
   on rendering components.
   """
-  import LiveViewNative.Utils, only: [
-    normalize_layouts: 1,
-    stringify: 1
-  ]
+  import LiveViewNative.Utils,
+    only: [
+      normalize_layouts: 1,
+      stringify: 1
+    ]
 
   @doc """
   Uses LiveView Native in the current module for rendering delegation
@@ -53,8 +54,10 @@ defmodule LiveViewNative.LiveView do
   end
 
   defp can_dispatch?(nil), do: false
+
   defp can_dispatch?(dispatch_fn) when is_function(dispatch_fn),
     do: Function.info(dispatch_fn)[:arity] == 2
+
   defp can_dispatch?(_dispatch_fn), do: false
 
   @doc false
@@ -63,7 +66,8 @@ defmodule LiveViewNative.LiveView do
     formats = opts[:formats]
     # TODO: remove this default when live_view_native_phoenix is ready
     dispatch_fn = Keyword.get(opts, :dispatch_to, &Module.concat/2)
-    if (!can_dispatch?(dispatch_fn)) do
+
+    if !can_dispatch?(dispatch_fn) do
       raise """
       A function with arity 2 must be passed to `dispatch_to` for `use LiveViewNative.LiveView` on module #{inspect(module)}.
       You passed #{inspect(dispatch_fn)}
@@ -71,12 +75,13 @@ defmodule LiveViewNative.LiveView do
       See docmentation for `LiveViewNative.LiveView.__using__/1`
       """
     end
+
     fallback_layouts = normalize_layouts(opts[:layouts])
 
     cond do
       Keyword.keyword?(opts) ->
         {layouts, render_withs} =
-          Enum.reduce(formats, {%{}, %{}}, fn(format, {layouts, render_withs}) ->
+          Enum.reduce(formats, {%{}, %{}}, fn format, {layouts, render_withs} ->
             case LiveViewNative.fetch_plugin(format) do
               {:ok, plugin} ->
                 render_module = dispatch_fn.(module, plugin.module_suffix)
@@ -93,7 +98,11 @@ defmodule LiveViewNative.LiveView do
                 {Map.put(layouts, format, layout), Map.put(render_withs, format, render_with)}
 
               :error ->
-                IO.warn("no LiveViewNative plugin for #{inspect(format)} found", Macro.Env.stacktrace(env))
+                IO.warn(
+                  "no LiveViewNative plugin for #{inspect(format)} found",
+                  Macro.Env.stacktrace(env)
+                )
+
                 {layouts, render_withs}
             end
           end)
@@ -115,19 +124,34 @@ defmodule LiveViewNative.LiveView do
 
   defp normalize_layout_opts(nil, nil, _env), do: false
   defp normalize_layout_opts(nil, fallback_layout, _env), do: fallback_layout
+
   defp normalize_layout_opts(opts, fallback_layout, %{module: module} = env) when is_map(opts) do
     case {Map.fetch(opts, :layout), fallback_layout} do
-      {{:ok, {module, template}}, _} -> {module, template}
-      {{:ok, false}, _} -> false
-      {{:ok, nil}, nil} -> false
-      {{:ok, nil}, fallback_layout} -> fallback_layout
-      {{:ok, other}, _} -> raise "layout opts defined in `#{module}` must be either `{module, template}` or `false`. Got: #{inspect(other)}"
+      {{:ok, {module, template}}, _} ->
+        {module, template}
+
+      {{:ok, false}, _} ->
+        false
+
+      {{:ok, nil}, nil} ->
+        false
+
+      {{:ok, nil}, fallback_layout} ->
+        fallback_layout
+
+      {{:ok, other}, _} ->
+        raise "layout opts defined in `#{module}` must be either `{module, template}` or `false`. Got: #{inspect(other)}"
+
       {:error, nil} ->
-        IO.warn("no layout or default layout defined, defaulting to `false`", Macro.Env.stacktrace(env))
+        IO.warn(
+          "no layout or default layout defined, defaulting to `false`",
+          Macro.Env.stacktrace(env)
+        )
 
         false
-      {:error, fallback_layout} -> fallback_layout
+
+      {:error, fallback_layout} ->
+        fallback_layout
     end
   end
-
 end

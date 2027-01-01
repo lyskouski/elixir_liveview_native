@@ -39,9 +39,30 @@ defmodule LiveViewNative.MixProject do
       deps: deps(),
       package: package(),
       elixirc_paths: elixirc_paths(Mix.env()),
-      docs: docs()
+      docs: docs(),
+      dialyzer: dialyzer()
     ]
   end
+
+  # PLTs live in priv/plts so CI can cache them between runs. :mix is for
+  # the Mix tasks in lib/mix, :wx for the desktop window backend
+  # (docs/adr/R-039.md, D6), :ex_unit for LiveViewNativeTest, :iex for
+  # LiveViewNative.UI.Build. It runs in MIX_ENV=test (cli/0):
+  # lib/live_view_native/test calls Floki, a test-only dependency.
+  defp dialyzer do
+    [
+      plt_local_path: "priv/plts",
+      plt_core_path: "priv/plts",
+      plt_add_apps: [:mix, :ex_unit, :iex, :wx],
+      ignore_warnings: ".dialyzer_ignore.exs",
+      list_unused_filters: true
+    ]
+  end
+
+  # `mix dialyzer` defaults to MIX_ENV=test, so a plain `mix dialyzer` (as
+  # the AI Factory runs it, factory/prompts/5-validate.md) checks the same
+  # code as CI.
+  def cli, do: [preferred_envs: [dialyzer: :test]]
 
   def application do
     [
@@ -77,7 +98,7 @@ defmodule LiveViewNative.MixProject do
       {:file_system, "~> 1.0", optional: true},
       {:phoenix_template, "~> 1.0.4"},
       {:phoenix_html, "~> 3.3 or ~> 4.0 or ~> 4.1"},
-      {:decimal, "~> 2.3", only: :test},
+      {:decimal, "~> 3.2", only: :test},
       {:floki, ">= 0.30.0", only: :test},
       {:gettext, "~> 0.24", only: :test},
       {:plug, "~> 1.15"},
@@ -85,9 +106,13 @@ defmodule LiveViewNative.MixProject do
       {:plug_cowboy, "~> 2.5"},
       {:ex_doc, "~> 0.24", only: :dev, runtime: false},
       {:makeup_eex, ">= 0.1.1", only: :dev, runtime: false},
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
+      {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
+      {:sobelow, "~> 0.14", only: [:dev, :test], runtime: false},
       {:sourceror, "~> 1.5"},
       {:text_diff, "~> 0.1"},
-      {:live_view_native_test_endpoint, github: "liveview-native/live_view_native_test_endpoint", branch: "main", only: :test}
+      {:live_view_native_test_endpoint,
+       github: "liveview-native/live_view_native_test_endpoint", branch: "main", only: :test}
     ]
   end
 
@@ -119,7 +144,8 @@ defmodule LiveViewNative.MixProject do
       licenses: ["MIT"],
       links: %{
         "GitHub" => @source_url,
-        "Built by DockYard, Expert Elixir & Phoenix Consultants" => "https://dockyard.com/phoenix-consulting"
+        "Built by DockYard, Expert Elixir & Phoenix Consultants" =>
+          "https://dockyard.com/phoenix-consulting"
       }
     }
   end

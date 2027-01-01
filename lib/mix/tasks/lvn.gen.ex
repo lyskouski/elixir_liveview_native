@@ -3,9 +3,10 @@ defmodule Mix.Tasks.Lvn.Gen do
 
   alias Mix.LiveViewNative.Context
 
-  import Mix.LiveViewNative.Context, only: [
-    last?: 2
-  ]
+  import Mix.LiveViewNative.Context,
+    only: [
+      last?: 2
+    ]
 
   @shortdoc "Generates the Native module"
 
@@ -27,9 +28,7 @@ defmodule Mix.Tasks.Lvn.Gen do
   @doc false
   def run(args) do
     if Mix.Project.umbrella?() do
-      Mix.raise(
-        "mix lvn.gen must be invoked from within your *_web application root directory"
-      )
+      Mix.raise("mix lvn.gen must be invoked from within your *_web application root directory")
     end
 
     args
@@ -44,15 +43,17 @@ defmodule Mix.Tasks.Lvn.Gen do
   end
 
   @doc false
-  def switches, do: [
-    context_app: :string,
-    web: :string,
-    live_form: :boolean,
-    gettext: :boolean
-  ]
+  def switches,
+    do: [
+      context_app: :string,
+      web: :string,
+      live_form: :boolean,
+      gettext: :boolean
+    ]
 
   @doc false
   def validate_args!([]), do: [nil]
+
   def validate_args!(_args) do
     Mix.raise("""
     mix lvn.gen does not take any arguments, only the following switches:
@@ -83,7 +84,8 @@ defmodule Mix.Tasks.Lvn.Gen do
     apps = Mix.Project.deps_apps()
 
     live_form? =
-      Keyword.get(context.opts, :live_form, true) && Enum.member?(apps, :live_view_native_live_form)
+      Keyword.get(context.opts, :live_form, true) &&
+        Enum.member?(apps, :live_view_native_live_form)
 
     gettext? =
       Keyword.get(context.opts, :gettext, true) && Enum.member?(apps, :gettext)
@@ -111,7 +113,7 @@ defmodule Mix.Tasks.Lvn.Gen do
   end
 
   defp layouts(web_module) do
-    Enum.map(formats(), fn(format) ->
+    Enum.map(formats(), fn format ->
       format_module =
         format
         |> LiveViewNative.fetch_plugin!()

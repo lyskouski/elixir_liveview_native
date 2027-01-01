@@ -223,11 +223,12 @@ defmodule LiveViewNativeTest do
   """
   defmacro live(conn, path \\ nil, params \\ []) do
     quote bind_quoted: binding(), generated: true do
-      {path, params} = if (is_list(path) && params == []) do
-        {nil, path}
-      else
-        {path, params}
-      end
+      {path, params} =
+        if is_list(path) && params == [] do
+          {nil, path}
+        else
+          {path, params}
+        end
 
       params =
         params
@@ -244,16 +245,18 @@ defmodule LiveViewNativeTest do
         is_binary(path) ->
           uri = URI.parse(path)
 
-          params = Map.merge(
-            (Map.get(uri, :query) || "") |> URI.decode_query(),
-            params
-          )
+          params =
+            Map.merge(
+              (Map.get(uri, :query) || "") |> URI.decode_query(),
+              params
+            )
 
-          path = %URI{
-            path: path,
-            query: Plug.Conn.Query.encode(params)
-          }
-          |> URI.to_string()
+          path =
+            %URI{
+              path: path,
+              query: Plug.Conn.Query.encode(params)
+            }
+            |> URI.to_string()
 
           LiveViewNativeTest.__live__(get(conn, path), path)
 
@@ -312,7 +315,12 @@ defmodule LiveViewNativeTest do
       |> Macro.escape()
 
     quote bind_quoted: binding(), unquote: true do
-      unquote(__MODULE__).__isolated__(put_connect_params(conn, params), endpoint, live_view, opts)
+      unquote(__MODULE__).__isolated__(
+        put_connect_params(conn, params),
+        endpoint,
+        live_view,
+        opts
+      )
     end
   end
 
@@ -1849,7 +1857,7 @@ defmodule LiveViewNativeTest do
 
   defp proxy_topic(%{proxy: {_ref, topic, _pid}}), do: topic
 
-  @doc"""
+  @doc """
   Asserts the given status code, that we have a LiveCiewNative client response and
   returns the response body if one was set or sent.
 
@@ -1861,7 +1869,7 @@ defmodule LiveViewNativeTest do
   """
   def lvn_response(conn, status, format) do
     body = Phoenix.ConnTest.response(conn, status)
-    _    = Phoenix.ConnTest.response_content_type(conn, format)
+    _ = Phoenix.ConnTest.response_content_type(conn, format)
     body
   end
 

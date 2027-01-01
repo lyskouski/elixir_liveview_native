@@ -77,7 +77,7 @@ defmodule CounterWeb.CounterLive do
   end
 
   @impl Phoenix.LiveView
-  @doc "Handles a press of `+` (`\"inc\"`) or `−` (`\"dec\"`), by pointer, keyboard or hotkey."
+  @doc ~s|Handles a press of `+` (`"inc"`) or `−` (`"dec"`), by pointer, keyboard or hotkey.|
   @spec handle_event(String.t(), Event.t(), Phoenix.LiveView.Socket.t()) ::
           {:noreply, Phoenix.LiveView.Socket.t()}
   def handle_event("inc", %Event{}, socket), do: {:noreply, update(socket, :count, &(&1 + 1))}

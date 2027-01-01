@@ -5,19 +5,22 @@ config :mime, :types, %{
   "text/switch" => ["switch"]
 }
 
-config :live_view_native, plugins: [
-  LiveViewNativeTest.GameBoy,
-  LiveViewNativeTest.Switch
-]
+config :live_view_native,
+  plugins: [
+    LiveViewNativeTest.GameBoy,
+    LiveViewNativeTest.Switch
+  ]
 
-config :phoenix_template, format_encoders: [
-  gameboy: Phoenix.HTML.Engine,
-  switch: Phoenix.HTML.Engine
-]
+config :phoenix_template,
+  format_encoders: [
+    gameboy: Phoenix.HTML.Engine,
+    switch: Phoenix.HTML.Engine
+  ]
 
-config :phoenix, template_engines: [
-  neex: LiveViewNative.Template.Engine
-]
+config :phoenix,
+  template_engines: [
+    neex: LiveViewNative.Template.Engine
+  ]
 
 config :live_view_native_test_endpoint,
   formats: [:html, :gameboy, :switch],

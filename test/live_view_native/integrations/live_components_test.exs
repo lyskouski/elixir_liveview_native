@@ -21,11 +21,14 @@ defmodule LiveViewNative.LiveComponentsTest do
 
   test "renders successfully disconnected then connected responses", %{conn: conn} do
     conn = get(conn, "/components", _format: "gameboy")
-    assert lvn_response(conn, 200, :gameboy) =~ "<Group phx-click=\"transform\" id=\"chris\" phx-target=\"#chris\">"
+
+    assert lvn_response(conn, 200, :gameboy) =~
+             "<Group phx-click=\"transform\" id=\"chris\" phx-target=\"#chris\">"
 
     {:ok, _view, markup} = live(conn, _format: "gameboy")
 
-    assert markup =~ "<Group data-phx-component=\"1\" phx-click=\"transform\" id=\"chris\" phx-target=\"#chris\">"
+    assert markup =~
+             "<Group data-phx-component=\"1\" phx-click=\"transform\" id=\"chris\" phx-target=\"#chris\">"
   end
 
   test "renders successfully when connected", %{conn: conn} do

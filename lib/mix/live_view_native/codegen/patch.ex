@@ -1,14 +1,16 @@
 defmodule Mix.LiveViewNative.CodeGen.Patch do
   @moduledoc false
 
-  import Mix.LiveViewNative.Context, only: [
-    compile_string: 1,
-    last?: 2
-  ]
+  import Mix.LiveViewNative.Context,
+    only: [
+      compile_string: 1,
+      last?: 2
+    ]
 
-  import Mix.LiveViewNative.CodeGen, only: [
-    build_patch: 2
-  ]
+  import Mix.LiveViewNative.CodeGen,
+    only: [
+      build_patch: 2
+    ]
 
   alias Mix.LiveViewNative.CodeGen
   alias Sourceror.Zipper
@@ -21,17 +23,23 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
       |> Enum.uniq()
       |> Enum.sort()
 
-    change = """
+    change =
+      """
 
-    config :live_view_native, plugins: [<%= for plugin <- plugins do %>
-      <%= inspect plugin %><%= unless last?(plugins, plugin) do %>,<% end %><% end %>
-    ]
-    """
-    |> compile_string()
+      config :live_view_native, plugins: [<%= for plugin <- plugins do %>
+        <%= inspect plugin %><%= unless last?(plugins, plugin) do %>,<% end %><% end %>
+      ]
+      """
+      |> compile_string()
 
     fail_msg = fail_msg("inject", "code", path, change, &doc_ref/0)
 
-    CodeGen.patch(source, change, merge: &merge_plugins/2, inject: {:after, {:last, &config_matcher/1}}, fail_msg: fail_msg, path: path)
+    CodeGen.patch(source, change,
+      merge: &merge_plugins/2,
+      inject: {:after, {:last, &config_matcher/1}},
+      fail_msg: fail_msg,
+      path: path
+    )
   end
 
   defp merge_plugins(source, change) do
@@ -42,11 +50,15 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
     |> Zipper.zip()
     |> Zipper.find(&match?({:config, _, [{:__block__, _, [:live_view_native]} | _]}, &1))
     |> case do
-      nil -> :error
+      nil ->
+        :error
+
       found ->
         Zipper.find(found, &match?({{:__block__, _, [:plugins]}, _}, &1))
         |> case do
-          nil -> :error
+          nil ->
+            :error
+
           %{node: {{:__block__, _, [:plugins]}, quoted_source_block}} ->
             {:config, _, [_, [{_, quoted_change_block}]]} = quoted_change
             range = Sourceror.get_range(quoted_source_block)
@@ -55,7 +67,8 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
 
             plugins_list = (source_list ++ change_list) |> Enum.uniq() |> Enum.sort()
 
-            change = """
+            change =
+              """
               [<%= for plugin <- plugins_list do %>
                 <%= inspect plugin %><%= unless last?(plugins_list, plugin) do %>,<% end %><% end %>
               ]
@@ -76,17 +89,23 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
       |> Enum.uniq()
       |> Enum.sort()
 
-    change = """
+    change =
+      """
 
-    config :mime, :types, %{<%= for format <- formats do %>
-      "text/<%= format %>" => ["<%= format %>"]<%= unless last?(formats, format) do %>,<% end %><% end %>
-    }
-    """
-    |> compile_string()
+      config :mime, :types, %{<%= for format <- formats do %>
+        "text/<%= format %>" => ["<%= format %>"]<%= unless last?(formats, format) do %>,<% end %><% end %>
+      }
+      """
+      |> compile_string()
 
     fail_msg = fail_msg("inject", "code", path, change, &doc_ref/0)
 
-    CodeGen.patch(source, change, merge: &merge_mime_types/2, inject: {:after, {:last, &config_matcher/1}}, fail_msg: fail_msg, path: path)
+    CodeGen.patch(source, change,
+      merge: &merge_mime_types/2,
+      inject: {:after, {:last, &config_matcher/1}},
+      fail_msg: fail_msg,
+      path: path
+    )
   end
 
   defp merge_mime_types(source, change) do
@@ -95,9 +114,13 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
     source
     |> Sourceror.parse_string!()
     |> Zipper.zip()
-    |> Zipper.find(&match?({:config, _, [{:__block__, _, [:mime]}, {:__block__, _, [:types]} | _]}, &1))
+    |> Zipper.find(
+      &match?({:config, _, [{:__block__, _, [:mime]}, {:__block__, _, [:types]} | _]}, &1)
+    )
     |> case do
-      nil -> :error
+      nil ->
+        :error
+
       %{node: {:config, _, [_, _, quoted_source_map]}} ->
         {:config, _, [_, _, quoted_change_map]} = quoted_change
         range = Sourceror.get_range(quoted_source_map)
@@ -106,7 +129,8 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
 
         plugins_list = Map.merge(source_map, change_map) |> Map.to_list()
 
-        change = """
+        change =
+          """
           %{<%= for {mime_type, extension} = plugin <- plugins_list do %>
             <%= inspect mime_type %> => <%= inspect extension %><%= unless last?(plugins_list, plugin) do %>,<% end %><% end %>
           }
@@ -126,17 +150,23 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
       |> Enum.uniq()
       |> Enum.sort()
 
-    change = """
+    change =
+      """
 
-    config :phoenix_template, :format_encoders, [<%= for format <- formats do %>
-      <%= format %>: Phoenix.HTML.Engine<%= unless last?(formats, format) do %>,<% end %><% end %>
-    ]
-    """
-    |> compile_string()
+      config :phoenix_template, :format_encoders, [<%= for format <- formats do %>
+        <%= format %>: Phoenix.HTML.Engine<%= unless last?(formats, format) do %>,<% end %><% end %>
+      ]
+      """
+      |> compile_string()
 
     fail_msg = fail_msg("inject", "code", path, change, &doc_ref/0)
 
-    CodeGen.patch(source, change, merge: &merge_format_encoders/2, inject: {:after, {:last, &config_matcher/1}}, fail_msg: fail_msg, path: path)
+    CodeGen.patch(source, change,
+      merge: &merge_format_encoders/2,
+      inject: {:after, {:last, &config_matcher/1}},
+      fail_msg: fail_msg,
+      path: path
+    )
   end
 
   defp merge_format_encoders(source, change) do
@@ -145,9 +175,17 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
     source
     |> Sourceror.parse_string!()
     |> Zipper.zip()
-    |> Zipper.find(&match?({:config, _, [{:__block__, _, [:phoenix_template]}, {:__block__, _, [:format_encoders]} | _]}, &1))
+    |> Zipper.find(
+      &match?(
+        {:config, _,
+         [{:__block__, _, [:phoenix_template]}, {:__block__, _, [:format_encoders]} | _]},
+        &1
+      )
+    )
     |> case do
-      nil -> :error
+      nil ->
+        :error
+
       %{node: {:config, _, [_, _, quoted_source_list]}} ->
         {:config, _, [_, _, quoted_change_list]} = quoted_change
         range = Sourceror.get_range(quoted_source_list)
@@ -156,10 +194,11 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
 
         plugins_list =
           (source_list ++ change_list)
-          |> Enum.uniq_by(fn({x, _}) -> x end)
-          |> Enum.sort_by(fn({x, _}) -> x end)
+          |> Enum.uniq_by(fn {x, _} -> x end)
+          |> Enum.sort_by(fn {x, _} -> x end)
 
-        change = """
+        change =
+          """
           [<%= for {format, encoder} = plugin <- plugins_list do %>
             <%= Atom.to_string(format) %>: <%= inspect encoder %><%= unless last?(plugins_list, plugin) do %>,<% end %><% end %>
           ]
@@ -176,20 +215,26 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
     template_engines =
       template_engines
       |> List.flatten()
-      |> Enum.uniq_by(fn({ext, _engine}) -> ext end)
-      |> Enum.sort_by(fn({ext, _engine}) -> ext end)
+      |> Enum.uniq_by(fn {ext, _engine} -> ext end)
+      |> Enum.sort_by(fn {ext, _engine} -> ext end)
 
-    change = """
+    change =
+      """
 
-    config :phoenix, :template_engines, [<%= for {ext, engine} <- template_engines do %>
-      <%= ext%>: <%= inspect engine %><%= unless last?(template_engines, {ext, engine}) do %>,<% end %><% end %>
-    ]
-    """
-    |> compile_string()
+      config :phoenix, :template_engines, [<%= for {ext, engine} <- template_engines do %>
+        <%= ext%>: <%= inspect engine %><%= unless last?(template_engines, {ext, engine}) do %>,<% end %><% end %>
+      ]
+      """
+      |> compile_string()
 
     fail_msg = fail_msg("inject", "code", path, change, &doc_ref/0)
 
-    CodeGen.patch(source, change, merge: &merge_template_engines/2, inject: {:after, {:last, &config_matcher/1}}, fail_msg: fail_msg, path: path)
+    CodeGen.patch(source, change,
+      merge: &merge_template_engines/2,
+      inject: {:after, {:last, &config_matcher/1}},
+      fail_msg: fail_msg,
+      path: path
+    )
   end
 
   defp merge_template_engines(source, change) do
@@ -198,9 +243,16 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
     source
     |> Sourceror.parse_string!()
     |> Zipper.zip()
-    |> Zipper.find(&match?({:config, _, [{:__block__, _, [:phoenix]}, {:__block__, _, [:template_engines]} | _]}, &1))
+    |> Zipper.find(
+      &match?(
+        {:config, _, [{:__block__, _, [:phoenix]}, {:__block__, _, [:template_engines]} | _]},
+        &1
+      )
+    )
     |> case do
-      nil -> :error
+      nil ->
+        :error
+
       %{node: {:config, _, [_, _, quoted_source_list]}} ->
         {:config, _, [_, _, quoted_change_list]} = quoted_change
         range = Sourceror.get_range(quoted_source_list)
@@ -209,10 +261,11 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
 
         plugins_list =
           (source_list ++ change_list)
-          |> Enum.uniq_by(fn({x, _}) -> x end)
-          |> Enum.sort_by(fn({x, _}) -> x end)
+          |> Enum.uniq_by(fn {x, _} -> x end)
+          |> Enum.sort_by(fn {x, _} -> x end)
 
-        change = """
+        change =
+          """
           [<%= for {extension, engine} = plugin <- plugins_list do %>
             <%= Atom.to_string(extension) %>: <%= inspect engine %><%= unless last?(plugins_list, plugin) do %>,<% end %><% end %>
           ]
@@ -232,16 +285,21 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
       |> Enum.uniq()
       |> Enum.sort()
 
-    change = """
-    [<%= for pattern <- patterns do %>
-      <%= pattern %><%= unless last?(patterns, pattern) do %>,<% end %><% end %>
-    ]
-    """
-    |> compile_string()
+    change =
+      """
+      [<%= for pattern <- patterns do %>
+        <%= pattern %><%= unless last?(patterns, pattern) do %>,<% end %><% end %>
+      ]
+      """
+      |> compile_string()
 
     fail_msg = fail_msg("merge", "live_reload pattern", path, change, &doc_ref/0)
 
-    CodeGen.patch(source, change, merge: &merge_live_reload_patterns/2, fail_msg: fail_msg, path: path)
+    CodeGen.patch(source, change,
+      merge: &merge_live_reload_patterns/2,
+      fail_msg: fail_msg,
+      path: path
+    )
   end
 
   defp merge_live_reload_patterns(source, change) do
@@ -252,13 +310,17 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
     |> Zipper.zip()
     |> Zipper.find(&match?({{:__block__, _, [:live_reload]}, {:__block__, _, _}}, &1))
     |> case do
-      nil -> :error
+      nil ->
+        :error
+
       %{node: {{:__block__, _, [:live_reload]}, {:__block__, _, [live_reload_kw_list]}}} ->
         live_reload_kw_list
         |> Zipper.zip()
         |> Zipper.find(&match?({{:__block__, _, [:patterns]}, _}, &1))
         |> case do
-          nil -> :error
+          nil ->
+            :error
+
           %{node: {{:__block__, _, [:patterns]}, quoted_source_list}} ->
             range = Sourceror.get_range(quoted_source_list)
             {:__block__, _, [quoted_source_members]} = quoted_source_list
@@ -269,7 +331,8 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
 
             patterns = Enum.uniq(source_list ++ change_list)
 
-            change = """
+            change =
+              """
               [<%= for pattern <- patterns do %>
                 <%= pattern %><%= unless last?(patterns, pattern) do %>,<% end %><% end %>
               ]
@@ -285,15 +348,20 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
   @doc false
   def patch_live_reloader(_context, _data, source, path) do
     change = "plug LiveViewNative.LiveReloader\n"
-    matcher = &(match?({:plug, _, [{:__aliases__, _, [:Phoenix, :LiveReloader]}]}, &1))
-    CodeGen.patch(source, change, merge: &merge_live_reloader/2, inject: {:after, matcher}, path: path)
+    matcher = &match?({:plug, _, [{:__aliases__, _, [:Phoenix, :LiveReloader]}]}, &1)
+
+    CodeGen.patch(source, change,
+      merge: &merge_live_reloader/2,
+      inject: {:after, matcher},
+      path: path
+    )
   end
 
   defp merge_live_reloader(source, _change) do
     source
     |> Sourceror.parse_string!()
     |> Zipper.zip()
-    |> Zipper.find(&(match?({:plug, _, [{:__aliases__, _, [:LiveViewNative, :LiveReloader]}]}, &1)))
+    |> Zipper.find(&match?({:plug, _, [{:__aliases__, _, [:LiveViewNative, :LiveReloader]}]}, &1))
     |> case do
       nil -> :error
       _found -> []
@@ -308,7 +376,7 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
 
     quoted_source
     |> Zipper.zip()
-    |> Zipper.find(&(match?({:pipeline, _, [{:__block__, _, [:browser]} | _]}, &1)))
+    |> Zipper.find(&match?({:pipeline, _, [{:__block__, _, [:browser]} | _]}, &1))
     |> case do
       nil ->
         msg =
@@ -330,9 +398,11 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
             {accepts_data, &patch_accepts/4},
             {root_layouts_data, &patch_root_layouts/4}
           ]
-          |> Enum.reduce(source, fn({data, patch_fn}, source) ->
+          |> Enum.reduce(source, fn {data, patch_fn}, source ->
             case patch_fn.(context, data, source, path) do
-              {:ok, source} -> source
+              {:ok, source} ->
+                source
+
               {:error, msg} ->
                 Mix.shell().info(msg)
                 source
@@ -358,25 +428,26 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
     source
     |> Sourceror.parse_string!()
     |> Zipper.zip()
-    |> Zipper.find(&(match?({:pipeline, _, [{:__block__, _, [:browser]} | _]}, &1)))
-    |> Zipper.find(&(match?({:plug, _, [{:__block__, _, [:accepts]} | _]}, &1)))
+    |> Zipper.find(&match?({:pipeline, _, [{:__block__, _, [:browser]} | _]}, &1))
+    |> Zipper.find(&match?({:plug, _, [{:__block__, _, [:accepts]} | _]}, &1))
     |> case do
       nil ->
         """
         #{IO.ANSI.red()}#{IO.ANSI.bright()}The :accepts plug is missing from the :browser pipeline.#{IO.ANSI.reset()}
-        LiveView Native requires the following formats to be accepted: #{IO.ANSI.green()}#{IO.ANSI.bright()}#{inspect new_formats}#{IO.ANSI.reset()}
+        LiveView Native requires the following formats to be accepted: #{IO.ANSI.green()}#{IO.ANSI.bright()}#{inspect(new_formats)}#{IO.ANSI.reset()}
 
         #{doc_ref()}
         """
-        |> Mix.shell.info()
+        |> Mix.shell().info()
 
-      %{node: {:plug, _, [{:__block__, _, [:accepts]}, quoted_format_list]}}->
+      %{node: {:plug, _, [{:__block__, _, [:accepts]}, quoted_format_list]}} ->
         range = Sourceror.get_range(quoted_format_list)
         old_formats = Code.eval_quoted(quoted_format_list) |> elem(0)
 
         formats = (old_formats ++ new_formats) |> Enum.uniq() |> Enum.sort()
 
-        change = """
+        change =
+          """
           [<%= for format <- formats do %>
             <%= inspect format %><%= unless last?(formats, format) do %>,<% end %><% end %>
           ]
@@ -393,8 +464,8 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
     layouts =
       layouts
       |> List.flatten()
-      |> Enum.uniq_by(fn({format, _layout_mod}) -> format end)
-      |> Enum.sort_by(fn({format, _layout_mod}) -> format end)
+      |> Enum.uniq_by(fn {format, _layout_mod} -> format end)
+      |> Enum.sort_by(fn {format, _layout_mod} -> format end)
 
     CodeGen.patch(source, layouts, merge: &merge_root_layouts/2, path: path)
   end
@@ -403,22 +474,26 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
     source
     |> Sourceror.parse_string!()
     |> Zipper.zip()
-    |> Zipper.find(&(match?({:pipeline, _, [{:__block__, _, [:browser]} | _]}, &1)))
-    |> Zipper.find(&(match?({:plug, _, [{:__block__, _, [:put_root_layout]} | _]}, &1)))
+    |> Zipper.find(&match?({:pipeline, _, [{:__block__, _, [:browser]} | _]}, &1))
+    |> Zipper.find(&match?({:plug, _, [{:__block__, _, [:put_root_layout]} | _]}, &1))
     |> case do
       nil ->
         """
         #{IO.ANSI.red()}#{IO.ANSI.bright()}The :put_root_layout plug is missing from the :browser pipeline.#{IO.ANSI.reset()}
-        LiveView Native requires the following root_layouts: #{IO.ANSI.green()}#{IO.ANSI.bright()}#{inspect new_root_layouts}#{IO.ANSI.reset()}
+        LiveView Native requires the following root_layouts: #{IO.ANSI.green()}#{IO.ANSI.bright()}#{inspect(new_root_layouts)}#{IO.ANSI.reset()}
 
         #{doc_ref()}
         """
-        |> Mix.shell.info()
+        |> Mix.shell().info()
 
-      %{node: {:plug, _, [{:__block__, _, [:put_root_layout]}, quoted_root_layouts]} = quoted_plug}->
+      %{
+        node: {:plug, _, [{:__block__, _, [:put_root_layout]}, quoted_root_layouts]} = quoted_plug
+      } ->
         range = Sourceror.get_range(quoted_plug)
+
         old_root_layouts =
-          (Code.eval_quoted(quoted_root_layouts) |> elem(0))
+          Code.eval_quoted(quoted_root_layouts)
+          |> elem(0)
           |> case do
             old_root_layout when is_tuple(old_root_layout) -> [html: old_root_layout]
             old_root_layouts -> old_root_layouts
@@ -426,10 +501,11 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
 
         root_layouts =
           (old_root_layouts ++ new_root_layouts)
-          |> Enum.uniq_by(fn({format, _}) -> format end)
-          |> Enum.sort_by(fn({format, _}) -> format end)
+          |> Enum.uniq_by(fn {format, _} -> format end)
+          |> Enum.sort_by(fn {format, _} -> format end)
 
-        change = """
+        change =
+          """
           plug :put_root_layout,<%= for {format, layout_tuple} = root_layout <- root_layouts do %>
             <%= format %>: <%= inspect layout_tuple %><%= unless last?(root_layouts, root_layout) do %>,<% end %><% end %>
           """
@@ -453,12 +529,18 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
           path
           |> File.read!()
           |> TextDiff.format(source)
-          |> Mix.shell.info()
+          |> Mix.shell().info()
 
           write_file(context, source, path)
-        char when char in ["y", "Y", ""] -> File.write!(path, source)
-        "n" -> nil
-        _other -> write_file(context, source, path)
+
+        char when char in ["y", "Y", ""] ->
+          File.write!(path, source)
+
+        "n" ->
+          nil
+
+        _other ->
+          write_file(context, source, path)
       end
     end
   end
@@ -474,9 +556,9 @@ defmodule Mix.LiveViewNative.CodeGen.Patch do
     """
     #{IO.ANSI.red()}#{IO.ANSI.bright()}Failed to #{action} the following #{type} into #{path}#{IO.ANSI.reset()}
 
-    #{IO.ANSI.green}#{IO.ANSI.bright()}#{String.trim(change)}#{IO.ANSI.reset}
+    #{IO.ANSI.green()}#{IO.ANSI.bright()}#{String.trim(change)}#{IO.ANSI.reset()}
 
-    You can do this manually or inspect #{IO.ANSI.yellow}#{IO.ANSI.bright()}#{path}#{IO.ANSI.reset()} for errors and try again
+    You can do this manually or inspect #{IO.ANSI.yellow()}#{IO.ANSI.bright()}#{path}#{IO.ANSI.reset()} for errors and try again
 
     #{doc_ref.() |> String.trim()}
     """

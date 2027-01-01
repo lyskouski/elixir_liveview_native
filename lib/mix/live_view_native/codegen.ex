@@ -5,7 +5,9 @@ defmodule Mix.LiveViewNative.CodeGen do
 
   def patch(source, change, opts \\ []) do
     case build_patches(source, change, opts) do
-      {:error, msg} -> {:error, msg}
+      {:error, msg} ->
+        {:error, msg}
+
       patches when is_list(patches) ->
         {:ok, Sourceror.patch_string(source, patches)}
     end
@@ -18,10 +20,19 @@ defmodule Mix.LiveViewNative.CodeGen do
           :error -> build_patches(source, change, Keyword.delete(opts, :merge))
           patches -> patches
         end
-      {_, {:before, matcher}} -> inject_before(source, change, matcher, Keyword.get(opts, :path))
-      {_, {:after, matcher}} -> inject_after(source, change, matcher, Keyword.get(opts, :path))
-      {_, :head} -> inject_head(source, change)
-      {_, :eof} -> inject_eof(source, change)
+
+      {_, {:before, matcher}} ->
+        inject_before(source, change, matcher, Keyword.get(opts, :path))
+
+      {_, {:after, matcher}} ->
+        inject_after(source, change, matcher, Keyword.get(opts, :path))
+
+      {_, :head} ->
+        inject_head(source, change)
+
+      {_, :eof} ->
+        inject_eof(source, change)
+
       _ ->
         {:error, Keyword.get(opts, :fail_msg, "")}
     end
@@ -29,6 +40,7 @@ defmodule Mix.LiveViewNative.CodeGen do
 
   defp inject_before(source, change, matcher, path) do
     quoted_source = Sourceror.parse_string!(source)
+
     case get_matched_range(quoted_source, matcher) do
       {:ok, %{start: [line: line, column: column], end: _}} ->
         range = %{
@@ -37,6 +49,7 @@ defmodule Mix.LiveViewNative.CodeGen do
         }
 
         [build_patch(range, change)]
+
       :error ->
         msg =
           """
@@ -44,12 +57,14 @@ defmodule Mix.LiveViewNative.CodeGen do
 
           #{change}
           """
+
         {:error, msg}
     end
   end
 
   defp inject_after(source, change, matcher, path) do
     quoted_source = Sourceror.parse_string!(source)
+
     case get_matched_range(quoted_source, matcher) do
       {:ok, %{start: [line: _, column: column], end: [line: line, column: _]}} ->
         range = %{
@@ -58,6 +73,7 @@ defmodule Mix.LiveViewNative.CodeGen do
         }
 
         [build_patch(range, change)]
+
       :error ->
         msg =
           """
@@ -117,7 +133,7 @@ defmodule Mix.LiveViewNative.CodeGen do
 
   defp find(zipper, :last, matcher) do
     {_zipper, last_match} =
-      Zipper.traverse(zipper, :error, fn(zipper, last_match) ->
+      Zipper.traverse(zipper, :error, fn zipper, last_match ->
         node = Zipper.node(zipper)
 
         if matcher.(node) do

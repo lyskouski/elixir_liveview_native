@@ -170,7 +170,9 @@ defmodule LiveViewNative.UploadExternalTest do
   @tag allow: [max_entries: 1, chunk_size: 20, accept: :any, external: :bad_preflight]
   test "external preflight raises when missing required :uploader key", %{lv: lv} do
     avatar =
-      file_input(lv, "LiveForm", :avatar, [%{name: "foo.jpeg", content: String.duplicate("ok", 100)}])
+      file_input(lv, "LiveForm", :avatar, [
+        %{name: "foo.jpeg", content: String.duplicate("ok", 100)}
+      ])
 
     assert UploadLive.exits_with(lv, avatar, ArgumentError, fn ->
              render_upload(avatar, "foo.jpeg", 1) =~ "foo.jpeg:1%"
@@ -252,7 +254,9 @@ defmodule LiveViewNative.UploadExternalTest do
     parent = self()
 
     avatar =
-      file_input(lv, "LiveForm", :avatar, [%{name: "foo.jpeg", content: String.duplicate("ok", 100)}])
+      file_input(lv, "LiveForm", :avatar, [
+        %{name: "foo.jpeg", content: String.duplicate("ok", 100)}
+      ])
 
     assert render_upload(avatar, "foo.jpeg", 100) =~ upload_complete
 

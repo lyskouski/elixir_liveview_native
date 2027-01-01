@@ -2,17 +2,18 @@ defmodule Mix.LiveViewNative.Context do
   @moduledoc false
 
   defstruct context_app: nil,
-    base_module: nil,
-    schema_module: nil,
-    web_module: nil,
-    native_module: nil,
-    module_suffix: nil,
-    native_path: nil,
-    format: nil,
-    opts: nil
+            base_module: nil,
+            schema_module: nil,
+            web_module: nil,
+            native_module: nil,
+            module_suffix: nil,
+            native_path: nil,
+            format: nil,
+            opts: nil
 
   def build(args, caller) do
     {parsed_opts, parsed, _other} = parse_opts(args, caller.switches())
+
     [format, schema_module] =
       parsed
       |> caller.validate_args!()
@@ -39,10 +40,13 @@ defmodule Mix.LiveViewNative.Context do
 
   defp parse_args(args) do
     format = Enum.at(args, 0) |> atomize()
+
     schema_module =
       Enum.at(args, 1)
       |> case do
-        nil -> nil
+        nil ->
+          nil
+
         schema ->
           Module.concat([schema])
       end
@@ -51,10 +55,12 @@ defmodule Mix.LiveViewNative.Context do
   end
 
   defp atomize(atom) when is_atom(atom), do: atom
+
   defp atomize(string) when is_binary(string),
     do: String.to_atom(string)
 
   defp get_module_suffix(nil), do: nil
+
   defp get_module_suffix(format),
     do:
       LiveViewNative.fetch_plugin!(format).module_suffix
@@ -92,13 +98,16 @@ defmodule Mix.LiveViewNative.Context do
       end)
 
     case Enum.filter(file_paths, &File.exists?(&1)) do
-      [] -> :ok
+      [] ->
+        :ok
+
       conflicts ->
-        Mix.shell().info"""
+        Mix.shell().info("""
         The following files conflict with new files to be generated:
 
         #{Enum.map_join(conflicts, "\n", &"  * #{&1}")}
-        """
+        """)
+
         unless Mix.shell().yes?("Proceed with interactive overwrite?") do
           System.halt()
         end

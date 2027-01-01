@@ -119,7 +119,9 @@ defmodule LiveViewNativeTest.FunctionComponentWithAttrs do
 
   attr :attr, :any
   defp private_fun(assigns, _interface), do: ~LVN[]
-  def exposes_private_fun_to_avoid_warnings(assigns, interface), do: private_fun(assigns, interface)
+
+  def exposes_private_fun_to_avoid_warnings(assigns, interface),
+    do: private_fun(assigns, interface)
 
   slot(:inner_block)
   def fun_slot(assigns, _interface), do: ~LVN[]

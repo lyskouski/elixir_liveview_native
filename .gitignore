@@ -29,3 +29,5 @@ tmp/
 # Logs and screenshots of ci/platform/<platform>/*.sh; CI uploads them as
 # workflow artifacts.
 /ci/output/
+# Dialyzer PLTs (mix.exs, dialyzer/0); CI caches them.
+/priv/plts/

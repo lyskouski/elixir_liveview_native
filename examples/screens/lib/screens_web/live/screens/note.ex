@@ -40,7 +40,7 @@ defmodule ScreensWeb.Screens.Note do
   end
 
   @impl Screen
-  @doc "`\"back\"` goes back one step; `\"all_notes\"` switches to the notes screen."
+  @doc ~s|`"back"` goes back one step; `"all_notes"` switches to the notes screen.|
   @spec handle_event(String.t(), Event.t(), Screen.t()) :: Screen.navigation()
   def handle_event("back", _event, screen), do: {:pop, screen}
   def handle_event("all_notes", _event, screen), do: {:switch_to, :notes, screen}

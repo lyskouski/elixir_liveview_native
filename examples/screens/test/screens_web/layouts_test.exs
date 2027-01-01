@@ -6,12 +6,14 @@ defmodule ScreensWeb.LayoutsTest do
 
   import Phoenix.LiveViewTest, only: [rendered_to_string: 1]
 
+  alias LiveViewNative.UI.Project
+
   test "the manifest names the app" do
-    assert %LiveViewNative.UI.Project{
+    assert %Project{
              name: "Screens",
              id: "dev.livien.screens",
              start: "/screens"
-           } = LiveViewNative.UI.Project.current()
+           } = Project.current()
   end
 
   test "with no screen title, the <title> is the manifest name (2.4.2)" do

@@ -60,7 +60,7 @@ defmodule GalleryWeb.Screens.Form do
   defp result(email), do: "Account created for #{email}"
 
   @impl GalleryWeb.WidgetScreen
-  @doc "`\"email\"` keeps the typed text; `\"submit\"` (only delivered when valid) creates the account."
+  @doc ~s|`"email"` keeps the typed text; `"submit"` (only delivered when valid) creates the account.|
   @spec demo_event(String.t(), Event.t(), Screen.t()) :: {:noreply, Screen.t()}
   def demo_event("email", %Event{value: value}, screen),
     do: {:noreply, assign(screen, email: value)}

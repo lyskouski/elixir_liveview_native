@@ -1,5 +1,4 @@
 defmodule LiveViewNativeTest.ViewTree do
-
   @phx_static "data-phx-static"
   @phx_component "data-phx-component"
   @static :s

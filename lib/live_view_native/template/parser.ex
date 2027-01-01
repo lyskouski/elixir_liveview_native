@@ -80,6 +80,7 @@ defmodule LiveViewNative.Template.Parser do
   """
   def parse_document(document, args \\ []) do
     args = setup_args(args)
+
     parse(document, [line: 1, column: 1], [], args)
     |> case do
       {:ok, {_document, nodes, _cursor, _args}} -> {:ok, nodes}
@@ -172,9 +173,12 @@ defmodule LiveViewNative.Template.Parser do
     |> case do
       {:ok, {document, text_node, cursor, args}} ->
         parse(document, cursor, [text_node | nodes], args)
+
       {:skip, {document, cursor, args}} ->
         parse(document, cursor, nodes, args)
-      error -> error
+
+      error ->
+        error
     end
   end
 
@@ -198,7 +202,12 @@ defmodule LiveViewNative.Template.Parser do
 
   for {char, entity} <- @entities do
     defp parse_text_node(<<unquote(entity)::utf8, document::binary>>, cursor, buffer, args) do
-      parse_text_node(document, move_cursor(cursor, unquote(entity)), [buffer, unquote(char)], args)
+      parse_text_node(
+        document,
+        move_cursor(cursor, unquote(entity)),
+        [buffer, unquote(char)],
+        args
+      )
     end
   end
 
@@ -210,19 +219,24 @@ defmodule LiveViewNative.Template.Parser do
     text_node = List.to_string(buffer)
 
     case String.trim(text_node) do
-      "" -> {:skip, {document, cursor, args}}
+      "" ->
+        {:skip, {document, cursor, args}}
+
       _text ->
         if args[:text_as_node] do
-          {attributes, args} = if args[:id] do
-            {[{"_id", args[:id]}], Keyword.put(args, :id, args[:id] + 1)}
-          else
-            {[], args}
-          end
-
+          {attributes, args} = text_node_attributes(args)
           {:ok, {document, {:text, attributes, [text_node]}, cursor, args}}
         else
           {:ok, {document, text_node, cursor, args}}
         end
+    end
+  end
+
+  defp text_node_attributes(args) do
+    if args[:id] do
+      {[{"_id", args[:id]}], Keyword.put(args, :id, args[:id] + 1)}
+    else
+      {[], args}
     end
   end
 
@@ -239,7 +253,6 @@ defmodule LiveViewNative.Template.Parser do
       comment = List.to_string(buffer)
       {:ok, {document, {:comment, comment}, cursor, args}}
     end
-
   end
 
   defp parse_comment_node(<<char::utf8, document::binary>>, cursor, buffer, args) do
@@ -248,11 +261,13 @@ defmodule LiveViewNative.Template.Parser do
 
   defp parse_node(document, cursor = start_cursor, args) do
     with {:ok, {document, tag_name, cursor}} <- parse_tag_name(document, cursor, [], args),
-      {:ok, {document, attributes, cursor, args}} <- parse_attributes(document, cursor, [], args),
-      {:ok, {document, cursor}} <- parse_tag_close(document, cursor, start_cursor, args),
-      {:ok, {document, children, cursor, args}} <- parse_children(document, cursor, args),
-      {:ok, {document, cursor}} <- parse_end_tag(document, cursor, [], tag_name, start_cursor, args) do
-        {:ok, {document, {tag_name, attributes, children}, cursor, args}}
+         {:ok, {document, attributes, cursor, args}} <-
+           parse_attributes(document, cursor, [], args),
+         {:ok, {document, cursor}} <- parse_tag_close(document, cursor, start_cursor, args),
+         {:ok, {document, children, cursor, args}} <- parse_children(document, cursor, args),
+         {:ok, {document, cursor}} <-
+           parse_end_tag(document, cursor, [], tag_name, start_cursor, args) do
+      {:ok, {document, {tag_name, attributes, children}, cursor, args}}
     else
       {:error, message, range} -> {:error, message, range}
     end
@@ -262,21 +277,26 @@ defmodule LiveViewNative.Template.Parser do
     {:error, "unexpected end of file while parsing attribute name", [start: cursor, end: cursor]}
   end
 
-  defp parse_tag_name(<<char::utf8, document::binary>>, cursor, [], args) when is_valid_tag_name_first_char(char) do
+  defp parse_tag_name(<<char::utf8, document::binary>>, cursor, [], args)
+       when is_valid_tag_name_first_char(char) do
     cursor = move_cursor(cursor, char)
     parse_tag_name(document, cursor, [char], args)
   end
 
-  defp parse_tag_name(<<char::utf8, document::binary>>, cursor, buffer, args) when is_valid_tag_name_subsequent_char(char) do
+  defp parse_tag_name(<<char::utf8, document::binary>>, cursor, buffer, args)
+       when is_valid_tag_name_subsequent_char(char) do
     cursor = move_cursor(cursor, char)
     parse_tag_name(document, cursor, [buffer, char], args)
   end
 
   defp parse_tag_name(<<"/>"::utf8, _document::binary>> = document, cursor, buffer, args),
     do: return_tag_name(document, buffer, cursor, args)
+
   defp parse_tag_name(<<">"::utf8, _document::binary>> = document, cursor, buffer, args),
     do: return_tag_name(document, buffer, cursor, args)
-  defp parse_tag_name(<<char::utf8, _document::binary>> = document, cursor, buffer, args) when char in @whitespace do
+
+  defp parse_tag_name(<<char::utf8, _document::binary>> = document, cursor, buffer, args)
+       when char in @whitespace do
     return_tag_name(document, buffer, cursor, args)
   end
 
@@ -290,7 +310,8 @@ defmodule LiveViewNative.Template.Parser do
     {:ok, {document, tag_name, cursor}}
   end
 
-  defp parse_attributes(<<char::utf8, document::binary>>, cursor, buffer, args) when char in @whitespace do
+  defp parse_attributes(<<char::utf8, document::binary>>, cursor, buffer, args)
+       when char in @whitespace do
     cursor = move_cursor(cursor, char)
     parse_attributes(document, cursor, buffer, args)
   end
@@ -305,16 +326,20 @@ defmodule LiveViewNative.Template.Parser do
 
   defp parse_attributes(document, cursor, buffer, args) do
     case parse_attribute(document, cursor, args) do
-      {:ok, {document, attribute, cursor}} -> parse_attributes(document, cursor, [attribute | buffer], args)
-      error -> error
+      {:ok, {document, attribute, cursor}} ->
+        parse_attributes(document, cursor, [attribute | buffer], args)
+
+      error ->
+        error
     end
   end
 
   defp parse_attribute(document, cursor, args) do
     with {:ok, {document, name, cursor}} <- parse_attribute_name(document, cursor, [], args),
-      {:ok, {document, cursor}} <- parse_attribute_assignment(document, cursor, name, args),
-      {:ok, {document, value, cursor}} <- parse_attribute_value(document, cursor, nil, nil, args) do
-        {:ok, {document, {name, value}, cursor}}
+         {:ok, {document, cursor}} <- parse_attribute_assignment(document, cursor, name, args),
+         {:ok, {document, value, cursor}} <-
+           parse_attribute_value(document, cursor, nil, nil, args) do
+      {:ok, {document, {name, value}, cursor}}
     else
       {:boolean, {document, name, cursor}} -> {:ok, {document, {name, name}, cursor}}
       error -> error
@@ -324,11 +349,12 @@ defmodule LiveViewNative.Template.Parser do
   defp return_attributes(document, buffer, cursor, args) do
     {buffer, args} = inject_identity(buffer, args)
 
-    attributes = if Keyword.get(args, :attributes_as_maps, false) do
-      Enum.into(buffer, %{})
-    else
-      Enum.reverse(buffer)
-    end
+    attributes =
+      if Keyword.get(args, :attributes_as_maps, false) do
+        Enum.into(buffer, %{})
+      else
+        Enum.reverse(buffer)
+      end
 
     {:ok, {document, attributes, cursor, args}}
   end
@@ -341,21 +367,30 @@ defmodule LiveViewNative.Template.Parser do
     end
   end
 
-  defp parse_attribute_name(<<char::utf8, document::binary>>, cursor, [], args) when char in @whitespace do
+  defp parse_attribute_name(<<char::utf8, document::binary>>, cursor, [], args)
+       when char in @whitespace do
     parse_attribute_name(document, move_cursor(cursor, char), [], args)
   end
 
-  defp parse_attribute_name(<<char::utf8, document::binary>>, cursor, [], args) when is_valid_attribute_name_char(char) do
+  defp parse_attribute_name(<<char::utf8, document::binary>>, cursor, [], args)
+       when is_valid_attribute_name_char(char) do
     parse_attribute_name(document, move_cursor(cursor, char), [char], args)
   end
 
-  defp parse_attribute_name(<<char::utf8, _document::binary>> = document, cursor, name_buffer, _args) when not is_valid_attribute_name_char(char) do
+  defp parse_attribute_name(
+         <<char::utf8, _document::binary>> = document,
+         cursor,
+         name_buffer,
+         _args
+       )
+       when not is_valid_attribute_name_char(char) do
     name = List.to_string(name_buffer)
 
     {:ok, {document, name, cursor}}
   end
 
-  defp parse_attribute_name(<<char::utf8, document::binary>>, cursor, name_buffer, args) when is_valid_attribute_name_char(char) do
+  defp parse_attribute_name(<<char::utf8, document::binary>>, cursor, name_buffer, args)
+       when is_valid_attribute_name_char(char) do
     parse_attribute_name(document, move_cursor(cursor, char), [name_buffer, char], args)
   end
 
@@ -365,10 +400,13 @@ defmodule LiveViewNative.Template.Parser do
 
   defp parse_attribute_name(<<char::utf8, _document::binary>>, cursor, name_buffer, _args) do
     name = List.to_string(name_buffer)
-    {:error, "invalid character: #{<<char::utf8>>} in attribute name: #{name}", [start: cursor, end: cursor]}
+
+    {:error, "invalid character: #{<<char::utf8>>} in attribute name: #{name}",
+     [start: cursor, end: cursor]}
   end
 
-  defp parse_attribute_assignment(<<char::utf8, document::binary>>, cursor, name, args) when char in @whitespace do
+  defp parse_attribute_assignment(<<char::utf8, document::binary>>, cursor, name, args)
+       when char in @whitespace do
     parse_attribute_assignment(document, move_cursor(cursor, char), name, args)
   end
 
@@ -376,20 +414,37 @@ defmodule LiveViewNative.Template.Parser do
     {:ok, {document, move_cursor(cursor, ?=)}}
   end
 
-  defp parse_attribute_assignment(<<char::utf8, _document::binary>> = document, cursor, name, _args) when is_valid_attribute_name_char(char) do
+  defp parse_attribute_assignment(
+         <<char::utf8, _document::binary>> = document,
+         cursor,
+         name,
+         _args
+       )
+       when is_valid_attribute_name_char(char) do
     {:boolean, {document, name, cursor}}
   end
 
-  defp parse_attribute_assignment(<<"/>"::utf8, _document::binary>> = document, cursor, name, _args) do
+  defp parse_attribute_assignment(
+         <<"/>"::utf8, _document::binary>> = document,
+         cursor,
+         name,
+         _args
+       ) do
     {:boolean, {document, name, cursor}}
   end
 
-  defp parse_attribute_assignment(<<">"::utf8, _document::binary>> = document, cursor, name, _args) do
+  defp parse_attribute_assignment(
+         <<">"::utf8, _document::binary>> = document,
+         cursor,
+         name,
+         _args
+       ) do
     {:boolean, {document, name, cursor}}
   end
 
   defp parse_attribute_assignment(<<char::utf8, _document::binary>>, cursor, name, _args) do
-    {:error, "invalid character: #{<<char::utf8>>} in attribute name: #{name}", [start: cursor, end: cursor]}
+    {:error, "invalid character: #{<<char::utf8>>} in attribute name: #{name}",
+     [start: cursor, end: cursor]}
   end
 
   defp parse_attribute_value(<<>>, cursor, _buffer, _closing_char, _args) do
@@ -412,7 +467,8 @@ defmodule LiveViewNative.Template.Parser do
     parse_attribute_value(<<char::utf8>> <> document, move_cursor(cursor, ?"), [], ?', args)
   end
 
-  defp parse_attribute_value(<<char::utf8, document::binary>>, cursor, nil, nil, args) when char in @whitespace do
+  defp parse_attribute_value(<<char::utf8, document::binary>>, cursor, nil, nil, args)
+       when char in @whitespace do
     parse_attribute_value(document, move_cursor(cursor, char), nil, nil, args)
   end
 
@@ -437,12 +493,25 @@ defmodule LiveViewNative.Template.Parser do
   end
 
   for {char, entity} <- @entities do
-    defp parse_attribute_value(<<unquote(entity)::utf8, document::binary>>, cursor, buffer, closing_char, args) do
-      parse_attribute_value(document, move_cursor(cursor, unquote(entity)), [buffer, unquote(char)], closing_char, args)
+    defp parse_attribute_value(
+           <<unquote(entity)::utf8, document::binary>>,
+           cursor,
+           buffer,
+           closing_char,
+           args
+         ) do
+      parse_attribute_value(
+        document,
+        move_cursor(cursor, unquote(entity)),
+        [buffer, unquote(char)],
+        closing_char,
+        args
+      )
     end
   end
 
-  defp parse_attribute_value(<<char::utf8, document::binary>>, cursor, buffer, closing_char, args) when is_valid_attribute_value_char(char) do
+  defp parse_attribute_value(<<char::utf8, document::binary>>, cursor, buffer, closing_char, args)
+       when is_valid_attribute_value_char(char) do
     parse_attribute_value(document, move_cursor(cursor, char), [buffer, char], closing_char, args)
   end
 
@@ -464,23 +533,49 @@ defmodule LiveViewNative.Template.Parser do
 
   defp parse_children(document, cursor, args) do
     case parse(document, cursor, [], args) do
-      {:ok, {"", _nodes, cursor}, _args} -> {:error, "unexpected end of file", [start: cursor, end: cursor]}
-      result -> result
+      {:ok, {"", _nodes, cursor}, _args} ->
+        {:error, "unexpected end of file", [start: cursor, end: cursor]}
+
+      result ->
+        result
     end
   end
 
-  defp parse_end_tag(<<"</"::utf8, document::binary>>, cursor, buffer, tag_name, start_cursor, args) do
+  defp parse_end_tag(
+         <<"</"::utf8, document::binary>>,
+         cursor,
+         buffer,
+         tag_name,
+         start_cursor,
+         args
+       ) do
     cursor = move_cursor(cursor, ~c"</")
     {document, cursor} = drain_whitespace(document, cursor)
     parse_end_tag(document, cursor, buffer, tag_name, start_cursor, args)
   end
 
-  defp parse_end_tag(<<char::utf8, document::binary>>, cursor, [], tag_name, start_cursor, args) when is_valid_tag_name_first_char(char) do
+  defp parse_end_tag(<<char::utf8, document::binary>>, cursor, [], tag_name, start_cursor, args)
+       when is_valid_tag_name_first_char(char) do
     parse_end_tag(document, move_cursor(cursor, char), [char], tag_name, start_cursor, args)
   end
 
-  defp parse_end_tag(<<char::utf8, document::binary>>, cursor, buffer, tag_name, start_cursor, args) when is_valid_tag_name_subsequent_char(char) do
-    parse_end_tag(document, move_cursor(cursor, char), [buffer, char], tag_name, start_cursor, args)
+  defp parse_end_tag(
+         <<char::utf8, document::binary>>,
+         cursor,
+         buffer,
+         tag_name,
+         start_cursor,
+         args
+       )
+       when is_valid_tag_name_subsequent_char(char) do
+    parse_end_tag(
+      document,
+      move_cursor(cursor, char),
+      [buffer, char],
+      tag_name,
+      start_cursor,
+      args
+    )
   end
 
   defp parse_end_tag(document, cursor, [], _tag_name, _start_cursor, _args) do
@@ -497,7 +592,8 @@ defmodule LiveViewNative.Template.Parser do
     closing_tag_name = List.to_string(buffer)
 
     if tag_name != closing_tag_name do
-      {:error, "starting tagname does not match closing tagname", [start: start_cursor, end: end_cursor]}
+      {:error, "starting tagname does not match closing tagname",
+       [start: start_cursor, end: end_cursor]}
     else
       parse_end_tag(document, cursor, [], tag_name, start_cursor, args)
     end
@@ -519,7 +615,7 @@ defmodule LiveViewNative.Template.Parser do
   defp move_cursor(cursor, _char),
     do: [line: cursor[:line], column: cursor[:column] + 1]
 
-  @doc"""
+  @doc """
   Converts node tree to raw string
 
   ### Options
@@ -527,35 +623,42 @@ defmodule LiveViewNative.Template.Parser do
   """
 
   def raw_string(nodes, opts \\ []) do
-    Enum.reduce(nodes, "", &(node_to_string(&1, &2, opts[:pretty], opts[:indent] || 0)))
+    Enum.reduce(nodes, "", &node_to_string(&1, &2, opts[:pretty], opts[:indent] || 0))
   end
 
   defp node_to_string(text, acc, pretty, indent) when is_binary(text),
     do: node_to_string({:text, [], [text]}, acc, pretty, indent)
+
   defp node_to_string({:text, _attributes, [text]}, acc, true, indent),
     do: acc <> whitespace(indent) <> String.trim(text) <> "\n"
+
   defp node_to_string({:text, _attributes, [text]}, acc, _pretty, indent),
     do: acc <> whitespace(indent) <> text
 
   defp node_to_string({:comment, comment}, acc, true, indent),
     do: node_to_string({:comment, comment}, acc, false, indent) <> "\n"
+
   defp node_to_string({:comment, comment}, acc, _pretty, indent),
     do: acc <> whitespace(indent) <> "<!--#{comment}-->"
 
   defp node_to_string({tag_name, attributes, children}, acc, pretty, indent) do
-    attributes_fragment = Enum.reduce(attributes, "", fn 
-      {"_id", _id}, acc -> acc  
-      {name, value}, acc -> acc <> ~s( #{name}="#{value}")
-    end)
+    attributes_fragment =
+      Enum.reduce(attributes, "", fn
+        {"_id", _id}, acc -> acc
+        {name, value}, acc -> acc <> ~s( #{name}="#{value}")
+      end)
 
-    {newindent, newline} = if pretty,
-      do: {indent + 2, "\n"},
-      else: {indent, ""}
+    {newindent, newline} =
+      if pretty,
+        do: {indent + 2, "\n"},
+        else: {indent, ""}
 
-    acc
-    <> whitespace(indent) <> "<#{tag_name}#{attributes_fragment}>"<> newline
-      <> raw_string(children, pretty: pretty, indent: newindent)
-    <> whitespace(indent) <> "</#{tag_name}>" <> newline
+    acc <>
+      whitespace(indent) <>
+      "<#{tag_name}#{attributes_fragment}>" <>
+      newline <>
+      raw_string(children, pretty: pretty, indent: newindent) <>
+      whitespace(indent) <> "</#{tag_name}>" <> newline
   end
 
   defp whitespace(indent),

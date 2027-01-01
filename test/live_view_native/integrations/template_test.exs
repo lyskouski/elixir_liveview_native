@@ -14,7 +14,8 @@ defmodule LiveViewNative.TemplateRenderTest do
   test "can render the fallback html template render", %{conn: conn} do
     {:ok, lv, _html} = Phoenix.LiveViewTest.live(conn, "/template")
 
-    assert lv |> Phoenix.LiveViewTest.element("#template") |> Phoenix.LiveViewTest.render() =~ "original template HTML works"
+    assert lv |> Phoenix.LiveViewTest.element("#template") |> Phoenix.LiveViewTest.render() =~
+             "original template HTML works"
   end
 
   test "can render the gameboy format", %{conn: conn} do
@@ -24,7 +25,8 @@ defmodule LiveViewNative.TemplateRenderTest do
   end
 
   test "can render the gameboy format with tv target", %{conn: conn} do
-    {:ok, lv, _markup} = live(conn, "/template", _format: :gameboy, _interface: %{"target" => "tv"})
+    {:ok, lv, _markup} =
+      live(conn, "/template", _format: :gameboy, _interface: %{"target" => "tv"})
 
     assert lv |> element("GameBoyTV") |> render() =~ "TV Target Template GameBoy Render 200"
   end
@@ -36,7 +38,8 @@ defmodule LiveViewNative.TemplateRenderTest do
   end
 
   test "can render the switch format with tv target", %{conn: conn} do
-    {:ok, lv, _markup} = live(conn, "/template", _format: :switch, _interface: %{"target" => "tv"})
+    {:ok, lv, _markup} =
+      live(conn, "/template", _format: :switch, _interface: %{"target" => "tv"})
 
     assert lv |> element("SwitchTV") |> render() =~ "TV Target Template Switch Render 200"
   end

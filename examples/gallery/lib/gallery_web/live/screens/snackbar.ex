@@ -27,7 +27,7 @@ defmodule GalleryWeb.Screens.Snackbar do
   end
 
   @impl GalleryWeb.WidgetScreen
-  @doc "`\"show\"` opens the snackbar; `\"hide\"` closes it."
+  @doc ~s|`"show"` opens the snackbar; `"hide"` closes it.|
   @spec demo_event(String.t(), Event.t(), Screen.t()) :: {:noreply, Screen.t()}
   def demo_event("show", _event, screen), do: {:noreply, assign(screen, open: true)}
   def demo_event("hide", _event, screen), do: {:noreply, assign(screen, open: false)}
