@@ -149,8 +149,11 @@ defmodule LiveViewNative.UI.Desktop.LauncherTest do
     Application.put_env(:live_view_native, :mock_window_backend_pid, self())
   end
 
+  # Windows retries a SYN to a closed loopback port for about 2 s before it
+  # reports the refusal, so the timeout leaves room for that (R-043.sh runs
+  # this file on Windows). The check still needs :econnrefused.
   defp refused?(port) do
-    :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 1_000) ==
+    :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 5_000) ==
       {:error, :econnrefused}
   end
 
@@ -316,9 +319,65 @@ defmodule LiveViewNative.UI.Desktop.LauncherTest do
       stderr = capture_io(:stderr, fn -> Launcher.run(@app, halt: &send(test, {:halted, &1})) end)
 
       assert stderr =~ "not for a desktop target"
+      # R-043: the line names no single platform.
+      assert stderr =~ "package it with mix ui.package <linux|windows|macos>"
+      refute stderr =~ "mix ui.package linux\n"
       assert length(String.split(stderr, "\n", trim: true)) == 1
       assert_receive {:halted, 1}
       assert Process.whereis(Desktop) == nil
+    end
+
+    test "R-043 a :windows release on a Windows host starts and halts with 0 after the close" do
+      Application.put_env(:live_view_native, :target, :windows)
+      Application.put_env(:live_view_native, :host_os, {:win32, :nt})
+      test = self()
+
+      seen = launch_and_close(fn -> Launcher.run(@app, halt: &send(test, {:halted, &1})) end)
+
+      assert seen.runtime_up?
+      assert seen.config.title == "Launcher Test"
+      assert_receive {:halted, 0}
+      assert Process.whereis(Desktop) == nil
+    end
+
+    test "R-043 a :windows release on Linux prints the Windows host line" do
+      Application.put_env(:live_view_native, :target, :windows)
+      test = self()
+
+      stderr = capture_io(:stderr, fn -> Launcher.run(@app, halt: &send(test, {:halted, &1})) end)
+
+      assert stderr ==
+               "mix ui.run windows runs only on Windows; this machine is {:unix, :linux}\n"
+
+      assert_receive {:halted, 1}
+    end
+
+    test "R-043 a missing WebView2 Runtime prints one line naming it and halts with 1" do
+      Application.put_env(:live_view_native, :target, :windows)
+      Application.put_env(:live_view_native, :host_os, {:win32, :nt})
+      use_mock_backend()
+
+      {:error, line} =
+        LiveViewNative.UI.Window.WxBackend.webview_backend(:windows, fn _ -> false end)
+
+      Application.put_env(
+        :live_view_native,
+        :mock_window_backend_open,
+        {:error, {:webview2_missing, line}}
+      )
+
+      test = self()
+
+      {stderr, log} =
+        with_log([level: :debug], fn ->
+          capture_io(:stderr, fn -> Launcher.run(@app, halt: &send(test, {:halted, &1})) end)
+        end)
+
+      assert stderr == "cannot open a desktop window: " <> line <> "\n"
+      assert stderr =~ "WebView2 Runtime"
+      assert_receive {:halted, 1}
+      assert Process.whereis(Desktop) == nil
+      for text <- [stderr, log], do: refute(text =~ "lvn_desktop_token=")
     end
   end
 
@@ -389,6 +448,7 @@ defmodule LiveViewNative.UI.Desktop.LauncherTest do
       for module <- [
             Launcher,
             LiveViewNative.UI.Package.Linux,
+            LiveViewNative.UI.Package.Windows,
             Desktop,
             Desktop.Guard,
             Desktop.Server,

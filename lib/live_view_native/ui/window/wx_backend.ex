@@ -11,7 +11,10 @@ defmodule LiveViewNative.UI.Window.WxBackend do
       removed, so the close box and the system menu, and with them the
       platform's close shortcut, always stay;
     * puts a `:wxWebView` that loads the URL once, at creation, inside the
-      frame, and shows the frame;
+      frame, and shows the frame. On Windows the WebView is always WebView2
+      (`wxWebViewEdge`), never the legacy IE engine; without the WebView2
+      Runtime the window does not open and the error names the runtime
+      (`docs/adr/R-043.md`, D4). Other systems use the wx default backend;
     * gives the WebView keyboard focus when the page has loaded, so the app
       can be used from the keyboard without a click first;
     * sends `{:lvn_window_backend, pid, :closed}` to the owner when the user
@@ -150,33 +153,82 @@ defmodule LiveViewNative.UI.Window.WxBackend do
   @spec page_focused?(pid()) :: boolean() | {:error, term()}
   def page_focused?(pid), do: call(pid, :page_focused?)
 
+  @webview2_missing "the Microsoft Edge WebView2 Runtime is not installed; install the " <>
+                      "Evergreen WebView2 Runtime from " <>
+                      "https://developer.microsoft.com/microsoft-edge/webview2/"
+
   @doc false
-  # Whether :wxWebView has a usable backend. Starts and destroys a wx
-  # environment, so LiveViewNative.UI.Window.available?/0 runs it in a
-  # separate process.
+  # The :wxWebView backend to create for `target` (docs/adr/R-043.md, D4).
+  # Pure: `available?` says whether wx has a backend by that name, and
+  # `default` is wx's default backend name, or nil.
+  #
+  # On :windows only WebView2 ("wxWebViewEdge") is used. The legacy IE
+  # engine is never asked for and never returned, so a machine without the
+  # WebView2 Runtime gets a line that names it. Other targets keep the order
+  # of R-039: the wx default, then @webview_backends.
+  @spec webview_backend(LiveViewNative.UI.Target.t(), (String.t() -> boolean()), String.t() | nil) ::
+          String.t() | {:error, String.t()}
+  def webview_backend(target, available?, default \\ nil)
+
+  def webview_backend(:windows, available?, _default) when is_function(available?, 1) do
+    if available?.("wxWebViewEdge") == true,
+      do: "wxWebViewEdge",
+      else: {:error, @webview2_missing}
+  end
+
+  def webview_backend(_target, available?, default) when is_function(available?, 1) do
+    Enum.find(List.wrap(default) ++ @webview_backends, &(available?.(&1) == true)) ||
+      {:error, ":wxWebView has no usable backend"}
+  end
+
+  @doc false
+  # Whether :wxWebView has a usable backend on this host, by the rule of
+  # webview_backend/3. Starts and destroys a wx environment, so
+  # LiveViewNative.UI.Window.available?/0 runs it in a separate process.
   @spec webview_available?() :: boolean()
-  def webview_available? do
+  def webview_available?, do: is_binary(host_webview_backend())
+
+  @doc false
+  # webview_backend/3 for this host, with a wx environment of its own:
+  # the backend name, or {:error, line}. For LiveViewNative.UI.Window, which
+  # runs it in a separate process.
+  @spec host_webview_backend() :: String.t() | {:error, String.t()}
+  def host_webview_backend do
     {:ok, _} = Application.ensure_all_started(:wx)
     _ = :wx.new()
 
     try do
-      Enum.any?(backend_names(), fn name -> :wxWebView.isBackendAvailable(name) == true end)
+      choose_backend()
     after
       :wx.destroy()
     end
   catch
-    _, _ -> false
+    _, _ -> {:error, ":wxWebView has no usable backend"}
   end
 
-  defp backend_names do
-    default =
-      try do
-        [:wxe_util.get_const(:wxWebViewBackendDefault)]
-      catch
-        _, _ -> []
-      end
+  # Inside a wx environment.
+  defp choose_backend do
+    webview_backend(host_target(), &(:wxWebView.isBackendAvailable(&1) == true), default_name())
+  end
 
-    default ++ @webview_backends
+  defp default_name do
+    case :wxe_util.get_const(:wxWebViewBackendDefault) do
+      name when is_binary(name) -> name
+      name when is_list(name) -> List.to_string(name)
+      _ -> nil
+    end
+  catch
+    _, _ -> nil
+  end
+
+  # The WebView belongs to the host, and Launcher.check_host/3 ties the
+  # target to it (docs/adr/R-043.md, assumption 4).
+  defp host_target do
+    case :os.type() do
+      {:win32, _} -> :windows
+      {:unix, :darwin} -> :macos
+      _ -> :linux
+    end
   end
 
   # -- the window process ------------------------------------------------------------
@@ -208,6 +260,34 @@ defmodule LiveViewNative.UI.Window.WxBackend do
   defp create(config) do
     {:ok, _} = Application.ensure_all_started(:wx)
     _ = :wx.new()
+
+    case webview_options(config, host_target()) do
+      {:ok, webview_options} ->
+        create_frame(config, webview_options)
+
+      {:error, line} ->
+        destroy_env()
+        {:error, {:webview2_missing, line}}
+    end
+  catch
+    kind, reason ->
+      destroy_env()
+      {:error, {kind, error_tag(reason)}}
+  end
+
+  # On Windows the WebView2 backend is named, so wx never picks the IE
+  # engine (docs/adr/R-043.md, D4). Every other host creates the WebView
+  # exactly as before, with the wx default.
+  defp webview_options(config, :windows) do
+    case choose_backend() do
+      {:error, line} -> {:error, line}
+      backend -> {:ok, [url: config.url, backend: backend]}
+    end
+  end
+
+  defp webview_options(config, _target), do: {:ok, [url: config.url]}
+
+  defp create_frame(config, webview_options) do
     {width, height} = config.size
 
     frame =
@@ -219,7 +299,7 @@ defmodule LiveViewNative.UI.Window.WxBackend do
     :wxWindow.setMinSize(frame, config.min_size)
     unless config.resizable, do: :wxWindow.setMaxSize(frame, config.size)
 
-    webview = :wxWebView.new(frame, -1, url: config.url)
+    webview = :wxWebView.new(frame, -1, webview_options)
     sizer = :wxBoxSizer.new(@wx_vertical)
     _ = :wxSizer.add(sizer, webview, proportion: 1, flag: @wx_expand)
     :wxWindow.setSizer(frame, sizer)
@@ -229,10 +309,6 @@ defmodule LiveViewNative.UI.Window.WxBackend do
     _ = :wxWindow.show(frame)
 
     {:ok, %{frame: frame, webview: webview, env: :wx.get_env()}}
-  catch
-    kind, reason ->
-      destroy_env()
-      {:error, {kind, error_tag(reason)}}
   end
 
   defp loop(state) do

@@ -591,8 +591,11 @@ defmodule LiveViewNative.UI.App do
       Page landmarks (`banner`, `main`, named `navigation`) come from
       `LiveViewNative.UI.Widgets.Scaffold` and its bars (R-030). The page
       `lang` stays the app's root layout (`<html lang>`).
-    * Real screen reader output in browsers and desktop WebViews is not
-      verified by `mix test`: R-043 and R-044.
+    * Real screen reader speech in browsers and desktop WebViews is not
+      verified by `mix test` (R-066). On Windows, the CI run of R-043
+      (`ci/platform/windows/R-043.sh`) checks that WebView2 exposes the
+      counter's roles, names, values and `aria-keyshortcuts` through UI
+      Automation; it proves the mapping, not spoken output. macOS is R-044.
   """
 
   use Phoenix.Component

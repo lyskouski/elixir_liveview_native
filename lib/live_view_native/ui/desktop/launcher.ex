@@ -25,8 +25,11 @@ defmodule LiveViewNative.UI.Desktop.Launcher do
 
   `run/2` halts the VM with status 0 afterwards. On the first failure it
   prints one line to stderr and halts with status 1. The lines are the same
-  as those of `mix ui.run linux`, and none holds the launch URL or its
-  token.
+  as those of `mix ui.run linux` and `mix ui.run windows`, and none holds
+  the launch URL or its token.
+
+  On Windows the launcher script is `bin\\<app>-desktop.cmd`, which runs the
+  same call through `bin\\<app>.bat eval` (`docs/adr/R-043.md`).
 
   `mix ui.run` uses the same functions through `LiveViewNative.UI.Build`,
   so both entry points behave the same. No function in this module calls
@@ -114,7 +117,7 @@ defmodule LiveViewNative.UI.Desktop.Launcher do
     else
       {:error,
        "this release is built for #{target}, not for a desktop target; " <>
-         "package it with mix ui.package linux"}
+         "package it with mix ui.package <linux|windows|macos>"}
     end
   end
 
@@ -288,6 +291,10 @@ defmodule LiveViewNative.UI.Desktop.Launcher do
   # One line per Window.open/1 error. No message holds the URL or the token.
   defp window_error(:unsupported),
     do: "cannot open a desktop window: " <> Window.unsupported_reason()
+
+  # A Windows host without the WebView2 Runtime (docs/adr/R-043.md, D4).
+  defp window_error({:backend, {:webview2_missing, line}}) when is_binary(line),
+    do: "cannot open a desktop window: " <> line
 
   defp window_error({:backend, reason}),
     do: "the desktop window failed to open: " <> inspect(reason)

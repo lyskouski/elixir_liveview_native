@@ -19,7 +19,13 @@ defmodule LiveViewNative.UI.Build do
     * `:linux` in `mode: :package` follows the desktop package steps below:
       a self-contained release in a tarball with a `.desktop` entry
       (`docs/adr/R-042.md`).
-    * `:windows`, `:macos`, `:android` and `:ios` are not built yet.
+    * `:windows` in `mode: :run` follows the same desktop steps as `:linux`:
+      the app runs in one native window with a WebView2 (Microsoft Edge)
+      WebView (`docs/adr/R-043.md`).
+    * `:windows` in `mode: :package` follows the desktop package steps
+      below: a self-contained release in a zip with a `.cmd` launcher
+      (`docs/adr/R-043.md`).
+    * `:macos`, `:android` and `:ios` are not built yet.
       `plan/3` returns `{:error, message}` naming the roadmap item that adds
       each one.
 
@@ -52,7 +58,8 @@ defmodule LiveViewNative.UI.Build do
   module.
 
   `{:await_window}` returns when the window closes and then stops the
-  runtime, so `mix ui.run linux` exits with status 0. Inside IEx it returns
+  runtime, so `mix ui.run linux` and `mix ui.run windows` exit with status
+  0. Inside IEx it returns
   at once and a separate process does the same work when the window closes.
 
   WebKitGTK can abort the VM in a C `atexit` handler once a WebView has been
@@ -61,8 +68,8 @@ defmodule LiveViewNative.UI.Build do
   status.
 
   The steps are the same for every desktop target. Only the targets in
-  `@desktop_run_targets` (`:linux` today) are enabled; Windows and macOS are
-  added by R-043 and R-044.
+  `@desktop_run_targets` (`:linux` and `:windows`) are enabled; macOS is
+  added by R-044.
 
   The step bodies are in `LiveViewNative.UI.Desktop.Launcher`, which a
   packaged app runs without Mix. This module only adds the Mix parts
@@ -81,9 +88,22 @@ defmodule LiveViewNative.UI.Build do
       {:linux_files, project}
       {:linux_tarball, app, version}
 
-  The package is started with `bin/<app>-desktop`, which runs
-  `LiveViewNative.UI.Desktop.Launcher.run/1` under `bin/<app> eval`, so the
-  app starts after the desktop runtime. `config/runtime.exs` is not
+  `:windows` in `mode: :package` runs these steps, in this order:
+
+      {:require_host, :windows}
+      {:require_mix_env, :prod}
+      {:put_env, :live_view_native, :target, :windows}
+      {:put_env, :live_view_native, :project, project}
+      {:desktop_release, :windows, app, version}
+      {:patch_desktop_sys_config, :windows, app, version, [target: :windows, project: project]}
+      {:windows_files, project}
+      {:windows_zip, app, version}
+
+  The Linux package is started with `bin/<app>-desktop` and the Windows
+  package with `bin\\<app>-desktop.cmd`. Both run
+  `LiveViewNative.UI.Desktop.Launcher.run/1` under `bin/<app> eval`
+  (`bin\\<app>.bat eval` on Windows), so the app starts after the desktop
+  runtime. `config/runtime.exs` is not
   evaluated in the package; missing endpoint secrets are generated per
   launch (`docs/adr/R-042.md`, D2 and D4).
 
@@ -126,7 +146,12 @@ defmodule LiveViewNative.UI.Build do
     * `{:desktop_release, target, app, version}` - deletes
       `_build/<env>/ui/<target>/<app>-<version>/`, then writes the default
       release there (`mix release --path`), with ERTS. Fails when the
-      release has no ERTS or no `:wx` application.
+      release has no ERTS (`erts-*/bin/erl.exe` on Windows,
+      `erts-*/bin/beam.smp` elsewhere) or no `:wx` application. On
+      `:windows` it also fails when `lib/wx-*/priv/wxe_driver.dll` is
+      missing, and copies `WebView2Loader.dll` from the Erlang/OTP
+      installation into `lib/wx-*/priv` when the release lacks it. It
+      fails when neither has it.
     * `{:patch_desktop_sys_config, target, app, version, entries}` - merges
       `entries` into the `:live_view_native` entry of that release's
       `sys.config`, removes the runtime config provider from it and deletes
@@ -139,12 +164,18 @@ defmodule LiveViewNative.UI.Build do
     * `{:linux_tarball, app, version}` - writes the release directory to
       `_build/<env>/ui/linux/<app>-<version>-linux-<arch>.tar.gz` and prints
       the path as the last line.
+    * `{:windows_files, project}` - writes `bin\\<app>-desktop.cmd` and the
+      icon `share\\icons\\<id>.svg` into that release
+      (`LiveViewNative.UI.Package.Windows`).
+    * `{:windows_zip, app, version}` - writes the release folder to
+      `_build/<env>/ui/windows/<app>-<version>-windows-<arch>.zip` and
+      prints the path, with forward slashes, as the last line.
   """
 
   alias LiveViewNative.UI.{HotReload, Project, Target}
   alias LiveViewNative.UI.Desktop.Launcher
   alias LiveViewNative.UI.HotReload.KeyReader
-  alias LiveViewNative.UI.Package.Linux
+  alias LiveViewNative.UI.Package.{Linux, Windows}
 
   @type mode :: :run | :package
   @type step ::
@@ -166,17 +197,18 @@ defmodule LiveViewNative.UI.Build do
           | {:patch_desktop_sys_config, Target.t(), atom(), String.t(), keyword()}
           | {:linux_files, Project.t()}
           | {:linux_tarball, atom(), String.t()}
+          | {:windows_files, Project.t()}
+          | {:windows_zip, atom(), String.t()}
 
-  # The desktop targets whose `mode: :run` is enabled. R-043 and R-044 add
-  # :windows and :macos here and remove their @not_yet entries.
-  @desktop_run_targets [:linux]
+  # The desktop targets whose `mode: :run` is enabled. R-044 adds :macos
+  # here and removes its @not_yet entry.
+  @desktop_run_targets [:linux, :windows]
 
   # The desktop targets whose `mode: :package` is enabled.
-  @desktop_package_targets [:linux]
+  @desktop_package_targets [:linux, :windows]
 
   # Each entry is removed by the roadmap item that builds the platform.
   @not_yet %{
-    windows: "windows is not available yet; it is added by R-043",
     macos: "macos is not available yet; it is added by R-044",
     android: "android is not available yet; it is added by R-087",
     ios: "ios is not available yet; it is added by R-088"
@@ -287,6 +319,24 @@ defmodule LiveViewNative.UI.Build do
        [target: :linux, project: env]},
       {:linux_files, project},
       {:linux_tarball, project.app, project.version}
+    ]
+  end
+
+  # Only {:windows_files, _} and {:windows_zip, _, _} are specific to
+  # Windows (docs/adr/R-043.md, D1).
+  defp desktop_package(project, :windows) do
+    env = Project.to_env(project)
+
+    [
+      {:require_host, :windows},
+      {:require_mix_env, :prod},
+      {:put_env, :live_view_native, :target, :windows},
+      {:put_env, :live_view_native, :project, env},
+      {:desktop_release, :windows, project.app, project.version},
+      {:patch_desktop_sys_config, :windows, project.app, project.version,
+       [target: :windows, project: env]},
+      {:windows_files, project},
+      {:windows_zip, project.app, project.version}
     ]
   end
 
@@ -453,17 +503,15 @@ defmodule LiveViewNative.UI.Build do
     # and `mix release <name>` refuses it.
     Mix.Task.run("release", ["--path", dir, "--overwrite"])
 
-    if Path.wildcard(Path.join([dir, "erts-*", "bin", "beam.smp"])) == [] do
+    if Path.wildcard(Path.join([dir, "erts-*", "bin", erts_marker(target)])) == [] do
       Mix.raise("#{command}: the release has no ERTS")
     end
 
     if Path.wildcard(Path.join([dir, "lib", "wx-*", "ebin"])) == [] do
-      Mix.raise(
-        "#{command}: the release has no :wx application " <>
-          "(install erlang-wx or an OTP build with wx)"
-      )
+      Mix.raise("#{command}: the release has no :wx application (#{wx_fix(target)})")
     end
 
+    if target == :windows, do: check_windows_wx!(dir, command)
     :ok
   end
 
@@ -498,6 +546,81 @@ defmodule LiveViewNative.UI.Build do
     case Linux.write_tarball(paths.dir, paths.top, paths.tarball) do
       :ok -> Mix.shell().info(Path.relative_to_cwd(paths.tarball))
       {:error, line} -> Mix.raise("mix ui.package linux: " <> line)
+    end
+  end
+
+  defp run_step({:windows_files, %Project{} = project}) do
+    dir = desktop_dir(:windows, project.app, project.version)
+
+    case Windows.write_files(project, dir) do
+      :ok -> :ok
+      {:error, line} -> Mix.raise("mix ui.package windows: " <> line)
+    end
+  end
+
+  defp run_step({:windows_zip, app, version}) do
+    arch =
+      case Windows.arch(windows_arch_input()) do
+        {:ok, arch} -> arch
+        {:error, line} -> Mix.raise(line)
+      end
+
+    paths = Windows.paths(Mix.Project.build_path(), {app, version}, arch)
+
+    case Windows.write_zip(paths.dir, paths.top, paths.zip) do
+      :ok -> Mix.shell().info(zip_line(paths.zip))
+      {:error, line} -> Mix.raise("mix ui.package windows: " <> line)
+    end
+  end
+
+  defp windows_arch_input do
+    %{
+      system_architecture: to_string(:erlang.system_info(:system_architecture)),
+      wordsize: :erlang.system_info(:wordsize),
+      processor_architecture: System.get_env("PROCESSOR_ARCHITECTURE", "")
+    }
+  end
+
+  # The last line of `mix ui.package windows`: relative, with forward
+  # slashes on every system.
+  defp zip_line(zip), do: zip |> Path.relative_to_cwd() |> String.replace("\\", "/")
+
+  # A Windows ERTS starts through erl.exe and keeps the emulator in
+  # beam.smp.dll, so it has no beam.smp (docs/adr/R-043.md, D2).
+  defp erts_marker(:windows), do: "erl.exe"
+  defp erts_marker(_target), do: "beam.smp"
+
+  defp wx_fix(:windows),
+    do: "install the Erlang/OTP Windows build from erlang.org, which includes wx"
+
+  defp wx_fix(_target), do: "install erlang-wx or an OTP build with wx"
+
+  # The wx driver and the WebView2 loader are checked before any zip is
+  # written (docs/adr/R-043.md, D2).
+  defp check_windows_wx!(dir, command) do
+    case Path.wildcard(Path.join([dir, "lib", "wx-*", "priv", "wxe_driver.dll"])) do
+      [] ->
+        Mix.raise(
+          "#{command}: the release has no lib/wx-*/priv/wxe_driver.dll; " <>
+            "this OTP build's wx has no Windows driver"
+        )
+
+      [driver | _] ->
+        otp_root = to_string(:code.root_dir())
+
+        case Windows.locate_loader(dir, otp_root) do
+          {:in_release, _path} ->
+            :ok
+
+          {:copy_from, source} ->
+            File.cp!(source, Path.join(Path.dirname(driver), "WebView2Loader.dll"))
+
+          :missing ->
+            Mix.raise(
+              "#{command}: no WebView2Loader.dll in the release or in the Erlang/OTP " <>
+                "installation at #{otp_root}; wx needs an OTP build with WebView2 (wxWebViewEdge)"
+            )
+        end
     end
   end
 
