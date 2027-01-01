@@ -64,6 +64,19 @@ defmodule LiveViewNative.UploadChannelTest do
     {:ok, lv}
   end
 
+  # Plug.Upload is a PartitionSupervisor: the tmp files are owned and deleted
+  # by its partition servers, so `:sys.get_state(Plug.Upload)` only reaches the
+  # supervisor and does not wait for the DOWN message to be handled. Sync with
+  # every partition instead.
+  def sync_plug_upload do
+    for {_id, pid, _type, _mods} <- PartitionSupervisor.which_children(Plug.Upload),
+        is_pid(pid) do
+      :sys.get_state(pid)
+    end
+
+    :ok
+  end
+
   def get_uploaded_entries(lv, name) do
     UploadLive.run(lv, fn socket ->
       {:reply, Phoenix.LiveView.uploaded_entries(socket, name), socket}
@@ -465,7 +478,7 @@ defmodule LiveViewNative.UploadChannelTest do
         assert_receive {:file, tmp_path, "foo.jpeg", "123"}
         # synchronize with LV and Plug.Upload to ensure they have processed DOWN
         assert render(lv)
-        assert :sys.get_state(Plug.Upload)
+        sync_plug_upload()
         refute File.exists?(tmp_path)
       end
 
@@ -494,7 +507,7 @@ defmodule LiveViewNative.UploadChannelTest do
         # synchronize with LV to ensure it has processed DOWN
         assert render(lv)
         # synchronize with Plug.Upload to ensure it has processed DOWN
-        :sys.get_state(Plug.Upload)
+        sync_plug_upload()
         refute File.exists?(tmp_path)
       end
 
@@ -606,7 +619,7 @@ defmodule LiveViewNative.UploadChannelTest do
         # synchronize with LV to ensure it has processed DOWN
         assert render(lv)
         # synchronize with Plug.Upload to ensure it has processed DOWN
-        :sys.get_state(Plug.Upload)
+        sync_plug_upload()
         refute File.exists?(tmp_path)
       end
 
@@ -661,7 +674,7 @@ defmodule LiveViewNative.UploadChannelTest do
         # synchronize with LV to ensure it has processed DOWN
         assert render(lv)
         # synchronize with Plug.Upload to ensure it has processed DOWN
-        :sys.get_state(Plug.Upload)
+        sync_plug_upload()
         refute File.exists?(tmp_path)
       end
 
