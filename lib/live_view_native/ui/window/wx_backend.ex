@@ -60,6 +60,10 @@ defmodule LiveViewNative.UI.Window.WxBackend do
   @open_timeout 30_000
   # How long focus_step/2 waits after a focus move before it asks the page.
   @focus_check_ms 200
+  # How often, and how many times, focus_step/2 moves the focus into the page
+  # again while the page still reports no focus: about 10 s after the load.
+  @focus_retry_ms 250
+  @focus_retries 40
 
   @doc false
   # The style bits used by the frame, by name, for tests.
@@ -334,21 +338,43 @@ defmodule LiveViewNative.UI.Window.WxBackend do
   #    WebView, and that puts the focus in the page. It is not run when
   #    setFocus/1 already worked, because on a backend where the WebView
   #    takes the focus itself, a Tab-like move could carry it out again.
-  # 2. `:set_focus`: if navigate/1 did not help either, setFocus/1 again, so
-  #    wx at least records the WebView as focused, as before navigate/1.
+  # 2. `{:refocus, n}`: if navigate/1 did not help either, the focus is moved
+  #    to the frame and back to the WebView, every 250 ms, at most 40 times
+  #    (about 10 s), while the page still has no focus and the frame is the
+  #    active window. A setFocus/1 on a WebView that wx already records as
+  #    focused changes nothing in the toolkit (on Windows `SetFocus` on the
+  #    focused window sends no WM_SETFOCUS), so the move through the frame
+  #    makes the WebView get a real focus-in event again. This covers a
+  #    window that the system activates only after the page has loaded, for
+  #    example while a launcher is still in front (docs/adr/R-041.md, fourth
+  #    validation round). It stops at the first check that finds the page
+  #    focused, so it never moves a focus the page already has, and it
+  #    leaves the focus alone while the frame is not active.
   defp focus_step(step, state) do
     unless page_has_focus?(state) do
       case step do
         :navigate ->
           _ = :wxWindow.navigate(state.webview)
-          Process.send_after(self(), {:lvn_wx_focus, :set_focus}, @focus_check_ms)
+          schedule_refocus(@focus_retries, @focus_check_ms)
 
-        :set_focus ->
-          :wxWindow.setFocus(state.webview)
+        {:refocus, left} ->
+          if :wxTopLevelWindow.isActive(state.frame) do
+            :wxWindow.setFocus(state.frame)
+            :wxWindow.setFocus(state.webview)
+          end
+
+          schedule_refocus(left - 1, @focus_retry_ms)
       end
     end
   catch
     _kind, _reason -> :ok
+  end
+
+  defp schedule_refocus(left, _after_ms) when left <= 0, do: :ok
+
+  defp schedule_refocus(left, after_ms) do
+    Process.send_after(self(), {:lvn_wx_focus, {:refocus, left}}, after_ms)
+    :ok
   end
 
   defp services_ctx(state), do: %{frame: state.frame, webview: state.webview}

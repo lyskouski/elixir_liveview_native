@@ -86,7 +86,10 @@ mix deps.get
 # the foreground, and then it sets the foreground lock timeout to 0, the
 # documented setting under which SetForegroundWindow from any process
 # succeeds. It changes nothing in the app or the tests, and the app still
-# has to put the focus into the page itself.
+# has to put the focus into the page itself. The lock alone was not enough
+# (R-041, fourth validation round), so during the wx tests the watcher below
+# also brings each new test window to the front once, as a user's launch
+# does; it never sends a key or a click to the window.
 cat >"$OUT/R-064-foreground.ps1" <<'PS1'
 param([string]$Mode = 'unlock', [string]$Log = '')
 $ErrorActionPreference = 'Stop'
@@ -103,10 +106,42 @@ public static class R064Fg {
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int max);
+  public delegate bool EnumProc(IntPtr hwnd, IntPtr lparam);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr lparam);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr pid);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
   public static string Title(IntPtr hwnd) {
     var text = new StringBuilder(256);
     GetWindowText(hwnd, text, 256);
     return text.ToString();
+  }
+  public static IntPtr Find(string title) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((hwnd, l) => {
+      if (IsWindowVisible(hwnd) && Title(hwnd) == title) { found = hwnd; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+  // What a user's launch from a window in front gives the new window: the
+  // foreground. SetForegroundWindow succeeds for a thread that shares input
+  // with the current foreground thread, so attach to it for the call. It
+  // does not touch the keyboard focus inside the window: wx restores that
+  // on activation, and the app has to have put it into the page.
+  public static void Front(IntPtr hwnd) {
+    uint me = GetCurrentThreadId();
+    uint front = GetWindowThreadProcessId(GetForegroundWindow(), IntPtr.Zero);
+    uint target = GetWindowThreadProcessId(hwnd, IntPtr.Zero);
+    if (front != 0 && front != me) AttachThreadInput(me, front, true);
+    if (target != me) AttachThreadInput(me, target, true);
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    if (target != me) AttachThreadInput(me, target, false);
+    if (front != 0 && front != me) AttachThreadInput(me, front, false);
   }
   public static void Shift() {
     keybd_event(0x10, (byte)MapVirtualKey(0x10, 0), 0, UIntPtr.Zero);
@@ -118,13 +153,30 @@ $SPI_GETFOREGROUNDLOCKTIMEOUT = 0x2000
 $SPI_SETFOREGROUNDLOCKTIMEOUT = 0x2001
 
 if ($Mode -eq 'watch') {
-  # Evidence for the CI log: the foreground window title every 500 ms, for at
-  # most 30 minutes, so a missed kill never keeps the job alive.
+  # 1. Each new wx test window ("Window Wx Test", the manifest name in
+  #    wx_backend_test.exs) is brought to the front once, as a user's launch
+  #    from Explorer or a console would (R-041, fourth validation round: with
+  #    only the lock lifted, the log showed the runner's agent in front for
+  #    almost the whole run). It is tried for at most 5 s per window.
+  # 2. Evidence for the CI log: the foreground window title every 250 ms.
+  # Both stop after 30 minutes, so a missed kill never keeps the job alive.
   $stop = (Get-Date).AddMinutes(30)
+  $seen = @{}
   while ((Get-Date) -lt $stop) {
+    $hwnd = [R064Fg]::Find('Window Wx Test')
+    if ($hwnd -ne [IntPtr]::Zero) {
+      $key = $hwnd.ToInt64()
+      if (-not $seen.ContainsKey($key)) { $seen[$key] = (Get-Date).AddSeconds(5) }
+      if ([R064Fg]::GetForegroundWindow() -ne $hwnd -and (Get-Date) -lt $seen[$key]) {
+        [R064Fg]::Front($hwnd)
+      }
+    } else {
+      # Between two tests: a later window may get a recycled handle.
+      $seen.Clear()
+    }
     $line = (Get-Date -Format 'HH:mm:ss.fff') + ' ' + [R064Fg]::Title([R064Fg]::GetForegroundWindow())
     Add-Content -Path $Log -Value $line
-    Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 250
   }
   exit 0
 }

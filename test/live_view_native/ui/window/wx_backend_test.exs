@@ -134,8 +134,13 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
     # is not enough: in R-041 validation it named the WebView while WebKitGTK
     # never got the toolkit focus, and the page saw no key until Tab was
     # pressed (docs/adr/R-041.md, validation note on keyboard focus).
-    assert wait_until(fn -> page_focused?(webview) end),
-           "document.hasFocus() must be true in the WebView without any key or pointer action"
+    # Up to 15 s: WxBackend keeps moving the focus into the page for about
+    # 10 s after the load while the page has none (docs/adr/R-041.md).
+    focused? = wait_until(fn -> page_focused?(webview) end, 150)
+
+    assert focused?,
+           "document.hasFocus() must be true in the WebView without any key or pointer action " <>
+             "(frame active in its thread: #{inspect(wx(:wxTopLevelWindow, :isActive, [frame]))})"
 
     refute to_string(wx(:wxTopLevelWindow, :getTitle, [frame])) =~ "desktop-live-ok"
   end
@@ -160,7 +165,7 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
     assert_receive {:desktop_live_mounted, true}, 20_000
 
     assert wait_until(fn -> WxBackend.page_focused?(handle) == page_focused?(webview) end)
-    assert wait_until(fn -> WxBackend.page_focused?(handle) == true end)
+    assert wait_until(fn -> WxBackend.page_focused?(handle) == true end, 150)
   end
 
   test "W4: a close_window event notifies the owner and the backend exits :normal (2.1.2)", ctx do
