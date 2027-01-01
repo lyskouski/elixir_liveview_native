@@ -5,7 +5,7 @@
 # Mobile devices: "android" is a Pixel 7 emulator that adb already talks to, and
 # "ios" is a booted iPhone simulator whose id is in $SIMULATOR_UDID.
 # ci/smoke/<platform>.sh runs on main and on manual runs, not on pull requests.
-name: Platform checks
+name: Platform Checks
 
 on:
   pull_request:

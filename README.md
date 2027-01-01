@@ -1,7 +1,7 @@
 # LiVieN (LiveView Native)
 
 [![Quality Gates](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/general-checks.yml/badge.svg)](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/general-checks.yml)
-[![Platform checks](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/platform-checks.yml/badge.svg)](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/platform-checks.yml)
+[![Platform Checks](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/platform-checks.yml/badge.svg)](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/platform-checks.yml)
 
 ## About
 
