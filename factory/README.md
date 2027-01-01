@@ -54,6 +54,7 @@ Put these in `~/.config/elixir-factory.env`:
 | `FACTORY_MAX_PER_HOUR` | 6 | Hard limit, also for manual ticks |
 | `FACTORY_MAX_ATTEMPTS` | 3 | Failures before it halts |
 | `FACTORY_MAX_CI_FIXES` | 6 | How often red CI may send one task back before it halts |
+| `FACTORY_QUEUE_WAIT` | 5 | Minutes a platform job may wait for a machine before it is ignored |
 | `FACTORY_USE_PHONE` | 0 | 1 = tests may use a connected Android phone |
 | `FACTORY_MAX_TURNS` | 200 | Turns per request |
 | `FACTORY_MAX_CONTINUES` | 3 | How often one stage is continued before it counts as failed |
@@ -65,6 +66,7 @@ Stages 4 and 5 use the first option that works:
 1. **This computer.** The script tells Claude what is available: a virtual display, Erlang's WebView, Android emulators, browsers. Windows open on the virtual display, not on your desktop. `bash factory/run.sh doctor` shows the same list. For desktop windows, install `erlang-wx` and `xvfb`.
 2. **GitHub Actions.** Claude adds a script such as `ci/platform/windows/R-043.sh`, and the workflow `Platform checks` runs it on Linux, Windows, macOS, an iOS simulator or an Android emulator. The next stage starts only when the checks have passed. If one fails, its log goes back to stage 5. Claude writes the scripts but cannot change the workflow.
    The mobile smoke tests in `ci/smoke/` open the counter example in the browser of a Pixel 7 emulator and an iPhone simulator, and pass when its LiveView connects. They run on `main`, and by hand under Actions → Platform checks → Run workflow → `mobile`. They do not run on pull requests, so a slow emulator cannot hold up the factory.
+   A platform job that never got a machine, or that you cancelled, is ignored: the factory goes on and says so in a comment on the PR. It is not ignored if the PR adds or changes a check for that platform, or if no platform passed at all. Then the job is started again. A job that failed or hung is never ignored.
 3. **You.** If neither can check it, the factory halts at once and says what to do. After that: `bash factory/run.sh resume`.
 
 A connected Android phone is not used unless you set `FACTORY_USE_PHONE=1`. Tests may then install apps and run commands on it.

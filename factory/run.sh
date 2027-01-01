@@ -21,6 +21,7 @@ STAGE_TIMEOUT="${FACTORY_STAGE_TIMEOUT:-45m}"
 CI_WAIT="${FACTORY_CI_WAIT:-480}"             # seconds to wait for CI per tick
 PAUSE_AFTER_PLAN="${FACTORY_PAUSE_AFTER_PLAN:-0}"
 MAX_CI_FIXES="${FACTORY_MAX_CI_FIXES:-6}"     # how often platform checks may send a task back
+QUEUE_WAIT="${FACTORY_QUEUE_WAIT:-5}"         # minutes a platform job may wait for a machine at GitHub
 USE_PHONE="${FACTORY_USE_PHONE:-0}"           # 1 = tests may use a connected Android phone
 BASE=main
 LATER=75                                      # exit code: not a failure, try next tick
@@ -386,15 +387,21 @@ Link it from: docs/implementation-flow/README.md"
   put STAGE 7; stage_7
 }
 
-# Waits for all CI runs of the branch. RUNS gets the result, BAD the failed run ids.
+# Waits for the CI runs of the branch and sorts the result:
+#   BAD      runs with a job that failed or hung
+#   RERUN    runs with a job that has no result, but is needed
+#   SKIPPED  platforms without a result that this PR can do without
 # Returns 1 after a halt. Leaves the tick when CI needs more time.
 wait_for_ci() {
-  local pr sha="$1" left="$CI_WAIT"; pr="$(get PR)"
+  local pr sha="$1" left="$CI_WAIT" count; pr="$(get PR)"
   while :; do
-    RUNS="$(github run list -R "$REPO" --commit "$sha" --json databaseId,status,conclusion,workflowName)"
-    if [[ "$(jq length <<<"$RUNS")" -gt 0 && "$(jq '[.[]|select(.status!="completed")]|length' <<<"$RUNS")" == 0 ]]; then break; fi
+    # Only the newest run of each workflow counts.
+    RUNS="$(github run list -R "$REPO" --commit "$sha" --json databaseId,status,conclusion,workflowName,startedAt |
+      jq 'group_by(.workflowName)|map(max_by(.databaseId))')"
+    count="$(jq length <<<"$RUNS")"
+    if (( count > 0 )) && ci_settled; then break; fi
     # CI switched on after the PR was opened: reopening the PR is what starts it.
-    if (( left <= CI_WAIT-60 )) && [[ "$(jq length <<<"$RUNS")" == 0 && "$(get KICKED)" != "$sha" ]]; then
+    if (( left <= CI_WAIT-60 && count == 0 )) && [[ "$(get KICKED)" != "$sha" ]]; then
       say "no CI run yet, reopening PR #$pr to start it"
       github pr close "$pr" -R "$REPO" >/dev/null
       sleep 3
@@ -403,66 +410,120 @@ wait_for_ci() {
       put KICKED "$sha"; left="$CI_WAIT"
     fi
     if (( left <= 0 )); then
-      if [[ "$(jq length <<<"$RUNS")" == 0 ]]; then halt "no CI run for PR #$pr, even after reopening it. Check that Actions is enabled for $REPO and that the PR has no merge conflict"; return 1; fi
+      if (( count == 0 )); then halt "no CI run for PR #$pr, even after reopening it. Check that Actions is enabled for $REPO and that the PR has no merge conflict"; return 1; fi
       say "CI still running, checked again next tick"; exit "$LATER"
     fi
     sleep 20; left=$((left-20))
   done
-  BAD="$(jq -r '.[]|select(.conclusion|IN("success","skipped","neutral")|not)|.databaseId' <<<"$RUNS")"
-  # A branch with platform checks needs a real, successful run of them.
-  if [[ -n "$(platform_checks)" && -z "$BAD" ]] &&
-     ! jq -e 'any(.[]; .workflowName=="Platform checks" and .conclusion=="success")' <<<"$RUNS" >/dev/null; then
-    halt "PR #$pr has platform checks, but the workflow \"Platform checks\" did not run. Is .github/workflows/platform-checks.yml on $BASE?"; return 1
+  sort_ci
+  if [[ -n "$(platform_checks)" && $PLATFORM_RUN == 0 ]]; then
+    halt "PR #$pr has platform checks, but the workflow \"Platform Checks\" did not run. Is .github/workflows/platform-checks.yml on $BASE?"; return 1
   fi
+  if [[ -n "$SKIPPED" ]]; then say "no result for$SKIPPED (no machine at GitHub, or cancelled), going on without"; fi
+}
+is_platform_run() { [[ "${1,,}" == "platform checks" ]]; }
+# Prints "<id> <result> <name>" for each job of a run. A job without a result is
+# "absent": it never got a machine, or someone cancelled it. One that was
+# cancelled after almost an hour hung until its time limit, so it failed.
+jobs_of() {
+  github run view "$1" -R "$REPO" --json jobs --jq '.jobs[] | [.databaseId, (
+    if .status != "completed" then (if (.status|IN("queued","waiting","pending","requested")) then "queued" else "running" end)
+    elif .conclusion == "success" then "passed"
+    elif (.conclusion|IN("skipped","neutral")) then "skipped"
+    elif (.steps|length) == 0 then "absent"
+    elif .conclusion == "cancelled" and ((.completedAt|fromdateiso8601) - (.startedAt|fromdateiso8601)) < 3480 then "absent"
+    else "failed" end), .name] | @tsv'
+}
+# A platform may be missing unless this PR adds or changes a check for it.
+can_skip() {  # can_skip <workflow> <job name>
+  is_platform_run "$1" && [[ "$2" == "Check "* ]] &&
+    g diff --quiet "origin/$BASE...origin/$(get BRANCH)" -- "ci/platform/${2#Check }"
+}
+ci_settled() {  # everything is finished, except platform jobs that only wait for a machine
+  local id workflow started result name
+  while IFS=$'\t' read -r id workflow started; do
+    is_platform_run "$workflow" || return 1
+    (( $(date +%s) - $(date -d "$started" +%s) >= QUEUE_WAIT*60 )) || return 1
+    while IFS=$'\t' read -r _ result name; do
+      if [[ "$result" == running ]]; then return 1; fi
+      if [[ "$result" == queued ]] && ! can_skip "$workflow" "$name"; then return 1; fi
+    done < <(jobs_of "$id")
+  done < <(jq -r '.[]|select(.status!="completed")|[.databaseId,.workflowName,.startedAt]|@tsv' <<<"$RUNS")
+}
+sort_ci() {
+  local id workflow conclusion result name bad rerun jobs passed
+  BAD="" RERUN="" SKIPPED="" PLATFORM_RUN=0
+  while IFS=$'\t' read -r id workflow conclusion; do
+    if is_platform_run "$workflow"; then PLATFORM_RUN=1; fi
+    if [[ "$conclusion" == success ]]; then continue; fi
+    bad=0 rerun=0 jobs=0 passed=0
+    while IFS=$'\t' read -r _ result name; do
+      jobs=1
+      case "$result" in
+        failed) bad=1 ;;
+        passed) if [[ "$name" == "Check "* ]]; then passed=1; fi ;;
+        absent | queued) if can_skip "$workflow" "$name"; then SKIPPED+=" ${name#Check }"; else rerun=1; fi ;;
+      esac
+    done < <(jobs_of "$id")
+    # At least one platform must have passed: without any, nothing was checked.
+    if is_platform_run "$workflow" && [[ $bad == 0 && $passed == 0 ]]; then rerun=1; fi
+    if [[ $bad == 1 || $jobs == 0 ]]; then BAD+=" $id"; elif [[ $rerun == 1 ]]; then RERUN+=" $id"; fi
+  done < <(jq -r '.[]|select(.conclusion|IN("skipped","neutral")|not)|[.databaseId,.workflowName,(if .conclusion=="" then "none" else .conclusion end)]|@tsv' <<<"$RUNS")
 }
 platform_checks() { g ls-tree -r --name-only "origin/$(get BRANCH)" -- ci/platform | grep -E '^ci/platform/(linux|windows|macos|android|ios)/[^/]+\.sh$' || true; }
-# Every job of a run that did not pass. A job that ran into its time limit counts
-# as "cancelled", which "gh run view --log-failed" leaves out without a word.
-bad_jobs() { github run view "$1" -R "$REPO" --json jobs --jq '.jobs[]|select(.conclusion|IN("success","skipped","neutral")|not)|[.databaseId,.conclusion,(.steps|length),.name]|@tsv'; }
 job_log() {  # without the tests that were left out, which would fill the whole excerpt
   github run view -R "$REPO" --job "$1" --log | cut -f3- | sed -E 's/^[^ ]*T[0-9:.]+Z //' | tr -d '\r' |
     awk '/\(excluded\)/ {held=0; next} held {print line} {line=$0; held=1} END {if (held) print line}' | cat -s | tail -n 200
 }
+ci_round() {  # counts the rounds of CI, halts after too many
+  local n=$(( $(get CI_FIXES 0) + 1 )); put CI_FIXES "$n"; ROUND="$n/$MAX_CI_FIXES"
+  if (( n >= MAX_CI_FIXES )); then halt "$1 after $n rounds"; return 1; fi
+}
+ci_rerun() {  # a job that is needed has no result, which says nothing about the code
+  local run ROUND; ci_round "a job of PR #$(get PR) that is needed still has no result" || return 0
+  for run in $RERUN; do
+    github run rerun "$run" -R "$REPO" --failed >/dev/null || { halt "a job of PR #$(get PR) has no result and could not be started again. Open the run and choose \"Re-run failed jobs\", then resume"; return; }
+  done
+  say "a job of PR #$(get PR) that is needed has no result, started it again ($ROUND)"
+}
 ci_failed() {  # hands the logs to stage 5; gives up after too many rounds
-  local run id result steps name n started=0; n=$(( $(get CI_FIXES 0) + 1 )); put CI_FIXES "$n"
+  local run id result name ROUND
   { echo "CI did not pass on $1. The checks on other platforms are the scripts in ci/platform/."
     for run in $BAD; do
-      while IFS=$'\t' read -r id result steps name; do
-        echo; echo "## $name: $result"
-        if [[ "$steps" == 0 ]]; then echo "GitHub never started this job. This says nothing about the code."; continue; fi
-        started=1
-        if [[ "$result" == cancelled || "$result" == timed_out ]]; then
-          echo "This job was stopped before it finished, normally by its time limit. It did NOT pass. The last lines show where it hung."
-        fi
-        job_log "$id" || true
-      done < <(bad_jobs "$run")
+      while IFS=$'\t' read -r id result name; do
+        case "$result" in
+          failed) echo; echo "## $name: failed"
+            echo "If the log ends without an error, the job hung until its time limit. The last lines show where."
+            job_log "$id" || true ;;
+          absent | queued) echo; echo "## $name: no result"; echo "GitHub had no machine for it, or it was cancelled by hand. This says nothing about the code." ;;
+        esac
+      done < <(jobs_of "$run")
     done
   } > "$STATE/findings"
-  if (( n >= MAX_CI_FIXES )); then put STAGE 5; halt "CI is still red on PR #$(get PR) after $n rounds of fixes"; return; fi
-  if [[ $started == 0 ]] && grep -q 'never started' "$STATE/findings"; then
-    for run in $BAD; do
-      github run rerun "$run" -R "$REPO" --failed >/dev/null || { halt "GitHub did not start a job of PR #$(get PR). Open the run and choose \"Re-run failed jobs\", then resume"; return; }
-    done
-    say "GitHub did not start a job of PR #$(get PR), started it again ($n/$MAX_CI_FIXES)"; return
-  fi
-  put STAGE 5; say "CI is red on PR #$(get PR), back to validation ($n/$MAX_CI_FIXES)"
+  put STAGE 5; ci_round "CI is still red on PR #$(get PR)" || return 0
+  say "CI is red on PR #$(get PR), back to validation ($ROUND)"
 }
 
 stage_5ci() {  # platform checks in GitHub Actions, spends no Claude request
-  local sha RUNS BAD; g fetch -q origin; sha="$(g rev-parse "origin/$(get BRANCH)")"
+  local sha RUNS BAD RERUN SKIPPED PLATFORM_RUN; g fetch -q origin; sha="$(g rev-parse "origin/$(get BRANCH)")"
   say "waiting for the platform checks of PR #$(get PR): $(platform_checks | cut -d/ -f3 | sort -u | paste -sd, -)"
   wait_for_ci "$sha" || return 0
   if [[ -n "$BAD" ]]; then ci_failed "$sha"; return; fi
+  if [[ -n "$RERUN" ]]; then ci_rerun; return; fi
   say "platform checks passed"; put STAGE 6
 }
 
 stage_7() {  # merge gate, spends no Claude request
-  local sha pr RUNS BAD; pr="$(get PR)"
+  local sha pr RUNS BAD RERUN SKIPPED PLATFORM_RUN; pr="$(get PR)"
   if [[ "$(github pr view "$pr" -R "$REPO" --json state --jq .state)" == MERGED ]]; then next_cycle; return; fi
   sha="$(g rev-parse "origin/$(get BRANCH)")"
   wait_for_ci "$sha" || return 0
   if [[ -n "$BAD" ]]; then ci_failed "$sha"; return; fi
+  if [[ -n "$RERUN" ]]; then ci_rerun; return; fi
   github pr merge "$pr" -R "$REPO" --squash --delete-branch --match-head-commit "$sha" >/dev/null
+  if [[ -n "$SKIPPED" ]]; then
+    github pr comment "$pr" -R "$REPO" --body "Merged without a platform check on:$SKIPPED. GitHub had no machine for it, or the job was cancelled. This PR changes no check for that platform. The push to \`$BASE\` runs all platform checks again." >/dev/null || true
+  fi
   say "merged PR #$pr"; next_cycle
 }
 next_cycle() { rm -f "$STATE"/{ID,ISSUE,PR,BRANCH,KICKED,CI_FIXES,ticket.md,findings}; drop_wip; put STAGE 2; }
