@@ -1926,6 +1926,17 @@ defmodule LiveViewNative.UI.HTMLRenderer do
   # are the same. Each of `:keymap`, `:environment`, `:theme` and `:platform`
   # may appear once, in any order.
   defp check_opts!(opts, fun \\ "render/2") do
+    case validate_opts(opts) do
+      {:ok, checked} -> checked
+      :error -> raise_opts!(opts, fun)
+    end
+  end
+
+  # Returns :error instead of raising in `else`: Elixir 1.17 compiles `else`
+  # into an anonymous function, which Dialyzer reports when it never returns.
+  defp validate_opts([]), do: {:ok, {nil, Environment.default(), Theme.default(), :web}}
+
+  defp validate_opts(opts) do
     keys = if is_list(opts) and Keyword.keyword?(opts), do: Keyword.keys(opts), else: nil
 
     with [_ | _] = keys <- keys || [:invalid],
@@ -1935,10 +1946,9 @@ defmodule LiveViewNative.UI.HTMLRenderer do
          {:ok, environment} <- check_environment(Keyword.get(opts, :environment)),
          {:ok, theme} <- check_theme(Keyword.get(opts, :theme)),
          {:ok, platform} <- check_platform(Keyword.get(opts, :platform)) do
-      {keymap, environment, theme, platform}
+      {:ok, {keymap, environment, theme, platform}}
     else
-      [] when opts == [] -> {nil, Environment.default(), Theme.default(), :web}
-      _invalid -> raise_opts!(opts, fun)
+      _invalid -> :error
     end
   end
 

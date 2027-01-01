@@ -1210,31 +1210,37 @@ defmodule LiveViewNative.UI.ScreenHost do
   # modules, and builds the struct at compile time (docs/adr/R-016.md).
   # Errors raised by `new/1` propagate; they already name the problem.
   defp transition!(ast, caller) do
-    transition =
-      case ast do
-        {:%, _, [alias_ast, {:%{}, _, fields}]} ->
-          with module when module != nil <- transition_module(alias_ast, caller),
-               true <- Macro.quoted_literal?(fields) and Keyword.keyword?(fields),
-               {:ok, struct} <- build_struct(module, fields) do
-            struct
-          else
-            _ -> raise_transition!(ast)
-          end
+    case build_transition(ast, caller) do
+      {:ok, transition} ->
+        if Transition.transition?(transition), do: transition, else: raise_transition!(ast)
 
-        {{:., _, [alias_ast, :new]}, _, args} when length(args) <= 1 ->
-          with module when module != nil <- transition_module(alias_ast, caller),
-               true <- Macro.quoted_literal?(args) do
-            apply(module, :new, args)
-          else
-            _ -> raise_transition!(ast)
-          end
-
-        _ ->
-          raise_transition!(ast)
-      end
-
-    if Transition.transition?(transition), do: transition, else: raise_transition!(ast)
+      :error ->
+        raise_transition!(ast)
+    end
   end
+
+  # The `with` blocks return :error and transition!/2 raises, so no `else`
+  # clause only raises: Elixir 1.17 compiles `else` into an anonymous
+  # function, which Dialyzer reports when it never returns.
+  defp build_transition({:%, _, [alias_ast, {:%{}, _, fields}]}, caller) do
+    with module when module != nil <- transition_module(alias_ast, caller),
+         true <- Macro.quoted_literal?(fields) and Keyword.keyword?(fields) do
+      build_struct(module, fields)
+    else
+      _ -> :error
+    end
+  end
+
+  defp build_transition({{:., _, [alias_ast, :new]}, _, args}, caller) when length(args) <= 1 do
+    with module when module != nil <- transition_module(alias_ast, caller),
+         true <- Macro.quoted_literal?(args) do
+      {:ok, apply(module, :new, args)}
+    else
+      _ -> :error
+    end
+  end
+
+  defp build_transition(_ast, _caller), do: :error
 
   defp transition_module(alias_ast, caller) do
     module = Macro.expand(alias_ast, caller)
