@@ -9,7 +9,6 @@ defmodule Mix.Tasks.UiTasksTest do
   @fixture Path.expand("../../fixtures/ui_project", __DIR__)
   @six ~w(web linux windows macos android ios)
   @not_yet [
-    {"windows", ["R-043"]},
     {"macos", ["R-044"]},
     {"android", ["R-087"]},
     {"ios", ["R-088"]}
@@ -152,6 +151,51 @@ defmodule Mix.Tasks.UiTasksTest do
       refute help =~ "linux packaging is not available"
     end
 
+    test "R-043 windows on a Linux host raises exactly one line naming the task" do
+      Application.put_env(:live_view_native, :host_os, {:unix, :linux})
+      target = Application.fetch_env(:live_view_native, :target)
+
+      message = raise_message("ui.package", ["windows"])
+
+      assert message ==
+               "mix ui.package windows runs only on Windows; this machine is {:unix, :linux}"
+
+      refute message =~ "R-043"
+      assert Application.fetch_env(:live_view_native, :target) == target
+    end
+
+    test "R-043 windows outside MIX_ENV=prod raises exactly one line and writes nothing" do
+      Application.put_env(:live_view_native, :host_os, {:win32, :nt})
+      target = Application.fetch_env(:live_view_native, :target)
+
+      {message, ui_dir} =
+        in_fixture(fn ->
+          error = assert_raise Mix.Error, fn -> Mix.Task.rerun("ui.package", ["windows"]) end
+          {error.message, Path.join(Mix.Project.build_path(), "ui")}
+        end)
+
+      assert message == "mix ui.package windows must run with MIX_ENV=prod"
+      refute File.exists?(ui_dir)
+      refute File.exists?(Path.join(ui_dir, "windows"))
+      assert Application.fetch_env(:live_view_native, :target) == target
+    end
+
+    test "R-043 mix help ui.package describes mix ui.package windows" do
+      help =
+        ExUnit.CaptureIO.capture_io(fn -> Mix.Task.rerun("help", ["ui.package"]) end)
+        |> String.replace(~r/\e\[[0-9;]*m/, "")
+        |> String.replace(~r/\s+/, " ")
+
+      assert help =~ "mix ui.package windows"
+      assert help =~ "WebView2"
+      assert help =~ "_build/prod/ui/windows/<app>-<version>-windows-<arch>.zip"
+      assert help =~ "bin\\<app>-desktop.cmd"
+      assert help =~ "WEBVIEW2_USER_DATA_FOLDER"
+      assert help =~ "LVN_LOG_LEVEL"
+      assert help =~ "Visual C++"
+      refute help =~ "windows is not available"
+    end
+
     test "web outside MIX_ENV=prod says so, and builds nothing" do
       assert raise_message("ui.package", ["web"]) =~ "MIX_ENV=prod"
       assert Application.get_env(:live_view_native, :target) in [nil, :web]
@@ -182,6 +226,30 @@ defmodule Mix.Tasks.UiTasksTest do
       assert message == "mix ui.run linux runs only on Linux; this machine is {:unix, :darwin}"
       assert Application.fetch_env(:live_view_native, :target) == target
       assert Process.whereis(LiveViewNative.UI.Desktop) == nil
+    end
+
+    test "R-043 windows on a Linux host raises exactly one line naming the task" do
+      Application.put_env(:live_view_native, :host_os, {:unix, :linux})
+      target = Application.fetch_env(:live_view_native, :target)
+
+      message = raise_message("ui.run", ["windows", "--halt"])
+
+      assert message == "mix ui.run windows runs only on Windows; this machine is {:unix, :linux}"
+      assert Application.fetch_env(:live_view_native, :target) == target
+      assert Process.whereis(LiveViewNative.UI.Desktop) == nil
+    end
+
+    test "R-043 mix help ui.run describes mix ui.run windows" do
+      help =
+        ExUnit.CaptureIO.capture_io(fn -> Mix.Task.rerun("help", ["ui.run"]) end)
+        |> String.replace(~r/\e\[[0-9;]*m/, "")
+        |> String.replace(~r/\s+/, " ")
+
+      assert help =~ "mix ui.run windows"
+      assert help =~ "Windows desktop"
+      assert help =~ "WebView2 Runtime"
+      assert help =~ "runs only on Windows"
+      refute help =~ "`windows`, `macos`, `android` and `ios` are not available yet"
     end
 
     test "the hot reload notice is printed only for desktop targets that would reload (R-041)" do

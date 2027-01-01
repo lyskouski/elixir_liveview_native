@@ -250,3 +250,70 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
     assert to_string(wx(:wxTopLevelWindow, :getTitle, [frame])) == "Counter"
   end
 end
+
+defmodule LiveViewNative.UI.Window.WxBackendChoiceTest do
+  # R-043 (docs/adr/R-043.md, D4): which :wxWebView backend is created. Pure,
+  # so it runs on every machine, with no display and no :wx. It is a module
+  # of its own because the module above has @moduletag :wx, which a single
+  # test cannot remove.
+  use ExUnit.Case, async: true
+
+  alias LiveViewNative.UI.Window.WxBackend
+
+  # An available?/1 function that records every name it is asked about.
+  defp recorder(available) do
+    test = self()
+
+    fn name ->
+      send(test, {:asked, name})
+      name in available
+    end
+  end
+
+  defp asked do
+    receive do
+      {:asked, name} -> [name | asked()]
+    after
+      0 -> []
+    end
+  end
+
+  test "R-043 :windows returns wxWebViewEdge when WebView2 is available" do
+    assert WxBackend.webview_backend(:windows, fn _ -> true end) == "wxWebViewEdge"
+    assert WxBackend.webview_backend(:windows, fn _ -> true end, "wxWebViewIE") == "wxWebViewEdge"
+  end
+
+  test "R-043 :windows with only wxWebViewIE returns one line naming the WebView2 Runtime" do
+    assert {:error, line} = WxBackend.webview_backend(:windows, &(&1 == "wxWebViewIE"))
+    assert line =~ "WebView2 Runtime"
+    assert line =~ "https://developer.microsoft.com/microsoft-edge/webview2/"
+    refute line =~ "\n"
+  end
+
+  test "R-043 :windows never returns or asks for wxWebViewIE" do
+    for available <- [[], ["wxWebViewIE"], ["wxWebViewEdge"], ["wxWebViewIE", "wxWebViewEdge"]],
+        default <- [nil, "wxWebViewIE"] do
+      result = WxBackend.webview_backend(:windows, recorder(available), default)
+
+      refute result == "wxWebViewIE"
+      refute "wxWebViewIE" in asked()
+
+      if "wxWebViewEdge" in available,
+        do: assert(result == "wxWebViewEdge"),
+        else: assert({:error, _} = result)
+    end
+  end
+
+  test "R-043 :linux keeps the order of R-039: the wx default, then WebKit, Edge, IE" do
+    assert WxBackend.webview_backend(:linux, fn _ -> true end, "wxWebViewWebKit") ==
+             "wxWebViewWebKit"
+
+    assert WxBackend.webview_backend(:linux, fn _ -> true end) == "wxWebViewWebKit"
+    assert WxBackend.webview_backend(:linux, &(&1 == "wxWebViewEdge")) == "wxWebViewEdge"
+    assert WxBackend.webview_backend(:linux, &(&1 == "wxWebViewIE")) == "wxWebViewIE"
+    assert {:error, _} = WxBackend.webview_backend(:linux, fn _ -> false end)
+
+    WxBackend.webview_backend(:linux, recorder([]), "custom")
+    assert asked() == ["custom", "wxWebViewWebKit", "wxWebViewEdge", "wxWebViewIE"]
+  end
+end

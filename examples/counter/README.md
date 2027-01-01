@@ -81,6 +81,38 @@ target machines. The package does not read `config/runtime.exs`, and it
 needs no `SECRET_KEY_BASE`: the secrets are generated each time it starts.
 Set `LVN_LOG_LEVEL=debug` to see every LiveView event in its output.
 
+## Package it for Windows
+
+The same sources, unchanged, become a zip that runs on Windows without
+Erlang, Elixir or Mix. Build it on Windows with the Erlang/OTP Windows
+build from erlang.org (it includes `wx`) and Elixir:
+
+```
+cd examples\counter
+mix deps.get
+set MIX_ENV=prod
+mix ui.package windows
+```
+
+The last line printed is the path of the zip, for example
+`_build/prod/ui/windows/counter-0.1.0-windows-x86_64.zip`. Unpack it
+anywhere and start `counter-0.1.0\bin\counter-desktop.cmd`: double-click
+it in Explorer, select it and press Enter, or run it from a console. The
+same "Counter" window opens, shown by WebView2 (Microsoft Edge). A console
+window stays open while the app runs; close the "Counter" window (or press
+Alt+F4 in it) to quit. `mix ui.run windows` opens the same window straight
+from the sources.
+
+The zip contains Erlang, Elixir and every library the app uses. The
+machine that runs it needs Windows 10 or 11, the Microsoft Edge WebView2
+Runtime (part of Windows 11 and current Windows 10) and the Visual C++
+2015-2022 runtime. WebView2 keeps its data in
+`%LOCALAPPDATA%\dev.livien.counter\WebView2`, not in the unpacked folder;
+set `WEBVIEW2_USER_DATA_FOLDER` to use another folder. As on Linux, no
+`SECRET_KEY_BASE` is needed, and `set LVN_LOG_LEVEL=debug` before the start
+shows every LiveView event. The zip is not signed, so Windows may ask you
+to unblock a downloaded copy.
+
 ## Use it
 
 | Control | Pointer or keyboard | Hotkey |
@@ -115,7 +147,9 @@ xvfb-run -a mix test --only desktop
 ```
 
 `mix test --only ui_task` runs `mix ui.run web`, `mix ui.package web` and,
-on Linux, `mix ui.package linux` for real. It takes a few minutes.
+on Linux, `mix ui.package linux` for real. It takes a few minutes. On
+Windows, `mix test --only ui_task:windows` runs `mix ui.package windows`
+for real.
 
 The library's own suite also tests `CounterWeb.CounterLive`: the root
 `mix.exs` compiles `lib/counter_web/live/` into its test build, and

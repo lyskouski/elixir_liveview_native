@@ -354,7 +354,7 @@ set -e
 # 3 doctests and 114 tests when this script was written.
 check "$OUT/R-042-unit.log" 117 \
   "mode: :package returns the desktop package steps in order" \
-  "no error message names R-042 any more, and Windows and macOS still name R-043 and R-044" \
+  "no error message names R-042 or R-043 any more, and macOS still names R-044" \
   "the counter manifest gives exactly the nine lines, ending with a newline" \
   "a backslash, tab, newline and carriage return in the name are escaped" \
   "maps the system architecture to x86_64 or aarch64" \

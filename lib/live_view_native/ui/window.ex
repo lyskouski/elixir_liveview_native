@@ -290,6 +290,9 @@ defmodule LiveViewNative.UI.Window do
       Application.get_env(:live_view_native, :window_available?) == false ->
         "a WebView window is disabled by config :live_view_native, window_available?: false"
 
+      (line = windows_webview_line()) != nil ->
+        line
+
       true ->
         ":wxWebView has no usable backend, or wx did not start within 5 s " <>
           "(on Linux install WebKitGTK, and run under dbus-run-session if GTK stalls)"
@@ -584,27 +587,40 @@ defmodule LiveViewNative.UI.Window do
     end
   end
 
-  defp check_in_process do
+  defp check_in_process, do: in_process(&WxBackend.webview_available?/0) == true
+
+  # On a Windows host where wx loads but WebView2 is not available, the line
+  # that names the WebView2 Runtime (docs/adr/R-043.md, D4). nil otherwise.
+  defp windows_webview_line do
+    with {:win32, _} <- :os.type(),
+         {:error, line} when is_binary(line) <- in_process(&WxBackend.host_webview_backend/0),
+         true <- line =~ "WebView2" do
+      line
+    else
+      _ -> nil
+    end
+  end
+
+  # Runs `fun` in a separate process, because it starts and destroys a wx
+  # environment. Returns its result, or nil after a crash or 5 s.
+  defp in_process(fun) do
     parent = self()
     ref = make_ref()
 
-    {pid, monitor} =
-      spawn_monitor(fn ->
-        send(parent, {ref, WxBackend.webview_available?()})
-      end)
+    {pid, monitor} = spawn_monitor(fn -> send(parent, {ref, fun.()}) end)
 
     receive do
       {^ref, value} ->
         Process.demonitor(monitor, [:flush])
-        value == true
+        value
 
       {:DOWN, ^monitor, :process, ^pid, _} ->
-        false
+        nil
     after
       5_000 ->
         Process.exit(pid, :kill)
         Process.demonitor(monitor, [:flush])
-        false
+        nil
     end
   end
 

@@ -42,6 +42,7 @@
 - [R-064: desktop hotkeys in native menus, the `Mod` modifier and reserved system and screen reader shortcuts](R-064.md)
 - [R-041: `mix ui.run linux`, the unchanged counter in a Linux desktop window](R-041.md)
 - [R-042: `mix ui.package linux`, a self-contained tarball with a `.desktop` entry](R-042.md)
+- [R-043: `mix ui.run windows` and `mix ui.package windows`, a self-contained WebView2 app in a zip](R-043.md)
 - [R-059: accessibility contract in `LiveViewNative.UI.WidgetDef`](R-059.md)
 - [R-060: `LiveViewNative.UI.Action`, per-platform hotkeys and a remappable keymap](R-060.md)
 - [R-061: Web hotkeys for `Button` actions, with a LiveView JS hook](R-061.md)

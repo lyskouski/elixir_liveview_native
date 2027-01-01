@@ -98,6 +98,12 @@ defmodule LiveViewNative.UI.Action.SystemShortcutsTest do
     end
   end
 
+  test "R-043 Alt+ArrowUp and Alt+ArrowDown, the counter's hotkeys, are free on :windows (2.1.4)" do
+    for input <- ["Alt+ArrowUp", "Alt+ArrowDown"] do
+      refute SystemShortcuts.reserved?(hk(input), :windows)
+    end
+  end
+
   test "an unresolved hotkey raises" do
     assert_raise ArgumentError, ~r/resolve/, fn ->
       SystemShortcuts.reserved?(hk("Mod+Q"), :macos)

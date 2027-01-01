@@ -159,4 +159,55 @@ defmodule CounterWeb.UiTaskTest do
     assert Enum.any?(names, &(&1 =~ ~r"\A#{@app}-0\.1\.0/erts-[^/]+/bin/beam\.smp\z"))
     assert Enum.any?(names, &(&1 =~ ~r"\A#{@app}-0\.1\.0/lib/wx-[^/]+/"))
   end
+
+  # R-043 (docs/adr/R-043.md): the Windows desktop package. The unpacked
+  # start, WebView2, UI Automation and the keyboard are checked by
+  # ci/platform/windows/R-043.sh, which runs this test with
+  # `mix test --only ui_task:windows`.
+  #
+  # The test is defined only on Windows. A test skipped elsewhere would show
+  # up as "1 skipped" in the Linux run of `mix test --only ui_task`
+  # (ci/platform/linux/R-042.sh), which fails on any skipped test. The tag
+  # value "windows" keeps the web and Linux tests out of the Windows run.
+  if match?({:win32, _}, :os.type()) do
+    @tag ui_task: "windows"
+    @tag timeout: 1_200_000
+    test "MIX_ENV=prod mix ui.package windows writes the zip" do
+      {output, status} =
+        System.cmd(mix!(), ["ui.package", "windows"],
+          env: [{"MIX_ENV", "prod"}],
+          cd: @root,
+          stderr_to_stdout: true
+        )
+
+      assert status == 0, output
+
+      {:ok, arch} =
+        LiveViewNative.UI.Package.Windows.arch(%{
+          system_architecture: to_string(:erlang.system_info(:system_architecture)),
+          wordsize: :erlang.system_info(:wordsize),
+          processor_architecture: System.get_env("PROCESSOR_ARCHITECTURE", "")
+        })
+
+      expected = "_build/prod/ui/windows/#{@app}-0.1.0-windows-#{arch}.zip"
+      last = output |> String.split(["\r\n", "\n"], trim: true) |> List.last() |> String.trim()
+      assert last == expected, output
+
+      zip = Path.join(@root, expected)
+      assert File.regular?(zip)
+
+      assert {:ok, entries} = :zip.list_dir(String.to_charlist(zip))
+      names = for {:zip_file, name, _, _, _, _} <- entries, do: to_string(name)
+      top = "#{@app}-0.1.0/"
+
+      assert Enum.all?(names, &String.starts_with?(&1, top)), inspect(Enum.take(names, 5))
+      assert (top <> "bin/#{@app}.bat") in names
+      assert (top <> "bin/#{@app}-desktop.cmd") in names
+      assert (top <> "share/icons/dev.livien.counter.svg") in names
+
+      assert [_] = Enum.filter(names, &(&1 =~ ~r"\A#{@app}-0\.1\.0/erts-[^/]+/bin/erl\.exe\z"))
+      assert Enum.any?(names, &(&1 =~ ~r"\A#{@app}-0\.1\.0/lib/wx-[^/]+/priv/wxe_driver\.dll\z"))
+      assert Enum.any?(names, &String.ends_with?(String.downcase(&1), "webview2loader.dll"))
+    end
+  end
 end

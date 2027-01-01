@@ -7,6 +7,7 @@ defmodule Mix.Tasks.Ui.Run do
       mix ui.run          # the same as mix ui.run web
       mix ui.run web
       mix ui.run linux
+      mix ui.run windows
 
   The platform is one of `web`, `linux`, `windows`, `macos`, `android` and
   `ios`, and defaults to `web`. The task compiles the project, loads and
@@ -18,7 +19,7 @@ defmodule Mix.Tasks.Ui.Run do
   The port comes from the app's own config. The task then keeps running
   until it is stopped, unless it runs inside IEx (`iex -S mix ui.run`).
 
-  `windows`, `macos`, `android` and `ios` are not available yet. The task
+  `macos`, `android` and `ios` are not available yet. The task
   exits with status 1 and names the roadmap item that adds the platform. An
   unknown platform exits with status 1 and lists the valid ones.
 
@@ -56,6 +57,22 @@ defmodule Mix.Tasks.Ui.Run do
     * `the desktop window stopped unexpectedly: ...`
 
   No line ever shows the launch URL or its token.
+
+  ## Windows desktop
+
+  `mix ui.run windows` runs the same app, unchanged, in the same desktop
+  window on Windows (`docs/adr/R-043.md`). Everything in "Linux desktop"
+  above holds, except the system parts. The page is always shown by
+  WebView2 (Microsoft Edge), never by the legacy IE engine.
+
+  It needs Windows 10 or 11, the Erlang/OTP Windows build from erlang.org
+  (which includes `:wx`) and the Microsoft Edge WebView2 Runtime. Each
+  failure exits with status 1 and one line, as on Linux, for example:
+
+    * `mix ui.run windows runs only on Windows; this machine is ...`
+    * `cannot open a desktop window: the Microsoft Edge WebView2 Runtime is
+      not installed; install the Evergreen WebView2 Runtime from
+      https://developer.microsoft.com/microsoft-edge/webview2/`
 
   ## Hot reload
 

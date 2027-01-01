@@ -159,6 +159,22 @@ defmodule LiveViewNative.UI.BuildDesktopTest do
       assert error.message ==
                "mix ui.run linux runs only on Linux; this machine is {:unix, :darwin}"
     end
+
+    test "R-043 :windows on Linux names the command that was called; Windows passes" do
+      Application.put_env(:live_view_native, :host_os, {:unix, :linux})
+
+      for command <- ["mix ui.package windows", "mix ui.run windows"] do
+        error =
+          assert_raise Mix.Error, fn ->
+            Build.execute([{:require_host, :windows}], command: command)
+          end
+
+        assert error.message == "#{command} runs only on Windows; this machine is {:unix, :linux}"
+      end
+
+      Application.put_env(:live_view_native, :host_os, {:win32, :nt})
+      assert Build.execute([{:require_host, :windows}], command: "mix ui.run windows") == :ok
+    end
   end
 
   describe "{:desktop_runtime, app}" do

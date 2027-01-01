@@ -17,7 +17,6 @@ defmodule LiveViewNative.UI.BuildTest do
   }
 
   @not_yet [
-    windows: ["R-043"],
     macos: ["R-044"],
     android: ["R-087"],
     ios: ["R-088"]
@@ -155,17 +154,22 @@ defmodule LiveViewNative.UI.BuildTest do
       refute {:read_keys} in steps
     end
 
-    test "no error message names R-042 any more, and Windows and macOS still name R-043 and R-044 (R-042)" do
+    test "no error message names R-042 or R-043 any more, and macOS still names R-044 (R-043)" do
       for target <- LiveViewNative.UI.Target.all(), mode <- [:run, :package] do
         case Build.plan(@project, target, mode: mode) do
-          {:error, message} -> refute message =~ "R-042"
-          {:ok, _} -> :ok
+          {:error, message} ->
+            refute message =~ "R-042"
+            refute message =~ "R-043"
+
+          {:ok, _} ->
+            :ok
         end
       end
 
-      for {target, item} <- [windows: "R-043", macos: "R-044"], mode <- [:run, :package] do
-        assert {:error, message} = Build.plan(@project, target, mode: mode)
-        assert message =~ item
+      for mode <- [:run, :package] do
+        assert {:error, message} = Build.plan(@project, :macos, mode: mode)
+        assert message =~ "R-044"
+        assert {:ok, _} = Build.plan(@project, :windows, mode: mode)
       end
     end
 
@@ -223,6 +227,62 @@ defmodule LiveViewNative.UI.BuildTest do
     end
   end
 
+  describe "plan/3 for :windows (R-043)" do
+    defp windows_package do
+      [
+        {:require_host, :windows},
+        {:require_mix_env, :prod},
+        {:put_env, :live_view_native, :target, :windows},
+        {:put_env, :live_view_native, :project, env()},
+        {:desktop_release, :windows, :counter, "0.1.0"},
+        {:patch_desktop_sys_config, :windows, :counter, "0.1.0",
+         [target: :windows, project: env()]},
+        {:windows_files, @project},
+        {:windows_zip, :counter, "0.1.0"}
+      ]
+    end
+
+    defp as_windows(steps) do
+      Enum.map(steps, fn step ->
+        step
+        |> Tuple.to_list()
+        |> Enum.map(&if(&1 == :linux, do: :windows, else: &1))
+        |> List.to_tuple()
+      end)
+    end
+
+    test "R-043 mode: :package returns exactly the eight Windows steps in order" do
+      assert Build.plan(@project, :windows, mode: :package) == {:ok, windows_package()}
+    end
+
+    test "R-043 hot_reload: and no_halt: do not change the Windows package steps" do
+      for hot_reload <- [true, false], no_halt <- [true, false] do
+        assert Build.plan(@project, :windows,
+                 mode: :package,
+                 hot_reload: hot_reload,
+                 no_halt: no_halt
+               ) == {:ok, windows_package()}
+      end
+    end
+
+    test "R-043 mode: :run returns the Linux desktop run steps with :windows in place of :linux" do
+      assert {:ok, steps} = Build.plan(@project, :windows, mode: :run)
+      assert steps == as_windows(linux_run())
+      refute Enum.any?(steps, &(:linux in Tuple.to_list(&1)))
+
+      for no_halt <- [true, false], hot_reload <- [true, false] do
+        {:ok, linux} = Build.plan(@project, :linux, mode: :run, no_halt: no_halt)
+
+        assert Build.plan(@project, :windows,
+                 mode: :run,
+                 no_halt: no_halt,
+                 hot_reload: hot_reload
+               ) ==
+                 {:ok, as_windows(linux)}
+      end
+    end
+  end
+
   describe "execute/2 with command: (R-042)" do
     test "the MIX_ENV check names the command that was called" do
       error =
@@ -234,6 +294,13 @@ defmodule LiveViewNative.UI.BuildTest do
 
       error = assert_raise Mix.Error, fn -> Build.execute([{:require_mix_env, :prod}]) end
       assert error.message == "mix ui.package web must run with MIX_ENV=prod"
+
+      error =
+        assert_raise Mix.Error, fn ->
+          Build.execute([{:require_mix_env, :prod}], command: "mix ui.package windows")
+        end
+
+      assert error.message == "mix ui.package windows must run with MIX_ENV=prod"
     end
 
     # The host check with a command is in build_desktop_test.exs, because it
@@ -308,6 +375,14 @@ defmodule LiveViewNative.UI.BuildTest do
     refute doc =~ "`:linux`, `:windows`, `:macos`, `:android` and `:ios` are not built"
     assert doc =~ "`:linux` in `mode: :run` follows the desktop steps"
     assert doc =~ "{:await_window}"
+  end
+
+  test "the moduledoc describes the Windows steps and no longer says Windows is not built (R-043)" do
+    {:docs_v1, _, _, _, %{"en" => doc}, _, _} = Code.fetch_docs(Build)
+    refute doc =~ "`:windows`, `:macos`, `:android` and `:ios` are not built"
+    assert doc =~ "{:windows_files, project}"
+    assert doc =~ "{:windows_zip, app, version}"
+    assert doc =~ "WebView2"
   end
 
   test "plan/3 raises for a target outside Target.all/0" do
