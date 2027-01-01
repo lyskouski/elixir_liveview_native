@@ -280,7 +280,165 @@ cat >"$OUT/R-043-run.ps1" <<'PS1'
 # Exits 1 at the first FAIL.
 param([string]$Pkg, [string]$Out, [string]$MoveTo)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
+Add-Type -AssemblyName System.Drawing
+# UI Automation through the native COM client (IUIAutomation, the one that
+# Narrator, NVDA and Inspect.exe use). The managed System.Windows.Automation
+# client of .NET Framework does not see Chromium's web content: three CI
+# runs with it found only the frame and its title bar, even with the
+# accessibility tree switched on. Only the methods used here are declared;
+# the placeholders keep the vtable order of UIAutomationClient.h.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Runtime.InteropServices;
+
+[ComImport, Guid("352ffba8-0973-437c-a61f-f64cafd81df9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IUIAutomationCondition {}
+
+[ComImport, Guid("14314595-b4bc-4055-95f2-58f2e42c9855"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IUIAutomationElementArray {
+  int Length();
+  IUIAutomationElement GetElement(int index);
+}
+
+[ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IUIAutomationElement {
+  void _SetFocus();
+  void _GetRuntimeId();
+  IUIAutomationElement FindFirst(int scope, IUIAutomationCondition condition);
+  IUIAutomationElementArray FindAll(int scope, IUIAutomationCondition condition);
+  void _FindFirstBuildCache();
+  void _FindAllBuildCache();
+  void _BuildUpdatedCache();
+  [return: MarshalAs(UnmanagedType.Struct)] object GetCurrentPropertyValue(int propertyId);
+}
+
+[ComImport, Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IUIAutomation {
+  void _CompareElements();
+  void _CompareRuntimeIds();
+  void _GetRootElement();
+  IUIAutomationElement ElementFromHandle(IntPtr hwnd);
+  void _ElementFromPoint();
+  void _GetFocusedElement();
+  void _GetRootElementBuildCache();
+  void _ElementFromHandleBuildCache();
+  void _ElementFromPointBuildCache();
+  void _GetFocusedElementBuildCache();
+  void _CreateTreeWalker();
+  void _get_ControlViewWalker();
+  void _get_ContentViewWalker();
+  void _get_RawViewWalker();
+  void _get_RawViewCondition();
+  void _get_ControlViewCondition();
+  void _get_ContentViewCondition();
+  void _CreateCacheRequest();
+  IUIAutomationCondition CreateTrueCondition();
+  void _CreateFalseCondition();
+  IUIAutomationCondition CreatePropertyCondition(int propertyId, [MarshalAs(UnmanagedType.Struct)] object value);
+}
+
+// One UI Automation element. Every call runs on an MTA thread, as UI
+// Automation clients should (PowerShell's own thread is STA).
+public class UiaEl {
+  public const int Button = 50000, Text = 50020, Document = 50030, Window = 50032;
+  const int Children = 2, Descendants = 4;
+  const int PControlType = 30003, PName = 30005, PAccel = 30006, PAutomationId = 30011, PClassName = 30012;
+  static IUIAutomation automation;
+  static readonly Dictionary<int, string> TypeNames = new Dictionary<int, string> {
+    {50000, "Button"}, {50004, "Edit"}, {50005, "Hyperlink"}, {50020, "Text"}, {50021, "ToolBar"},
+    {50026, "Group"}, {50030, "Document"}, {50032, "Window"}, {50033, "Pane"}, {50037, "TitleBar"},
+    {50010, "MenuBar"}, {50011, "MenuItem"}, {50025, "Custom"}
+  };
+  readonly IUIAutomationElement e;
+  UiaEl(IUIAutomationElement element) { e = element; }
+
+  static T Mta<T>(Func<T> f) {
+    T result = default(T);
+    Exception error = null;
+    var t = new Thread(() => { try { result = f(); } catch (Exception x) { error = x; } });
+    t.SetApartmentState(ApartmentState.MTA);
+    t.Start();
+    t.Join();
+    if (error != null) throw new InvalidOperationException("UI Automation: " + error.Message, error);
+    return result;
+  }
+  static IUIAutomation U() {
+    if (automation == null)
+      automation = (IUIAutomation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("ff48dba4-60ef-4201-aa87-54103eef594e")));
+    return automation;
+  }
+  static UiaEl Wrap(IUIAutomationElement x) { return x == null ? null : new UiaEl(x); }
+  static string Str(IUIAutomationElement x, int id) { var v = x.GetCurrentPropertyValue(id) as string; return v ?? ""; }
+  static int Int(IUIAutomationElement x, int id) { var v = x.GetCurrentPropertyValue(id); return v is int ? (int)v : 0; }
+  static string TypeName(int t) { string n; return TypeNames.TryGetValue(t, out n) ? n : t.ToString(); }
+  static List<IUIAutomationElement> All(IUIAutomationElement x, int scope) {
+    var list = new List<IUIAutomationElement>();
+    var arr = x.FindAll(scope, U().CreateTrueCondition());
+    if (arr == null) return list;
+    int n = arr.Length();
+    for (int i = 0; i < n; i++) list.Add(arr.GetElement(i));
+    return list;
+  }
+
+  public static UiaEl FromHandle(IntPtr hwnd) { return Mta(() => Wrap(U().ElementFromHandle(hwnd))); }
+  public string Name { get { return Mta(() => Str(e, PName)); } }
+  public string AutomationId { get { return Mta(() => Str(e, PAutomationId)); } }
+  public string AcceleratorKey { get { return Mta(() => Str(e, PAccel)); } }
+  public int ControlType { get { return Mta(() => Int(e, PControlType)); } }
+  public string ControlTypeName { get { return Mta(() => TypeName(Int(e, PControlType))); } }
+
+  // The first descendant whose AutomationId (the HTML id in WebView2) is id.
+  public UiaEl FindById(string id) {
+    return Mta(() => Wrap(e.FindFirst(Descendants, U().CreatePropertyCondition(PAutomationId, id))));
+  }
+  // The first descendant of control type t whose trimmed name starts with prefix.
+  public UiaEl FindByTypeAndPrefix(int t, string prefix) {
+    return Mta(() => {
+      foreach (var x in All(e, Descendants))
+        if (Int(x, PControlType) == t && Str(x, PName).Trim().StartsWith(prefix, StringComparison.Ordinal)) return new UiaEl(x);
+      return null;
+    });
+  }
+  // The text of an element: its name, else the names of the text elements
+  // inside it.
+  public string TextOf() {
+    return Mta(() => {
+      var n = Str(e, PName).Trim();
+      if (n != "") return n;
+      var parts = new List<string>();
+      foreach (var x in All(e, Descendants))
+        if (Int(x, PControlType) == Text) parts.Add(Str(x, PName));
+      return string.Join("", parts.ToArray()).Trim();
+    });
+  }
+  // The raw view of the subtree: control type, class, id, name and
+  // accelerator key, one element per line.
+  public string[] Dump(int maxLines) {
+    return Mta(() => {
+      var lines = new List<string>();
+      var stack = new Stack<KeyValuePair<IUIAutomationElement, int>>();
+      stack.Push(new KeyValuePair<IUIAutomationElement, int>(e, 0));
+      while (stack.Count > 0 && lines.Count < maxLines) {
+        var item = stack.Pop();
+        var x = item.Key;
+        try {
+          lines.Add(new string(' ', 2 * item.Value) + TypeName(Int(x, PControlType)) + " class=" + Str(x, PClassName) +
+            " id=" + Str(x, PAutomationId) + " name=" + Str(x, PName) + " accel=" + Str(x, PAccel));
+          if (item.Value >= 40) continue;
+          var kids = All(x, Children);
+          kids.Reverse();
+          foreach (var k in kids) stack.Push(new KeyValuePair<IUIAutomationElement, int>(k, item.Value + 1));
+        } catch (Exception ex) {
+          lines.Add(new string(' ', 2 * item.Value) + "(error: " + ex.Message + ")");
+        }
+      }
+      return lines.ToArray();
+    });
+  }
+}
+'@
 Add-Type -TypeDefinition @'
 using System;
 using System.Text;
@@ -358,9 +516,6 @@ public static class R043 {
 }
 '@
 
-$UIA = [System.Windows.Automation.AutomationElement]
-$CT = [System.Windows.Automation.ControlType]
-$Scope = [System.Windows.Automation.TreeScope]
 $script:Started = @()
 $Minus = [string][char]0x2212
 $DataFolder = Join-Path $env:LOCALAPPDATA 'dev.livien.counter\WebView2'
@@ -489,50 +644,27 @@ function ListenPort($erlPid) {
   if ($c) { return [int]$c.LocalPort } else { return 0 }
 }
 
-function Uia($cond, $root, $seconds) {
+# Waits up to $seconds for the script block to return an element.
+function WaitUia([scriptblock]$find, $seconds) {
   $deadline = (Get-Date).AddSeconds($seconds)
   while ((Get-Date) -lt $deadline) {
-    $e = $root.FindFirst($Scope::Descendants, $cond)
+    $e = & $find
     if ($e) { return $e }
     Start-Sleep -Milliseconds 500
   }
   return $null
 }
-function ById($root, $id, $seconds) {
-  Uia (New-Object System.Windows.Automation.PropertyCondition($UIA::AutomationIdProperty, $id)) $root $seconds
+# The count label. Its HTML is <span id="count">, a generic element that
+# Chromium may leave out of the platform tree, keeping only its text. So it
+# is looked up by AutomationId first, then as the Text element whose name
+# starts with "Count: ".
+function CountEl($win) {
+  $e = $win.FindById('count')
+  if (-not $e) { $e = $win.FindByTypeAndPrefix([UiaEl]::Text, 'Count: ') }
+  return $e
 }
-# The text of an element: its Name, else its TextPattern, else the names of
-# the text elements inside it (a paragraph's name is not its content).
-function TextOf($e) {
-  $n = $e.Current.Name
-  if ($n -and $n.Trim()) { return $n.Trim() }
-  try {
-    $tp = $e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
-    $t = $tp.DocumentRange.GetText(-1)
-    if ($t -and $t.Trim()) { return $t.Trim() }
-  } catch {}
-  $parts = foreach ($c in $e.FindAll($Scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
-    if ($c.Current.ControlType -eq $CT::Text -and $c.Current.Name) { $c.Current.Name }
-  }
-  return (($parts -join '').Trim())
-}
-function DumpUia($root, $path, $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker) {
-  $lines = New-Object System.Collections.Generic.List[string]
-  $stack = New-Object System.Collections.Stack
-  $stack.Push(@($root, 0))
-  while ($stack.Count -gt 0 -and $lines.Count -lt 3000) {
-    $item = $stack.Pop(); $e = $item[0]; $depth = $item[1]
-    try {
-      $c = $e.Current
-      $lines.Add(('  ' * $depth) + $c.ControlType.ProgrammaticName + ' id=' + $c.AutomationId + ' name=' + $c.Name + ' accel=' + $c.AcceleratorKey)
-    } catch { continue }
-    if ($depth -ge 40) { continue }
-    $kids = @(); $k = $walker.GetFirstChild($e)
-    while ($k) { $kids += $k; $k = $walker.GetNextSibling($k) }
-    [array]::Reverse($kids)
-    foreach ($k in $kids) { $stack.Push(@($k, $depth + 1)) }
-  }
-  [System.IO.File]::WriteAllLines($path, $lines, (New-Object System.Text.UTF8Encoding($false)))
+function DumpUia($root, $path) {
+  [System.IO.File]::WriteAllLines($path, $root.Dump(3000), (New-Object System.Text.UTF8Encoding($false)))
 }
 
 try {
@@ -597,30 +729,29 @@ try {
   Pass "screenshot (${w}x${h})"
 
   # UI Automation: the window, then the page that WebView2 provides.
-  $win = $UIA::FromHandle($hwnd)
+  $win = [UiaEl]::FromHandle($hwnd)
   $uiaTxt = Join-Path $Out 'R-043-uia.txt'
-  if ($win.Current.ControlType -ne $CT::Window -or $win.Current.Name -ne 'Counter') {
+  if (-not $win) { Fail 'UI Automation window (ElementFromHandle gave no element)' }
+  if ($win.ControlType -ne [UiaEl]::Window -or $win.Name -ne 'Counter') {
     DumpUia $win $uiaTxt
-    Fail "UI Automation window ($($win.Current.ControlType.ProgrammaticName), name '$($win.Current.Name)')"
+    Fail "UI Automation window ($($win.ControlTypeName), name '$($win.Name)')"
   }
   Pass 'UI Automation window (ControlType.Window, Name Counter)'
-  $inc = ById $win 'inc' 60
-  $dec = ById $win 'dec' 10
-  $count = ById $win 'count' 10
+  $inc = WaitUia { $win.FindById('inc') } 60
+  $dec = WaitUia { $win.FindById('dec') } 10
+  $count = WaitUia { CountEl $win } 10
+  # The raw view, in every case, so a failure says whether the page's tree
+  # is missing or only named differently.
   DumpUia $win $uiaTxt
   if (-not $inc -or -not $dec -or -not $count) {
-    # The raw view also shows elements the control view hides, so a failure
-    # says whether the page's tree is missing or only filtered.
-    $raw = Join-Path $Out 'R-043-uia-raw.txt'
-    DumpUia $win $raw ([System.Windows.Automation.TreeWalker]::RawViewWalker)
-    Get-Content $raw | Select-Object -First 60 | ForEach-Object { Write-Output "  uia: $_" }
-    Fail 'UI Automation content (no inc, dec or count; see R-043-uia.txt and R-043-uia-raw.txt)'
+    Get-Content $uiaTxt | Select-Object -First 60 | ForEach-Object { Write-Output "  uia: $_" }
+    Fail "UI Automation content (inc $([bool]$inc), dec $([bool]$dec), count $([bool]$count); see R-043-uia.txt)"
   }
-  if ($inc.Current.ControlType -ne $CT::Button -or $inc.Current.Name.Trim() -ne '+') { Fail "UI Automation inc ($($inc.Current.ControlType.ProgrammaticName), name '$($inc.Current.Name)')" }
-  if ($dec.Current.ControlType -ne $CT::Button -or $dec.Current.Name.Trim() -ne $Minus) { Fail "UI Automation dec ($($dec.Current.ControlType.ProgrammaticName), name '$($dec.Current.Name)')" }
-  $text = TextOf $count
+  if ($inc.ControlType -ne [UiaEl]::Button -or $inc.Name.Trim() -ne '+') { Fail "UI Automation inc ($($inc.ControlTypeName), name '$($inc.Name)')" }
+  if ($dec.ControlType -ne [UiaEl]::Button -or $dec.Name.Trim() -ne $Minus) { Fail "UI Automation dec ($($dec.ControlTypeName), name '$($dec.Name)')" }
+  $text = $count.TextOf()
   if ($text -ne 'Count: 0') { Fail "UI Automation count (reads '$text')" }
-  $accel = $inc.Current.AcceleratorKey
+  $accel = $inc.AcceleratorKey
   if ($accel -notmatch '(?i)alt' -or $accel -notmatch '(?i)up') { Fail "UI Automation AcceleratorKey of inc ('$accel')" }
   Pass "UI Automation content (buttons + and U+2212, Count: 0, inc AcceleratorKey '$accel')"
 
@@ -652,8 +783,10 @@ try {
     if (-not (WaitLog $log 'HANDLE EVENT "inc"' 10 ($incBefore + 1))) { Fail 'keyboard without a pointer (Alt+Up gave no HANDLE EVENT "inc" within 10 s)' $log }
     [R043]::AltArrow($false)
     if (-not (WaitLog $log 'HANDLE EVENT "dec"' 10 ($decBefore + 1))) { Fail 'keyboard without a pointer (Alt+Down gave no HANDLE EVENT "dec" within 10 s)' $log }
-    Start-Sleep -Seconds 1
-    $text = TextOf $count
+    # Looked up again: LiveView patches the label's text node, so the
+    # element found before may be gone.
+    $again = WaitUia { $e = CountEl $win; if ($e -and $e.TextOf() -eq 'Count: 0') { $e } } 5
+    $text = if ($again) { $again.TextOf() } else { $c = CountEl $win; if ($c) { $c.TextOf() } else { '(no count element)' } }
     if ($text -ne 'Count: 0') { Fail "keyboard without a pointer (count reads '$text' after Alt+Up and Alt+Down)" }
     Pass 'keyboard without a pointer (Alt+Up and Alt+Down reached the page; Count: 0 again)'
   } else {
