@@ -79,17 +79,17 @@ mix deps.get
 # service, which is never in front, so Windows refuses to make its windows
 # the foreground window: the frame is only active inside its own thread
 # (wxTopLevelWindow:isActive/1 is true) and WebView2 never gets the system
-# keyboard focus, so document.hasFocus() stays false. The W6 test in
+# keyboard focus, so document.hasFocus() stays false. The :page_focus test in
 # wx_backend_test.exs asks the page itself, so it needs the same start
-# condition a user gives. This step sets that condition once for the
+# condition a user gives. The unlock step tries to set that condition for the
 # session: a synthetic Shift press makes this process eligible to change
 # the foreground, and then it sets the foreground lock timeout to 0, the
 # documented setting under which SetForegroundWindow from any process
-# succeeds. It changes nothing in the app or the tests, and the app still
-# has to put the focus into the page itself. The lock alone was not enough
-# (R-041, fourth validation round), so during the wx tests the watcher below
-# also brings each new test window to the front once, as a user's launch
-# does; it never sends a key or a click to the window.
+# succeeds. During that test the watcher also brings each new test window to
+# the front once, as a user's launch does; it never sends a key or a click
+# to the window. Four CI runs showed that this is still not enough on this
+# runner, so the :page_focus test is information only here and its Windows
+# claim belongs to R-043 (docs/adr/R-041.md, fifth validation round).
 cat >"$OUT/R-064-foreground.ps1" <<'PS1'
 param([string]$Mode = 'unlock', [string]$Log = '')
 $ErrorActionPreference = 'Stop'
@@ -200,29 +200,46 @@ if (-not $ok) { exit 1 }
 PS1
 fg_ps1="$(cygpath -w "$PWD/$OUT/R-064-foreground.ps1" 2>/dev/null || echo "$PWD/$OUT/R-064-foreground.ps1")"
 fg_log="$(cygpath -w "$PWD/$OUT/R-064-windows-foreground.log" 2>/dev/null || echo "$PWD/$OUT/R-064-windows-foreground.log")"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$fg_ps1" -Mode unlock || {
-  echo "R-064: could not lift the foreground lock, so no window of this run can take the keyboard focus" >&2
-  exit 1
-}
-
+# The gate: every wx test except the :page_focus one (docs/adr/R-041.md,
+# fifth validation round). That test needs the test window to be the system
+# foreground window, which this runner does not grant to erl.exe (four CI
+# runs failed it with the lock lifted and the window brought to the front).
+# It is run below for information only; the Windows claim that the page gets
+# the keyboard focus belongs to R-043 (the Windows run item).
 echo "R-064: wx tests"
-: >"$OUT/R-064-windows-foreground.log"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$fg_ps1" -Mode watch -Log "$fg_log" \
-  </dev/null >/dev/null 2>&1 &
-fg_watch=$!
 set +e
-mix test --only wx --trace 2>&1 | tee "$OUT/R-064-windows-wx.log"
+mix test --only wx --exclude page_focus --trace 2>&1 | tee "$OUT/R-064-windows-wx.log"
 status=${PIPESTATUS[0]}
 set -e
-kill "$fg_watch" 2>/dev/null || true
-echo "R-064: foreground windows during the wx tests (ci/output/R-064-windows-foreground.log):"
-cut -d' ' -f2- "$OUT/R-064-windows-foreground.log" | sort | uniq -c | head -n 40 || true
 [ "$status" -eq 0 ] || {
   show_failures "$OUT/R-064-windows-wx.log"
   echo "R-064: mix test --only wx exited $status" >&2
   exit 1
 }
-check "$OUT/R-064-windows-wx.log" 10 "R-064 W1" "R-064 W2" "R-064 W3"
+check "$OUT/R-064-windows-wx.log" 10 "R-064 W1" "R-064 W2" "R-064 W3" "W3 and W6"
+
+# Information only, never the exit status: the :page_focus test on Windows,
+# with the foreground lock lifted and the watcher bringing the test window to
+# the front, and a log of the foreground window, for the person who owns
+# R-043.
+echo "R-064: (information only) the :page_focus test on Windows"
+if powershell -NoProfile -ExecutionPolicy Bypass -File "$fg_ps1" -Mode unlock; then
+  : >"$OUT/R-064-windows-foreground.log"
+  powershell -NoProfile -ExecutionPolicy Bypass -File "$fg_ps1" -Mode watch -Log "$fg_log" \
+    </dev/null >/dev/null 2>&1 &
+  fg_watch=$!
+  set +e
+  mix test --only page_focus --trace >"$OUT/R-064-windows-page-focus.log" 2>&1
+  page_status=$?
+  set -e
+  kill "$fg_watch" 2>/dev/null || true
+  grep -E '[0-9]+ tests?, [0-9]+ failures?' "$OUT/R-064-windows-page-focus.log" | tail -n 1 || true
+  echo "R-064: (information only) the :page_focus test exited $page_status on Windows;" \
+    "this does not affect R-064. Foreground windows during it:"
+  cut -d' ' -f2- "$OUT/R-064-windows-foreground.log" | sort | uniq -c | head -n 40 || true
+else
+  echo "R-064: (information only) could not lift the foreground lock; the :page_focus test was not run"
+fi
 
 echo "R-064: end-to-end key press"
 # Brings the window titled "R-064 hotkeys" to the front and presses Ctrl+O.

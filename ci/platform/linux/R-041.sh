@@ -3,6 +3,8 @@
 # R-041 (docs/adr/R-041.md, D11): the unchanged examples/counter in a Linux
 # desktop window with `mix ui.run linux`.
 #
+# 0. `mix test --only page_focus` in the root: a new window's page reports
+#    document.hasFocus() without a key or pointer action (2.1.1, 2.4.3).
 # 1. `mix test --only desktop` in examples/counter: the in-process smoke test
 #    (window title and minimum size, connected LiveView mount, same HTML
 #    through the guard, close event ends the wait, token never logged).
@@ -226,6 +228,22 @@ port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
 install_missing
 
+# -- 0. the page in a new window has the keyboard focus (root :page_focus) ----------
+# The gate for this claim on Linux (docs/adr/R-041.md, fifth validation
+# round); Windows runs it for information only until R-043.
+mix deps.get
+echo "R-041: root :page_focus test"
+set +e
+MIX_ENV=test with_display mix test --only page_focus --trace 2>&1 | tee "$OUT/R-041-page-focus.log"
+status=${PIPESTATUS[0]}
+set -e
+[ "$status" -eq 0 ] || {
+  show_failures "$OUT/R-041-page-focus.log"
+  fail "mix test --only page_focus exited $status"
+}
+check "$OUT/R-041-page-focus.log" 1 "R-041: the page reports document.hasFocus()" ||
+  fail "the :page_focus test did not run cleanly"
+
 cd "$APP"
 mix deps.get
 
@@ -292,6 +310,14 @@ echo "R-041: keyboard focus is in Counter"
 
 # The keys go to the focused window through XTEST; events sent to a window
 # with XSendEvent (xdotool key --window) are ignored by WebKitGTK.
+# The X input focus (checked above) is in the window at once, but on wxGTK
+# the page gets the toolkit focus only from WxBackend's focus step, 200 ms
+# after the load (`:wxWindow.navigate/1`, docs/adr/R-041.md, validation note
+# on keyboard focus). A key sent before that is lost, as it would be for a
+# user who types before the page has loaded (R-041 fifth validation round:
+# the key came about 0.3 s after the load and was lost). So the keys are sent
+# 2 s after the focus check, once; each must lead to its event within 10 s.
+sleep 2
 x_key alt+Up
 wait_for_log 'HANDLE EVENT "inc"' 10 || fail 'Alt+Up did not lead to HANDLE EVENT "inc"' "$RUN_LOG"
 echo 'R-041: Alt+Up -> HANDLE EVENT "inc"'

@@ -88,6 +88,16 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
   defp style(frame), do: wx(:wxWindow, :getWindowStyleFlag, [frame])
   defp has?(style, flag), do: Bitwise.band(style, Map.fetch!(WxBackend.style_flags(), flag)) != 0
 
+  defp same?(a, b), do: elem(a, 1) == elem(b, 1)
+
+  defp inside?(window, ancestor) do
+    cond do
+      wx(:wx, :is_null, [window]) -> false
+      same?(window, ancestor) -> true
+      true -> inside?(wx(:wxWindow, :getParent, [window]), ancestor)
+    end
+  end
+
   # Whether the page in `webview` reports document.hasFocus(): keys reach it.
   defp page_focused?(webview) do
     wx(:wxWebView, :runScript, [webview, "String(document.hasFocus())"]) == {true, ~c"true"}
@@ -130,10 +140,35 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
     # desktop cookie and sent it on the WebSocket upgrade.
     assert_receive {:desktop_live_mounted, true}, 20_000
 
-    # The page itself must report the focus. wx's own record (findFocus/0)
-    # is not enough: in R-041 validation it named the WebView while WebKitGTK
-    # never got the toolkit focus, and the page saw no key until Tab was
-    # pressed (docs/adr/R-041.md, validation note on keyboard focus).
+    # wx's own record of the focus. Necessary but not sufficient: the page
+    # itself is asked in the :page_focus test below.
+    assert wait_until(fn ->
+             focus = wx(:wxWindow, :findFocus, [])
+             inside?(focus, webview)
+           end),
+           "the WebView or one of its children must have keyboard focus"
+
+    refute to_string(wx(:wxTopLevelWindow, :getTitle, [frame])) =~ "desktop-live-ok"
+  end
+
+  # R-041: the page itself must report the focus. wx's own record
+  # (findFocus/0, W6 above) is not enough: in R-041 validation it named the
+  # WebView while WebKitGTK never got the toolkit focus, and the page saw no
+  # key until Tab was pressed (docs/adr/R-041.md, validation note on keyboard
+  # focus).
+  #
+  # Tagged :page_focus because the result depends on the window being the
+  # system foreground window, which a CI runner may not grant: on the Windows
+  # runner erl.exe is never allowed into the foreground (docs/adr/R-041.md,
+  # fifth validation round). `mix test --only wx` runs it; Linux gates on it
+  # (ci/platform/linux/R-041.sh and R-064.sh), and the Windows claim belongs
+  # to R-043.
+  @tag :page_focus
+  test "R-041: the page reports document.hasFocus() without a key or pointer action (2.1.1, 2.4.3)",
+       ctx do
+    {_window, handle, frame, webview} = open!(ctx)
+    assert_receive {:desktop_live_mounted, true}, 20_000
+
     # Up to 15 s: WxBackend keeps moving the focus into the page for about
     # 10 s after the load while the page has none (docs/adr/R-041.md).
     focused? = wait_until(fn -> page_focused?(webview) end, 150)
@@ -142,7 +177,8 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
            "document.hasFocus() must be true in the WebView without any key or pointer action " <>
              "(frame active in its thread: #{inspect(wx(:wxTopLevelWindow, :isActive, [frame]))})"
 
-    refute to_string(wx(:wxTopLevelWindow, :getTitle, [frame])) =~ "desktop-live-ok"
+    # WxBackend.page_focused?/1 asks the same page from the frame's process.
+    assert WxBackend.page_focused?(handle) == true
   end
 
   # R-041: a newly opened window is the active top-level window once its page
@@ -164,8 +200,9 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
     {_window, handle, _frame, webview} = open!(ctx)
     assert_receive {:desktop_live_mounted, true}, 20_000
 
+    # Whatever the page reports, page_focused?/1 gives the same answer. That
+    # the answer is `true` is the :page_focus test above.
     assert wait_until(fn -> WxBackend.page_focused?(handle) == page_focused?(webview) end)
-    assert wait_until(fn -> WxBackend.page_focused?(handle) == true end, 150)
   end
 
   test "W4: a close_window event notifies the owner and the backend exits :normal (2.1.2)", ctx do
