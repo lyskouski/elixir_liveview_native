@@ -39,7 +39,23 @@ defmodule LiveViewNative.MixProject do
       deps: deps(),
       package: package(),
       elixirc_paths: elixirc_paths(Mix.env()),
-      docs: docs()
+      docs: docs(),
+      dialyzer: dialyzer()
+    ]
+  end
+
+  # PLTs live in priv/plts so CI can cache them between runs. :mix is for
+  # the Mix tasks in lib/mix, :wx for the desktop window backend
+  # (docs/adr/R-039.md, D6), :ex_unit for LiveViewNativeTest, :iex for
+  # LiveViewNative.UI.Build. Run it with MIX_ENV=test: lib/live_view_native/test
+  # calls Floki, a test-only dependency.
+  defp dialyzer do
+    [
+      plt_local_path: "priv/plts",
+      plt_core_path: "priv/plts",
+      plt_add_apps: [:mix, :ex_unit, :iex, :wx],
+      ignore_warnings: ".dialyzer_ignore.exs",
+      list_unused_filters: true
     ]
   end
 
@@ -85,6 +101,8 @@ defmodule LiveViewNative.MixProject do
       {:plug_cowboy, "~> 2.5"},
       {:ex_doc, "~> 0.24", only: :dev, runtime: false},
       {:makeup_eex, ">= 0.1.1", only: :dev, runtime: false},
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
+      {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:sourceror, "~> 1.5"},
       {:text_diff, "~> 0.1"},
       {:live_view_native_test_endpoint, github: "liveview-native/live_view_native_test_endpoint", branch: "main", only: :test}
