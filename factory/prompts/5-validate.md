@@ -34,6 +34,6 @@ Write the verdict file. The first line is exactly `PASS`, `FAIL` or `BLOCKED`:
 
 - `PASS`: every criterion is met, and the suite and the analysers are green now. A criterion for another platform counts as met when a script in `ci/platform/` proves it, because nothing is merged before that script has passed.
 - `FAIL`: something is still wrong that another round of this stage can fix.
-- `BLOCKED`: everything else is done, but one check is possible neither on this machine nor in GitHub Actions. The second line says in one sentence what a person must do, with the exact command if there is one. Never use it because a command was refused or because a platform script is missing.
+- `BLOCKED`: the rare case that the work itself cannot go on without the owner, such as a missing system package or a decision that cannot be undone. The second line says in one sentence what the owner must do, with the exact command if there is one. Never use it because a command was refused, because a platform script is missing, because an account or a secret is missing, or because a check is possible only on a real device: then use the closest automated proof, as the common rules say, and list what was not proved.
 
 Below that, list each finding and how you fixed it, or why it is still open. Say for each platform check and each analyser where it ran or will run.
