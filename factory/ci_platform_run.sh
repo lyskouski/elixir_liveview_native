@@ -8,7 +8,7 @@ set -uo pipefail
 platform="${1:?platform missing}"
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 mkdir -p ci/output
-failed=0 count=0
+failed=0 count=0 failures=""
 
 # Keeps what the device showed and logged. Problems here never fail a check.
 device_report() {
@@ -69,9 +69,11 @@ for script in "ci/smoke/$platform.sh" ci/platform/"$platform"/*.sh; do
   if [[ "$script" == ci/smoke/* && "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then continue; fi
   count=$((count + 1))
   echo "=== $script"
-  if run_check "$script"; then echo "=== ok: $script"; else echo "=== FAILED: $script"; failed=1; fi
+  if run_check "$script"; then echo "=== ok: $script"; else echo "=== FAILED: $script"; failed=1; failures+=" $script"; fi
   name="${script#ci/}"; name="${name%.sh}"
   device_report "${name//\//-}" || true
 done
 if [[ $count == 0 ]]; then echo "No checks for $platform"; exit 1; fi
+# The last script may have passed, so say at the end which one did not.
+if [[ $failed == 1 ]]; then echo; echo "Failed:$failures. Search this log for \"=== FAILED\"."; fi
 exit $failed

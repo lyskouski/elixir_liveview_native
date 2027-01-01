@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # AI factory: one call to `tick` = one stage = at most one Claude Code request.
-# Usage: bash factory/run.sh doctor|tick|status|pause|resume
+# Usage: bash factory/run.sh doctor|tick|status|pause|resume|hint "text"
 set -euo pipefail
 unset GH_TOKEN GITHUB_TOKEN   # never inherit a token; gh gets its own below
 
@@ -339,6 +339,7 @@ stage_5() {  # review in a fresh context, fix, re-test
   on_branch
   g merge -q --no-edit "origin/$BASE" || { g merge --abort; halt "PR #$(get PR) conflicts with $BASE"; return; }
   cp "$STATE/ticket.md" "$OUT/ticket.md"; cp "$STATE/findings" "$OUT/findings.txt" 2>/dev/null || : > "$OUT/findings.txt"
+  if [[ -s "$STATE/hint" ]]; then { echo; echo "## Hints from the owner. Check them first"; cat "$STATE/hint"; } >> "$OUT/findings.txt"; fi
   run_tests || say "tests are red before the review"
   g diff "origin/$BASE...HEAD" > "$OUT/diff.patch"
   local TOOLS verdict; machine_report > "$OUT/machine.md"; device_tools
@@ -471,9 +472,15 @@ sort_ci() {
   done < <(jq -r '.[]|select(.conclusion|IN("skipped","neutral")|not)|[.databaseId,.workflowName,(if .conclusion=="" then "none" else .conclusion end)]|@tsv' <<<"$RUNS")
 }
 platform_checks() { g ls-tree -r --name-only "origin/$(get BRANCH)" -- ci/platform | grep -E '^ci/platform/(linux|windows|macos|android|ios)/[^/]+\.sh$' || true; }
-job_log() {  # without the tests that were left out, which would fill the whole excerpt
+# The end of each platform script that failed, or else the end of the whole job.
+# Without the tests that were left out, which would fill the whole excerpt.
+job_log() {
   github run view -R "$REPO" --job "$1" --log | cut -f3- | sed -E 's/^[^ ]*T[0-9:.]+Z //' | tr -d '\r' |
-    awk '/\(excluded\)/ {held=0; next} held {print line} {line=$0; held=1} END {if (held) print line}' | cat -s | tail -n 200
+    awk '/\(excluded\)/ {held=0; next} held {print line} {line=$0; held=1} END {if (held) print line}' | cat -s |
+    awk '{all[NR]=$0}
+      /^=== ci\// {start=NR}
+      /^=== FAILED: / {found=1; from=(NR-180>start ? NR-180 : start); for (i=from; i<=NR; i++) print all[i]; print ""}
+      END {if (!found) for (i=(NR>200 ? NR-199 : 1); i<=NR; i++) print all[i]}'
 }
 ci_round() {  # counts the rounds of CI, halts after too many
   local n=$(( $(get CI_FIXES 0) + 1 )); put CI_FIXES "$n"; ROUND="$n/$MAX_CI_FIXES"
@@ -526,7 +533,7 @@ stage_7() {  # merge gate, spends no Claude request
   fi
   say "merged PR #$pr"; next_cycle
 }
-next_cycle() { rm -f "$STATE"/{ID,ISSUE,PR,BRANCH,KICKED,CI_FIXES,ticket.md,findings}; drop_wip; put STAGE 2; }
+next_cycle() { rm -f "$STATE"/{ID,ISSUE,PR,BRANCH,KICKED,CI_FIXES,ticket.md,findings,hint}; drop_wip; put STAGE 2; }
 
 # --- commands ---------------------------------------------------------------
 tick() {
@@ -590,6 +597,8 @@ case "${1:-}" in
   doctor) doctor ;;
   status) status ;;
   pause) halt "paused by hand" ;;
+  hint)
+    if [[ -n "${2:-}" ]]; then echo "- $2" >> "$STATE/hint"; say "hint saved for the next validation of $(get ID 'the current ticket')"; else cat "$STATE/hint" 2>/dev/null || echo "no hints"; fi ;;
   resume) rm -f "$STATE/HALT" "$STATE/KICKED" "$STATE/WAIT_UNTIL" "$STATE/CI_FIXES"; put ATTEMPTS 0; say "resumed" ;;
-  *) echo "usage: run.sh doctor|tick|status|pause|resume"; exit 2 ;;
+  *) echo "usage: run.sh doctor|tick|status|pause|resume|hint \"text\""; exit 2 ;;
 esac; exit

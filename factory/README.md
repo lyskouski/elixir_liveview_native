@@ -35,6 +35,7 @@ Stages 2 to 6 then repeat for the next item, until the roadmap is empty.
     bash factory/run.sh status    # stage, ticket, last log lines
     bash factory/run.sh pause     # finish the current stage, then stop
     bash factory/run.sh resume    # continue, also after a halt
+    bash factory/run.sh hint "…"  # advice for the next validation of the current ticket
     bash factory/run.sh tick      # run one stage now
     systemctl --user disable --now elixir-factory.timer
 
