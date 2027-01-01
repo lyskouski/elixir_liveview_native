@@ -98,6 +98,11 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
     end
   end
 
+  # Whether the page in `webview` reports document.hasFocus(): keys reach it.
+  defp page_focused?(webview) do
+    wx(:wxWebView, :runScript, [webview, "String(document.hasFocus())"]) == {true, ~c"true"}
+  end
+
   defp wait_until(fun, tries \\ 50) do
     cond do
       fun.() -> true
@@ -135,6 +140,8 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
     # desktop cookie and sent it on the WebSocket upgrade.
     assert_receive {:desktop_live_mounted, true}, 20_000
 
+    # wx's own record of the focus. Necessary but not sufficient: the page
+    # itself is asked in the :page_focus test below.
     assert wait_until(fn ->
              focus = wx(:wxWindow, :findFocus, [])
              inside?(focus, webview)
@@ -142,6 +149,60 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
            "the WebView or one of its children must have keyboard focus"
 
     refute to_string(wx(:wxTopLevelWindow, :getTitle, [frame])) =~ "desktop-live-ok"
+  end
+
+  # R-041: the page itself must report the focus. wx's own record
+  # (findFocus/0, W6 above) is not enough: in R-041 validation it named the
+  # WebView while WebKitGTK never got the toolkit focus, and the page saw no
+  # key until Tab was pressed (docs/adr/R-041.md, validation note on keyboard
+  # focus).
+  #
+  # Tagged :page_focus because the result depends on the window being the
+  # system foreground window, which a CI runner may not grant: on the Windows
+  # runner erl.exe is never allowed into the foreground (docs/adr/R-041.md,
+  # fifth validation round). `mix test --only wx` runs it; Linux gates on it
+  # (ci/platform/linux/R-041.sh and R-064.sh), and the Windows claim belongs
+  # to R-043.
+  @tag :page_focus
+  test "R-041: the page reports document.hasFocus() without a key or pointer action (2.1.1, 2.4.3)",
+       ctx do
+    {_window, handle, frame, webview} = open!(ctx)
+    assert_receive {:desktop_live_mounted, true}, 20_000
+
+    # Up to 15 s: WxBackend keeps moving the focus into the page for about
+    # 10 s after the load while the page has none (docs/adr/R-041.md).
+    focused? = wait_until(fn -> page_focused?(webview) end, 150)
+
+    assert focused?,
+           "document.hasFocus() must be true in the WebView without any key or pointer action " <>
+             "(frame active in its thread: #{inspect(wx(:wxTopLevelWindow, :isActive, [frame]))})"
+
+    # WxBackend.page_focused?/1 asks the same page from the frame's process.
+    assert WxBackend.page_focused?(handle) == true
+  end
+
+  # R-041: a newly opened window is the active top-level window once its page
+  # has loaded, so a keyboard user can type at once without a pointer action
+  # (2.1.1, 2.4.3). wxGTK marks a frame active on an X FocusIn event. This
+  # does not tell an explicit X input focus apart from PointerRoot focus with
+  # the pointer over the frame; ci/platform/linux/R-041.sh checks the X input
+  # focus itself with `xdotool getwindowfocus`.
+  test "R-041: the frame becomes the active top-level window once the page has loaded (2.1.1, 2.4.3)",
+       ctx do
+    {_window, _handle, frame, _webview} = open!(ctx)
+    assert_receive {:desktop_live_mounted, true}, 20_000
+
+    assert wait_until(fn -> wx(:wxTopLevelWindow, :isActive, [frame]) end),
+           "the frame must hold the system keyboard focus without any pointer action"
+  end
+
+  test "R-041: page_focused?/1 asks the page in the window", ctx do
+    {_window, handle, _frame, webview} = open!(ctx)
+    assert_receive {:desktop_live_mounted, true}, 20_000
+
+    # Whatever the page reports, page_focused?/1 gives the same answer. That
+    # the answer is `true` is the :page_focus test above.
+    assert wait_until(fn -> WxBackend.page_focused?(handle) == page_focused?(webview) end)
   end
 
   test "W4: a close_window event notifies the owner and the backend exits :normal (2.1.2)", ctx do
@@ -153,6 +214,18 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
     assert_receive {:lvn_window, %Window{pid: pid}, :closed}, 5_000
     assert pid == window.pid
     assert_receive {:DOWN, ^ref, :process, _, :normal}, 5_000
+  end
+
+  test "R-041: request_close/1 sends the close box's event, like W4", ctx do
+    {window, handle, _frame, _webview} = open!(ctx)
+    ref = Process.monitor(handle)
+
+    assert WxBackend.request_close(handle) == :ok
+
+    assert_receive {:lvn_window, %Window{pid: pid}, :closed}, 5_000
+    assert pid == window.pid
+    assert_receive {:DOWN, ^ref, :process, _, :normal}, 5_000
+    assert WxBackend.request_close(handle) == {:error, :closed}
   end
 
   test "W5: Window.close/1 destroys the frame and is idempotent", ctx do

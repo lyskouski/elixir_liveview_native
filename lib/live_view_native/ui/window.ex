@@ -271,6 +271,31 @@ defmodule LiveViewNative.UI.Window do
     end
   end
 
+  @doc false
+  # Why a WebView window cannot open on this machine: one line, the first
+  # reason that holds, in the order available?/0 checks them. Used by the
+  # `mix ui.run` error and by the test helpers (docs/adr/R-041.md, D5).
+  @spec unsupported_reason() :: String.t()
+  def unsupported_reason do
+    cond do
+      not display?() ->
+        "no display (DISPLAY and WAYLAND_DISPLAY are unset)"
+
+      not Code.ensure_loaded?(:wx) ->
+        ":wx is not in this OTP build (on Debian and Ubuntu: apt install erlang-wx)"
+
+      not Code.ensure_loaded?(:wxWebView) ->
+        ":wxWebView is not in this OTP build"
+
+      Application.get_env(:live_view_native, :window_available?) == false ->
+        "a WebView window is disabled by config :live_view_native, window_available?: false"
+
+      true ->
+        ":wxWebView has no usable backend, or wx did not start within 5 s " <>
+          "(on Linux install WebKitGTK, and run under dbus-run-session if GTK stalls)"
+    end
+  end
+
   # -- validation ----------------------------------------------------------------
 
   @doc false

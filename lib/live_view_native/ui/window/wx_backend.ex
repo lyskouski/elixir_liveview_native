@@ -58,6 +58,12 @@ defmodule LiveViewNative.UI.Window.WxBackend do
   @webview_backends ["wxWebViewWebKit", "wxWebViewEdge", "wxWebViewIE"]
   @timeout 5_000
   @open_timeout 30_000
+  # How long focus_step/2 waits after a focus move before it asks the page.
+  @focus_check_ms 200
+  # How often, and how many times, focus_step/2 moves the focus into the page
+  # again while the page still reports no focus: about 10 s after the load.
+  @focus_retry_ms 250
+  @focus_retries 40
 
   @doc false
   # The style bits used by the frame, by name, for tests.
@@ -127,6 +133,22 @@ defmodule LiveViewNative.UI.Window.WxBackend do
   # the frame's properties from the test process with :wx.set_env/1.
   @spec info(pid()) :: map() | {:error, term()}
   def info(pid), do: call(pid, :info)
+
+  @doc false
+  # For the desktop tests only (docs/adr/R-041.md, D10): asks the frame to
+  # close with :wxWindow.close/1, which sends the same close event as the
+  # close box and Alt+F4. Apps and examples never call :wx themselves.
+  @spec request_close(pid()) :: :ok | {:error, term()}
+  def request_close(pid), do: call(pid, :request_close)
+
+  @doc false
+  # For the desktop tests only (docs/adr/R-041.md, validation note on
+  # keyboard focus): whether the page in the WebView reports
+  # document.hasFocus(), so keys reach it without a pointer action or Tab.
+  # wx's own focus (findFocus/0) can name the WebView while the toolkit focus
+  # is elsewhere, so the tests ask the page.
+  @spec page_focused?(pid()) :: boolean() | {:error, term()}
+  def page_focused?(pid), do: call(pid, :page_focused?)
 
   @doc false
   # Whether :wxWebView has a usable backend. Starts and destroys a wx
@@ -225,9 +247,28 @@ defmodule LiveViewNative.UI.Window.WxBackend do
         if state.focused do
           loop(state)
         else
+          # Raise first: on a top-level frame it asks the system to activate
+          # the window and give it keyboard focus (on GTK `gtk_window_present`,
+          # which sets the X input focus itself when no window manager runs).
+          # setFocus/1 alone only moves focus inside the frame, so a window
+          # that the system never focused could not take keys without a
+          # pointer action (2.1.1, 2.4.3; docs/adr/R-041.md, Implementation
+          # notes, fallback for assumption 4).
+          #
+          # setFocus/1 marks the WebView focused for wx. Whether the page
+          # then really has the toolkit's keyboard focus depends on the
+          # WebView backend, so the focus is checked in the page itself
+          # (document.hasFocus()) and the next step runs only when the page
+          # still has no focus; see focus_step/2.
+          :wxWindow.raise(state.frame)
           :wxWindow.setFocus(state.webview)
+          Process.send_after(self(), {:lvn_wx_focus, :navigate}, @focus_check_ms)
           loop(%{state | focused: true})
         end
+
+      {:lvn_wx_focus, step} ->
+        focus_step(step, state)
+        loop(state)
 
       {:lvn_wx, from, {:set_title, title}} ->
         :wxFrame.setTitle(state.frame, title)
@@ -241,6 +282,15 @@ defmodule LiveViewNative.UI.Window.WxBackend do
 
       {:lvn_wx, from, :info} ->
         reply(from, %{env: state.env, frame: state.frame, webview: state.webview})
+        loop(state)
+
+      {:lvn_wx, from, :request_close} ->
+        _ = :wxWindow.close(state.frame)
+        reply(from, :ok)
+        loop(state)
+
+      {:lvn_wx, from, :page_focused?} ->
+        reply(from, page_has_focus?(state))
         loop(state)
 
       # Desktop services run here, because wx objects belong to the process
@@ -269,6 +319,62 @@ defmodule LiveViewNative.UI.Window.WxBackend do
       _ ->
         loop(state)
     end
+  end
+
+  defp page_has_focus?(state) do
+    :wxWebView.runScript(state.webview, "String(document.hasFocus())") == {true, ~c"true"}
+  catch
+    _kind, _reason -> false
+  end
+
+  # Keyboard focus in the page once it has loaded, without a pointer action
+  # or Tab (2.1.1, 2.4.3; docs/adr/R-041.md, validation note on keyboard
+  # focus). Each step runs only while the page still reports no focus, so
+  # the outcome, not the platform, decides what runs:
+  #
+  # 1. `:navigate`: on wxGTK the WebKit widget sits inside a container and
+  #    does not get the toolkit focus from setFocus/1. navigate/1 runs the
+  #    same focus move as Tab inside the frame, whose only child is the
+  #    WebView, and that puts the focus in the page. It is not run when
+  #    setFocus/1 already worked, because on a backend where the WebView
+  #    takes the focus itself, a Tab-like move could carry it out again.
+  # 2. `{:refocus, n}`: if navigate/1 did not help either, the focus is moved
+  #    to the frame and back to the WebView, every 250 ms, at most 40 times
+  #    (about 10 s), while the page still has no focus and the frame is the
+  #    active window. A setFocus/1 on a WebView that wx already records as
+  #    focused changes nothing in the toolkit (on Windows `SetFocus` on the
+  #    focused window sends no WM_SETFOCUS), so the move through the frame
+  #    makes the WebView get a real focus-in event again. This covers a
+  #    window that the system activates only after the page has loaded, for
+  #    example while a launcher is still in front (docs/adr/R-041.md, fourth
+  #    validation round). It stops at the first check that finds the page
+  #    focused, so it never moves a focus the page already has, and it
+  #    leaves the focus alone while the frame is not active.
+  defp focus_step(step, state) do
+    unless page_has_focus?(state) do
+      case step do
+        :navigate ->
+          _ = :wxWindow.navigate(state.webview)
+          schedule_refocus(@focus_retries, @focus_check_ms)
+
+        {:refocus, left} ->
+          if :wxTopLevelWindow.isActive(state.frame) do
+            :wxWindow.setFocus(state.frame)
+            :wxWindow.setFocus(state.webview)
+          end
+
+          schedule_refocus(left - 1, @focus_retry_ms)
+      end
+    end
+  catch
+    _kind, _reason -> :ok
+  end
+
+  defp schedule_refocus(left, _after_ms) when left <= 0, do: :ok
+
+  defp schedule_refocus(left, after_ms) do
+    Process.send_after(self(), {:lvn_wx_focus, {:refocus, left}}, after_ms)
+    :ok
   end
 
   defp services_ctx(state), do: %{frame: state.frame, webview: state.webview}

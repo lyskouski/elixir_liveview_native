@@ -9,7 +9,6 @@ defmodule Mix.Tasks.UiTasksTest do
   @fixture Path.expand("../../fixtures/ui_project", __DIR__)
   @six ~w(web linux windows macos android ios)
   @not_yet [
-    {"linux", ["R-041", "R-042"]},
     {"windows", ["R-043"]},
     {"macos", ["R-044"]},
     {"android", ["R-087"]},
@@ -55,11 +54,32 @@ defmodule Mix.Tasks.UiTasksTest do
     # Compiling the fixture prunes the code path to the fixture's own (empty)
     # deps, which would hide this suite's modules from later tests.
     paths = :code.get_path()
+    protocols = loaded_protocols()
 
     try do
       Mix.Project.in_project(:ui_fixture, @fixture, [build_path: build], fn _ -> fun.() end)
     after
       :code.set_path(paths)
+      restore_protocols(protocols)
+    end
+  end
+
+  # Compiling the fixture also consolidates its protocols and loads them into
+  # this VM. They know only the fixture's implementations, so a later test
+  # that inspects, for example, a LiveViewNative.UI.Desktop struct would get
+  # the default Inspect output with the token in it. Every protocol whose
+  # loaded file changed is loaded again from the file it had before.
+  defp loaded_protocols do
+    for {module, file} <- :code.all_loaded(),
+        is_list(file),
+        function_exported?(module, :__protocol__, 1),
+        do: {module, file}
+  end
+
+  defp restore_protocols(protocols) do
+    for {module, file} <- protocols, :code.which(module) != file do
+      :code.purge(module)
+      {:module, ^module} = :code.load_abs(:filename.rootname(file))
     end
   end
 
@@ -94,6 +114,13 @@ defmodule Mix.Tasks.UiTasksTest do
       end
     end
 
+    test "linux names R-042, not R-041 (R-041)" do
+      message = raise_message("ui.package", ["linux"])
+      assert message =~ "linux packaging is not available yet"
+      assert message =~ "R-042"
+      refute message =~ "R-041"
+    end
+
     test "web outside MIX_ENV=prod says so, and builds nothing" do
       assert raise_message("ui.package", ["web"]) =~ "MIX_ENV=prod"
       assert Application.get_env(:live_view_native, :target) in [nil, :web]
@@ -113,6 +140,48 @@ defmodule Mix.Tasks.UiTasksTest do
         assert message =~ "#{platform} is not available yet"
         for item <- items, do: assert(message =~ item)
       end
+    end
+
+    test "linux on a host that is not Linux raises one line and changes nothing (R-041)" do
+      Application.put_env(:live_view_native, :host_os, {:unix, :darwin})
+      target = Application.fetch_env(:live_view_native, :target)
+
+      message = raise_message("ui.run", ["linux", "--halt"])
+
+      assert message == "mix ui.run linux runs only on Linux; this machine is {:unix, :darwin}"
+      assert Application.fetch_env(:live_view_native, :target) == target
+      assert Process.whereis(LiveViewNative.UI.Desktop) == nil
+    end
+
+    test "the hot reload notice is printed only for desktop targets that would reload (R-041)" do
+      notice = "Hot reload is off for desktop targets"
+
+      for target <- [:linux, :windows, :macos] do
+        assert Mix.Tasks.Ui.Run.hot_reload_notice(target, true) == :ok
+        assert_received {:mix_shell, :info, [^notice]}
+        Mix.Tasks.Ui.Run.hot_reload_notice(target, false)
+        refute_received {:mix_shell, :info, [^notice]}
+      end
+
+      for target <- [:web, :android, :ios] do
+        Mix.Tasks.Ui.Run.hot_reload_notice(target, true)
+        refute_received {:mix_shell, :info, [^notice]}
+      end
+    end
+
+    test "mix help ui.run describes mix ui.run linux (R-041)" do
+      help =
+        ExUnit.CaptureIO.capture_io(fn -> Mix.Task.rerun("help", ["ui.run"]) end)
+        |> String.replace(~r/\e\[[0-9;]*m/, "")
+        |> String.replace(~r/\s+/, " ")
+
+      assert help =~ "mix ui.run linux"
+      assert help =~ "Linux desktop"
+      assert help =~ "exits with status 0 when the window is closed"
+      assert help =~ "--halt"
+      assert help =~ "runs only on Linux"
+      assert help =~ "cannot open a desktop window"
+      refute help =~ "The other platforms are not available yet"
     end
 
     test "extra arguments or an unknown option print the usage" do

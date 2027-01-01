@@ -20,6 +20,34 @@ mix phx.server
 Open http://localhost:4000. Set `PORT` to use another port, for example
 `PORT=4010 mix phx.server`.
 
+## Run it on Linux
+
+The same sources open in a desktop window:
+
+```
+cd examples/counter
+mix deps.get
+mix ui.run linux
+```
+
+One window titled "Counter" opens on the start page. The app is served on
+a random loopback port behind a per-launch token, so port 4000 is not used.
+The task ends when you close the window (or press `Ctrl+C` twice). Hot
+reload is off in the window; run the task again after a change.
+
+It needs a desktop session (X11 or Wayland) and these packages:
+
+* Erlang/OTP with `wx`: on Debian and Ubuntu, `sudo apt install erlang-wx`.
+* WebKitGTK: on Debian and Ubuntu, `sudo apt install libwebkit2gtk-4.1-0`.
+
+When something is missing, `mix ui.run linux` exits with one line that
+names it, for example `cannot open a desktop window: no display (DISPLAY
+and WAYLAND_DISPLAY are unset)`.
+
+The window's title is its accessible name, the page has keyboard focus as
+soon as it has loaded, and the hotkeys below work the same as in the
+browser. The window can be made as narrow as 320 px, and the page reflows.
+
 ## Use it
 
 | Control | Pointer or keyboard | Hotkey |
@@ -44,6 +72,13 @@ send(pid, {:disable_hotkey, :decrement})
 ```
 cd examples/counter
 mix test
+```
+
+The desktop smoke test opens the counter in a real window and is excluded
+by default. On Linux with the packages above, run it with:
+
+```
+xvfb-run -a mix test --only desktop
 ```
 
 The library's own suite also tests `CounterWeb.CounterLive`: the root
