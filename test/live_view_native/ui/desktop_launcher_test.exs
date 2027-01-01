@@ -149,8 +149,11 @@ defmodule LiveViewNative.UI.Desktop.LauncherTest do
     Application.put_env(:live_view_native, :mock_window_backend_pid, self())
   end
 
+  # Windows retries a SYN to a closed loopback port for about 2 s before it
+  # reports the refusal, so the timeout leaves room for that (R-043.sh runs
+  # this file on Windows). The check still needs :econnrefused.
   defp refused?(port) do
-    :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 1_000) ==
+    :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 5_000) ==
       {:error, :econnrefused}
   end
 

@@ -206,16 +206,14 @@ defmodule LiveViewNative.UI.Package.Windows do
   @spec locate_loader(Path.t(), Path.t()) ::
           {:in_release, Path.t()} | {:copy_from, Path.t()} | :missing
   def locate_loader(release_dir, otp_root) do
-    in_release = find_loader(Path.join(release_dir, "**"))
+    in_release = find_loader(release_dir, :deep)
 
     in_otp =
       Enum.find_value(
-        [
-          Path.join([otp_root, "lib", "wx-*", "priv", "**"]),
-          Path.join([otp_root, "bin", "*"]),
-          Path.join([otp_root, "erts-*", "bin", "*"])
-        ],
-        &find_loader/1
+        Enum.map(subdirs(Path.join(otp_root, "lib"), "wx-"), &{Path.join(&1, "priv"), :deep}) ++
+          [{Path.join(otp_root, "bin"), :flat}] ++
+          Enum.map(subdirs(otp_root, "erts-"), &{Path.join(&1, "bin"), :flat}),
+        fn {dir, depth} -> find_loader(dir, depth) end
       )
 
     cond do
@@ -225,11 +223,35 @@ defmodule LiveViewNative.UI.Package.Windows do
     end
   end
 
-  defp find_loader(pattern) do
-    pattern
-    |> Path.wildcard(match_dot: true)
-    |> Enum.sort()
-    |> Enum.find(&(String.downcase(Path.basename(&1)) == @loader and File.regular?(&1)))
+  # The folders are listed with File.ls/1, never with Path.wildcard/2: on
+  # Windows the paths hold backslashes (for example from System.tmp_dir!/0
+  # or %TEMP%), which a wildcard pattern reads as escape characters.
+  defp find_loader(dir, depth) do
+    entries = dir |> list() |> Enum.map(&Path.join(dir, &1))
+
+    found =
+      Enum.find(entries, &(String.downcase(Path.basename(&1)) == @loader and File.regular?(&1)))
+
+    cond do
+      found -> found
+      depth == :deep -> Enum.find_value(entries, &(File.dir?(&1) && find_loader(&1, :deep)))
+      true -> nil
+    end
+  end
+
+  defp subdirs(dir, prefix) do
+    for name <- list(dir),
+        String.starts_with?(name, prefix),
+        path = Path.join(dir, name),
+        File.dir?(path),
+        do: path
+  end
+
+  defp list(dir) do
+    case File.ls(dir) do
+      {:ok, names} -> Enum.sort(names)
+      {:error, _} -> []
+    end
   end
 
   @doc """

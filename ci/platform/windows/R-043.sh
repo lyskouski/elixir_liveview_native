@@ -7,7 +7,7 @@
 #
 # Steps (each gate prints "R-043: PASS <name>", "R-043: FAIL <name>" or, for
 # the keyboard step only, "R-043: NOT PROVED <name>"):
-#   1. root unit tests of R-043 (no failure, no skip, at least 108 run);
+#   1. root unit tests of R-043 (no failure, no skip, at least 109 run);
 #   2. `mix test --only ui_task:windows` in examples/counter (1 test);
 #   3. `MIX_ENV=prod mix ui.package windows`: exit 0 and the zip path as the
 #      last line;
@@ -156,9 +156,9 @@ set -e
   show_failures "$OUT/R-043-unit.log"
   fail "unit tests (mix test exited $status)"
 }
-# 4 doctests and 114 tests, of which the 10 :wx window tests are excluded,
-# when this script was written: 108 must run.
-ALLOW_EXCLUDED=1 check "$OUT/R-043-unit.log" 108 \
+# 4 doctests and 115 tests, of which the 10 :wx window tests are excluded,
+# when this script was written: 109 must run.
+ALLOW_EXCLUDED=1 check "$OUT/R-043-unit.log" 109 \
   "R-043 mode: :package returns exactly the eight Windows steps in order" \
   "R-043 mode: :run returns the Linux desktop run steps with :windows in place of :linux" \
   "no error message names R-042 or R-043 any more, and macOS still names R-044" \
@@ -170,6 +170,7 @@ ALLOW_EXCLUDED=1 check "$OUT/R-043-unit.log" 108 \
   "R-043 raises ArgumentError for a bad app name or an id with cmd characters" \
   "R-043 maps the Windows inputs to x86_64 or aarch64" \
   "R-043 writes every entry under top/ and extracts to the same contents" \
+  "R-043 paths with backslashes, as Windows gives them, are searched literally" \
   "R-043 :windows returns wxWebViewEdge when WebView2 is available" \
   "R-043 :windows never returns or asks for wxWebViewIE" \
   "R-043 :linux keeps the order of R-039: the wx default, then WebKit, Edge, IE" \

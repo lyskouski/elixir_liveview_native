@@ -10,6 +10,8 @@ Source: [docs/adr/R-043.md](adr/R-043.md), the script `ci/platform/windows/R-043
 
 This page was written in the implementation stage on a Linux machine, before the first Windows run of this pull request. So it lists what the script checks, not the result of a particular run. The job log of the pull request is the record of that result. If a later run changes a line below, that item updates this page.
 
+The first Windows run (commit 83c1fa1) stopped at the first gate, the root unit tests. So nothing under "Checked on the Windows runner" was shown by that run. The causes that were found were fixed in validation (see the implementation flow). Until a run passes, every line in that section is still unproved on Windows.
+
 ### Proved on any system (root `mix test`)
 
 - `Build.plan/3` for `:windows`: the eight package steps in order, and the run steps (the Linux run steps with `:windows` in place of `:linux`).

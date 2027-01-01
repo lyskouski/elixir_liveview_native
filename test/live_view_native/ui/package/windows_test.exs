@@ -149,6 +149,25 @@ defmodule LiveViewNative.UI.Package.WindowsTest do
       assert Windows.locate_loader(release, otp) == {:in_release, in_release}
     end
 
+    test "R-043 paths with backslashes, as Windows gives them, are searched literally" do
+      # On Windows System.tmp_dir!/0 and %TEMP% hold backslashes. A wildcard
+      # pattern would read them as escapes and find nothing. A backslash is
+      # a plain name character on Unix, so this fails there too if the
+      # search goes through Path.wildcard/2 again.
+      root = Path.join(tmp_dir(), "a\\b [c]")
+      release = Path.join(root, "rel")
+      otp = Path.join(root, "otp")
+      File.mkdir_p!(release)
+
+      from_otp = touch(Path.join([otp, "lib", "wx-2.4", "priv", "WebView2Loader.dll"]))
+      assert Windows.locate_loader(release, otp) == {:copy_from, from_otp}
+
+      in_release =
+        touch(Path.join([release, "lib", "wx-2.4", "priv", "x64", "WebView2Loader.dll"]))
+
+      assert Windows.locate_loader(release, otp) == {:in_release, in_release}
+    end
+
     test "the OTP bin and erts bin folders are searched too" do
       root = tmp_dir()
       release = Path.join(root, "rel")
