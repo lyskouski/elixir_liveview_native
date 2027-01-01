@@ -57,9 +57,10 @@ defmodule Mix.Tasks.Ui.Package do
   The window is the same as with `mix ui.run linux`: titled with the
   manifest `name`, served on a random loopback port behind a per-launch
   token. It exits with status 0 when the window closes. Each failure prints
-  the same single line as `mix ui.run linux` to stderr and exits with status
-  1. `bin/<app> start` is in the tarball too, but it is not the desktop
-  entry point: it would start the endpoint before the desktop runtime.
+  the same single line as `mix ui.run linux` to stderr and exits with
+  status 1. `bin/<app> start` is in the tarball too, but it is not the
+  desktop entry point: it would start the endpoint before the desktop
+  runtime.
 
   The package does not evaluate `config/runtime.exs`. A missing endpoint
   `secret_key_base` and LiveView `signing_salt` are generated for each
