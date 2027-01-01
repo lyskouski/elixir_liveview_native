@@ -21,7 +21,7 @@ STAGE_TIMEOUT="${FACTORY_STAGE_TIMEOUT:-45m}"
 CI_WAIT="${FACTORY_CI_WAIT:-480}"             # seconds to wait for CI per tick
 PAUSE_AFTER_PLAN="${FACTORY_PAUSE_AFTER_PLAN:-0}"
 MAX_CI_FIXES="${FACTORY_MAX_CI_FIXES:-6}"     # how often platform checks may send a task back
-QUEUE_WAIT="${FACTORY_QUEUE_WAIT:-5}"         # minutes a platform job may wait for a machine at GitHub
+QUEUE_WAIT="${FACTORY_QUEUE_WAIT:-15}"         # minutes a platform job may wait for a machine at GitHub
 USE_PHONE="${FACTORY_USE_PHONE:-0}"           # 1 = tests may use a connected Android phone
 BASE=main
 LATER=75                                      # exit code: not a failure, try next tick

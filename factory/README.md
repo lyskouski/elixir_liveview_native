@@ -54,7 +54,7 @@ Put these in `~/.config/elixir-factory.env`:
 | `FACTORY_MAX_PER_HOUR` | 6 | Hard limit, also for manual ticks |
 | `FACTORY_MAX_ATTEMPTS` | 3 | Failures before it halts |
 | `FACTORY_MAX_CI_FIXES` | 6 | How often red CI may send one task back before it halts |
-| `FACTORY_QUEUE_WAIT` | 5 | Minutes a platform job may wait for a machine before it is ignored |
+| `FACTORY_QUEUE_WAIT` | 15 | Minutes a platform job may wait for a machine before it is ignored |
 | `FACTORY_USE_PHONE` | 0 | 1 = tests may use a connected Android phone |
 | `FACTORY_MAX_TURNS` | 200 | Turns per request |
 | `FACTORY_MAX_CONTINUES` | 3 | How often one stage is continued before it counts as failed |
