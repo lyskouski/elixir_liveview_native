@@ -45,7 +45,7 @@ The project is in active development:
 | Platform | Status |
 |---|---|
 | Web | Works today |
-| Linux | Runs with `mix ui.run linux`; packaging planned (R-042) |
+| Linux | Runs with `mix ui.run linux` and packages with `mix ui.package linux` |
 | Windows, macOS | Planned, [phase 5](#phase-5-desktop-linux-windows-macos) |
 | Android, iOS | Planned, [phase 6](#phase-6-mobile-android-ios) |
 

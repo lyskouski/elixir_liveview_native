@@ -114,11 +114,42 @@ defmodule Mix.Tasks.UiTasksTest do
       end
     end
 
-    test "linux names R-042, not R-041 (R-041)" do
+    test "linux on a host that is not Linux raises one line naming the task (R-042)" do
+      Application.put_env(:live_view_native, :host_os, {:unix, :darwin})
+      target = Application.fetch_env(:live_view_native, :target)
+
       message = raise_message("ui.package", ["linux"])
-      assert message =~ "linux packaging is not available yet"
-      assert message =~ "R-042"
-      refute message =~ "R-041"
+
+      assert message ==
+               "mix ui.package linux runs only on Linux; this machine is {:unix, :darwin}"
+
+      refute message =~ "R-042"
+      assert Application.fetch_env(:live_view_native, :target) == target
+    end
+
+    test "linux outside MIX_ENV=prod raises one line naming the task, and builds nothing (R-042)" do
+      Application.put_env(:live_view_native, :host_os, {:unix, :linux})
+      target = Application.fetch_env(:live_view_native, :target)
+
+      message = raise_message("ui.package", ["linux"])
+
+      assert message == "mix ui.package linux must run with MIX_ENV=prod"
+      refute message =~ "R-042"
+      assert Application.fetch_env(:live_view_native, :target) == target
+    end
+
+    test "mix help ui.package describes mix ui.package linux (R-042)" do
+      help =
+        ExUnit.CaptureIO.capture_io(fn -> Mix.Task.rerun("help", ["ui.package"]) end)
+        |> String.replace(~r/\e\[[0-9;]*m/, "")
+        |> String.replace(~r/\s+/, " ")
+
+      assert help =~ "mix ui.package linux"
+      assert help =~ "_build/prod/ui/linux/<app>-<version>-linux-<arch>.tar.gz"
+      assert help =~ "bin/<app>-desktop"
+      assert help =~ "share/applications/<id>.desktop"
+      assert help =~ "libwebkit2gtk-4.1-0"
+      refute help =~ "linux packaging is not available"
     end
 
     test "web outside MIX_ENV=prod says so, and builds nothing" do

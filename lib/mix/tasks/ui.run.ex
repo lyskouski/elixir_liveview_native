@@ -112,7 +112,7 @@ defmodule Mix.Tasks.Ui.Run do
     hot_reload_notice(target, hot_reload)
 
     case Build.plan(project, target, mode: :run, no_halt: not opts[:halt], hot_reload: hot_reload) do
-      {:ok, steps} -> Build.execute(steps)
+      {:ok, steps} -> Build.execute(steps, command: "mix ui.run #{target}")
       {:error, message} -> Mix.raise(message)
     end
   end
