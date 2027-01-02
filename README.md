@@ -1,11 +1,11 @@
-# LiVieN (LiveView Native)
+# Eliven (Elixir LiveView Native)
 
 [![Quality Gates](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/general-checks.yml/badge.svg)](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/general-checks.yml)
 [![Platform Checks](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/platform-checks.yml/badge.svg)](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/platform-checks.yml)
 
 ## About
 
-LiVieN is a framework for building desktop, mobile and Web apps in [Elixir](https://elixir-lang.org/) from a single code base. You write the screens, logic and tests once, and the framework handles the differences between platforms.
+**Eliven** is a framework for building desktop, mobile and Web apps in [Elixir](https://elixir-lang.org/) from a single code base. You write the screens, logic and tests once, and the framework handles the differences between platforms.
 
 - **Components** for layout, text, images, buttons, inputs and forms, in the spirit of Flutter.
 - **Screens** with navigation, back history, transitions and URLs, in the spirit of Kivy.
@@ -52,7 +52,7 @@ The project is in active development:
 
 Desktop and mobile apps will be offline first: Elixir runs inside the app, and a server is optional. The reasons are in the [architecture decision](docs/adr/0001-architecture.md).
 
-LiVieN is built on [LiveView Native](https://github.com/liveview-native/live_view_native) and still includes its original API, which uses a separate template for each platform. New apps do not need it.
+**Eliven** is built on [LiveView Native](https://github.com/liveview-native/live_view_native) and still includes its original API, which uses a separate template for each platform. New apps do not need it.
 
 <!-- factory:roadmap:start -->
 ## Roadmap
