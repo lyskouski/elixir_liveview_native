@@ -1,4 +1,4 @@
-# Phexalia (Elixir / Phoenix LiveView Native) framework
+# <img src="./phexalia-logo.svg" alt="Phexalia Framework" width="64" /> Phexalia: cross-platform framework
 
 [![Quality Gates](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/general-checks.yml/badge.svg)](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/general-checks.yml)
 [![Platform Checks](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/platform-checks.yml/badge.svg)](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/platform-checks.yml)
