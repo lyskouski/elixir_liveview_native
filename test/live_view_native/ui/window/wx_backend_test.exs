@@ -53,7 +53,7 @@ defmodule LiveViewNative.UI.Window.WxBackendTest do
     Application.put_env(:live_view_native, :project,
       app: :window_wx_test,
       name: "Window Wx Test",
-      id: "dev.phovix.windowwx",
+      id: "dev.phexalia.windowwx",
       version: "0.1.0",
       icon: "assets/icon.svg",
       start: "/desk",

@@ -13,7 +13,7 @@ defmodule LiveViewNativeTest.UIFixture.MixProject do
       deps: [],
       ui: [
         name: "Fixture",
-        id: "dev.phovix.fixture",
+        id: "dev.phexalia.fixture",
         icon: "assets/icon.svg",
         start: "/",
         router: LiveViewNativeTest.UIProject.CounterRouter,

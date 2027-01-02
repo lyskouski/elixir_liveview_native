@@ -11,7 +11,7 @@ defmodule ScreensWeb.LayoutsTest do
   test "the manifest names the app" do
     assert %Project{
              name: "Screens",
-             id: "dev.phovix.screens",
+             id: "dev.phexalia.screens",
              start: "/screens"
            } = Project.current()
   end

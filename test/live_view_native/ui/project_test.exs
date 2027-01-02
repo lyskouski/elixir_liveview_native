@@ -12,7 +12,7 @@ defmodule LiveViewNative.UI.ProjectTest do
 
   @base_ui [
     name: "Fixture",
-    id: "dev.phovix.fixture",
+    id: "dev.phexalia.fixture",
     icon: "assets/icon.svg",
     start: "/",
     router: CounterRouter,
@@ -70,7 +70,7 @@ defmodule LiveViewNative.UI.ProjectTest do
       assert %Project{
                app: :counter,
                name: "Counter",
-               id: "dev.phovix.counter",
+               id: "dev.phexalia.counter",
                version: "0.1.0",
                icon: "assets/icon.svg",
                start: "/",
@@ -88,7 +88,7 @@ defmodule LiveViewNative.UI.ProjectTest do
       assert %Project{
                app: :screens,
                name: "Screens",
-               id: "dev.phovix.screens",
+               id: "dev.phexalia.screens",
                icon: "assets/icon.svg",
                start: "/screens",
                router: ScreensRouter,

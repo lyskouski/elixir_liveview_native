@@ -12,7 +12,7 @@ defmodule Counter.MixProject do
       # The app manifest, declared once (docs/adr/R-092.md).
       ui: [
         name: "Counter",
-        id: "dev.phovix.counter",
+        id: "dev.phexalia.counter",
         icon: "assets/icon.svg",
         start: "/",
         router: CounterWeb.Router,

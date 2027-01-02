@@ -13,7 +13,7 @@ defmodule LiveViewNative.UI.Project do
           # ...
           ui: [
             name: "Counter",
-            id: "dev.phovix.counter",
+            id: "dev.phexalia.counter",
             icon: "assets/icon.svg",
             start: "/",
             router: CounterWeb.Router,
@@ -39,7 +39,7 @@ defmodule LiveViewNative.UI.Project do
     * `:app`: the project's `:app` is an atom.
     * `:name`: the display name, a string that is not blank.
     * `:id`: a reverse-DNS identifier matching
-      `^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_]*)+$`, such as `"dev.phovix.counter"`.
+      `^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_]*)+$`, such as `"dev.phexalia.counter"`.
       It is valid as an Android application id, an Apple bundle id and a
       Flatpak or snap style id.
     * `:version`: the project's `:version`, in `MAJOR.MINOR.PATCH` form.

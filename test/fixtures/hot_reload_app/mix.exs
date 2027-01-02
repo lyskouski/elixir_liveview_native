@@ -17,7 +17,7 @@ defmodule HotReloadFixture.MixProject do
       deps: [],
       ui: [
         name: "Hot reload fixture",
-        id: "dev.phovix.hotreload",
+        id: "dev.phexalia.hotreload",
         start: "/hot_reload"
       ]
     ]

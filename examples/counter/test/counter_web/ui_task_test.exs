@@ -154,8 +154,8 @@ defmodule CounterWeb.UiTaskTest do
     assert Enum.all?(names, &String.starts_with?(&1, "#{@app}-0.1.0/"))
     assert "#{@app}-0.1.0/bin/#{@app}-desktop" in names
     assert "#{@app}-0.1.0/bin/#{@app}" in names
-    assert "#{@app}-0.1.0/share/applications/dev.phovix.counter.desktop" in names
-    assert "#{@app}-0.1.0/share/icons/hicolor/scalable/apps/dev.phovix.counter.svg" in names
+    assert "#{@app}-0.1.0/share/applications/dev.phexalia.counter.desktop" in names
+    assert "#{@app}-0.1.0/share/icons/hicolor/scalable/apps/dev.phexalia.counter.svg" in names
     assert Enum.any?(names, &(&1 =~ ~r"\A#{@app}-0\.1\.0/erts-[^/]+/bin/beam\.smp\z"))
     assert Enum.any?(names, &(&1 =~ ~r"\A#{@app}-0\.1\.0/lib/wx-[^/]+/"))
   end
@@ -203,7 +203,7 @@ defmodule CounterWeb.UiTaskTest do
       assert Enum.all?(names, &String.starts_with?(&1, top)), inspect(Enum.take(names, 5))
       assert (top <> "bin/#{@app}.bat") in names
       assert (top <> "bin/#{@app}-desktop.cmd") in names
-      assert (top <> "share/icons/dev.phovix.counter.svg") in names
+      assert (top <> "share/icons/dev.phexalia.counter.svg") in names
 
       assert [_] = Enum.filter(names, &(&1 =~ ~r"\A#{@app}-0\.1\.0/erts-[^/]+/bin/erl\.exe\z"))
       assert Enum.any?(names, &(&1 =~ ~r"\A#{@app}-0\.1\.0/lib/wx-[^/]+/priv/wxe_driver\.dll\z"))

@@ -33,7 +33,7 @@ The third Windows run (commit 6f32f5d) still stopped at the UI Automation conten
 - `sys.config`, read with the bundled `erl.exe`, has `{target, windows}` and the name `Counter`, and no `config_provider_init`. `runtime.exs` is absent.
 - The package is unpacked outside the repository and started with `PATH` set to `System32`, the Windows folder and the PowerShell folder only. `where erl`, `where elixir` and `where mix` fail on that `PATH`. No `SECRET_KEY_BASE` is set.
 - A visible window titled exactly `Counter`, owned by the bundled `erl.exe`, appears within 120 s. The log shows `CONNECTED TO Phoenix.LiveView.Socket`.
-- WebView2 is in use: a `msedgewebview2.exe` runs under `erl.exe`, the log never names `wxWebViewIE`, and `%LOCALAPPDATA%\dev.phovix.counter\WebView2` exists after the start.
+- WebView2 is in use: a `msedgewebview2.exe` runs under `erl.exe`, the log never names `wxWebViewIE`, and `%LOCALAPPDATA%\dev.phexalia.counter\WebView2` exists after the start.
 - Nothing is written into the package folder: a recursive listing is the same before and after the run.
 - UI Automation (WCAG 1.3.1, 2.4.2, 4.1.2): the window is `ControlType.Window` named `Counter`. The buttons `inc` and `dec` are `ControlType.Button` named `+` and U+2212. `count` reads `Count: 0`, and the `AcceleratorKey` of `inc` contains `Alt` and `Up` (from `aria-keyshortcuts`).
 - No keyboard trap (WCAG 2.1.2): the frame has `WS_SYSMENU` and `WS_CAPTION`. `WM_CLOSE`, the message that Alt+F4 sends, ends the app with exit status 0, and the loopback port is then refused.

@@ -1,11 +1,11 @@
-# Phovix (Elixir / Phoenix LiveView Native) framework
+# Phexalia (Elixir / Phoenix LiveView Native) framework
 
 [![Quality Gates](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/general-checks.yml/badge.svg)](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/general-checks.yml)
 [![Platform Checks](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/platform-checks.yml/badge.svg)](https://github.com/lyskouski/elixir_liveview_native/actions/workflows/platform-checks.yml)
 
 ## About
 
-**Phovix** is a framework for building desktop, mobile and Web apps in [Elixir](https://elixir-lang.org/) from a single code base. You write the screens, logic and tests once, and the framework handles the differences between platforms. __Phovix - cross-platform applications, powered by Elixir.__
+**Phexalia** is a framework for building desktop, mobile and Web apps in [Elixir](https://elixir-lang.org/) from a single code base. You write the screens, logic and tests once, and the framework handles the differences between platforms. __Phexalia - cross-platform applications, powered by Elixir.__
 
 - **Components** for layout, text, images, buttons, inputs and forms, in the spirit of Flutter.
 - **Screens** with navigation, back history, transitions and URLs, in the spirit of Kivy.
@@ -52,7 +52,7 @@ The project is in active development:
 
 Desktop and mobile apps will be offline first: Elixir runs inside the app, and a server is optional. The reasons are in the [architecture decision](docs/adr/0001-architecture.md).
 
-**Phovix** is built on [LiveView Native](https://github.com/liveview-native/live_view_native) and still includes its original API, which uses a separate template for each platform. New apps do not need it.
+**Phexalia** is built on [LiveView Native](https://github.com/liveview-native/live_view_native) and still includes its original API, which uses a separate template for each platform. New apps do not need it.
 
 <!-- factory:roadmap:start -->
 ## Roadmap
@@ -196,7 +196,7 @@ To start your own app, follow the steps below. You add one library to a [Phoenix
 
 ### 1. Create a Phoenix app
 
-Phovix currently works with Phoenix 1.7 and LiveView 1.0. Skip this step if you already have such an app.
+Phexalia currently works with Phoenix 1.7 and LiveView 1.0. Skip this step if you already have such an app.
 
 ```
 $ mix archive.install hex phx_new 1.7.21
@@ -308,7 +308,7 @@ An app declares its name, identifier, icon, start screen and permissions once, i
 ```elixir
 ui: [
   name: "Counter",
-  id: "dev.phovix.counter",
+  id: "dev.phexalia.counter",
   icon: "assets/icon.svg",
   start: "/",
   router: CounterWeb.Router,

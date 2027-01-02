@@ -50,7 +50,7 @@ defmodule LiveViewNative.UI.ProjectCurrentTest do
   @env [
     app: :counter,
     name: "Counter",
-    id: "dev.phovix.counter",
+    id: "dev.phexalia.counter",
     version: "0.1.0",
     icon: "assets/icon.svg",
     start: "/",
@@ -74,7 +74,7 @@ defmodule LiveViewNative.UI.ProjectCurrentTest do
   test "current/0 loads the Mix project's manifest once and caches it" do
     project = in_fixture(fn -> Project.current() end)
 
-    assert %Project{app: :ui_fixture, name: "Fixture", id: "dev.phovix.fixture"} = project
+    assert %Project{app: :ui_fixture, name: "Fixture", id: "dev.phexalia.fixture"} = project
     assert Application.get_env(:live_view_native, :project)[:name] == "Fixture"
 
     # Outside the fixture the cached manifest is still returned.

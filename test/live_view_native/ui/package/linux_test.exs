@@ -15,7 +15,7 @@ defmodule LiveViewNative.UI.Package.LinuxTest do
   @project %Project{
     app: :counter,
     name: "Counter",
-    id: "dev.phovix.counter",
+    id: "dev.phexalia.counter",
     version: "0.1.0",
     icon: "assets/icon.svg",
     start: "/",
@@ -29,7 +29,7 @@ defmodule LiveViewNative.UI.Package.LinuxTest do
     "Version=1.5",
     "Name=Counter",
     "Exec=counter-desktop",
-    "Icon=dev.phovix.counter",
+    "Icon=dev.phexalia.counter",
     "Terminal=false",
     "Categories=Utility;",
     "StartupNotify=true"
@@ -94,9 +94,9 @@ defmodule LiveViewNative.UI.Package.LinuxTest do
                dir: "/b/ui/linux/counter-0.1.0",
                top: "counter-0.1.0",
                desktop_file:
-                 "/b/ui/linux/counter-0.1.0/share/applications/dev.phovix.counter.desktop",
+                 "/b/ui/linux/counter-0.1.0/share/applications/dev.phexalia.counter.desktop",
                icon:
-                 "/b/ui/linux/counter-0.1.0/share/icons/hicolor/scalable/apps/dev.phovix.counter.svg",
+                 "/b/ui/linux/counter-0.1.0/share/icons/hicolor/scalable/apps/dev.phexalia.counter.svg",
                script: "/b/ui/linux/counter-0.1.0/bin/counter-desktop",
                tarball: "/b/ui/linux/counter-0.1.0-linux-x86_64.tar.gz"
              }

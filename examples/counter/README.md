@@ -107,7 +107,7 @@ The zip contains Erlang, Elixir and every library the app uses. The
 machine that runs it needs Windows 10 or 11, the Microsoft Edge WebView2
 Runtime (part of Windows 11 and current Windows 10) and the Visual C++
 2015-2022 runtime. WebView2 keeps its data in
-`%LOCALAPPDATA%\dev.phovix.counter\WebView2`, not in the unpacked folder;
+`%LOCALAPPDATA%\dev.phexalia.counter\WebView2`, not in the unpacked folder;
 set `WEBVIEW2_USER_DATA_FOLDER` to use another folder. As on Linux, no
 `SECRET_KEY_BASE` is needed, and `set LVN_LOG_LEVEL=debug` before the start
 shows every LiveView event. The zip is not signed, so Windows may ask you

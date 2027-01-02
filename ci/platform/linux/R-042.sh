@@ -53,7 +53,7 @@ APP="$ROOT/examples/counter"
 mkdir -p "$OUT"
 
 TOP="counter-0.1.0"
-ICON_ID="dev.phovix.counter"
+ICON_ID="dev.phexalia.counter"
 
 have() { command -v "$1" >/dev/null 2>&1; }
 

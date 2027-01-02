@@ -36,7 +36,7 @@ defmodule LiveViewNative.UI.WindowTest do
     Application.put_env(:live_view_native, :project,
       app: :window_test,
       name: "Window Test",
-      id: "dev.phovix.windowtest",
+      id: "dev.phexalia.windowtest",
       version: "0.1.0",
       icon: "assets/icon.svg",
       start: "/",

@@ -12,7 +12,7 @@ defmodule Screens.MixProject do
       # The app manifest, declared once (docs/adr/R-092.md).
       ui: [
         name: "Screens",
-        id: "dev.phovix.screens",
+        id: "dev.phexalia.screens",
         icon: "assets/icon.svg",
         start: "/screens",
         router: ScreensWeb.Router,

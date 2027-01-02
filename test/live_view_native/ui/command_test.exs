@@ -145,7 +145,7 @@ defmodule LiveViewNative.UI.CommandTest do
       Application.put_env(:live_view_native, :project,
         app: :live_view_native,
         name: "Test",
-        id: "dev.phovix.test",
+        id: "dev.phexalia.test",
         version: "0.1.0",
         icon: "assets/icon.svg",
         start: "/",
