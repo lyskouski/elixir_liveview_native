@@ -114,7 +114,7 @@ defmodule LiveViewNative.UI.Desktop.LauncherTest do
     Application.put_env(:live_view_native, :project,
       app: @app,
       name: "Launcher Test",
-      id: "dev.livien.launchertest",
+      id: "dev.phovix.launchertest",
       version: "0.1.0",
       icon: "assets/icon.svg",
       start: "/desk",

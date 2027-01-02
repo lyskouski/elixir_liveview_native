@@ -8,7 +8,7 @@ defmodule LiveViewNative.UI.BuildTest do
   @project %Project{
     app: :counter,
     name: "Counter",
-    id: "dev.livien.counter",
+    id: "dev.phovix.counter",
     version: "0.1.0",
     icon: "assets/icon.svg",
     start: "/",

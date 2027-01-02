@@ -10,7 +10,7 @@ defmodule CounterWeb.LayoutsTest do
   @endpoint CounterWeb.Endpoint
 
   test "the manifest names the app" do
-    assert %Project{name: "Counter", id: "dev.livien.counter", start: "/"} =
+    assert %Project{name: "Counter", id: "dev.phovix.counter", start: "/"} =
              Project.current()
   end
 

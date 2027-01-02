@@ -44,12 +44,12 @@ defmodule LiveViewNative.UI.Package.Linux do
   the package can be unpacked anywhere. `Icon` is the manifest `id`.
 
       iex> project = %LiveViewNative.UI.Project{
-      ...>   app: :counter, name: "Counter", id: "dev.livien.counter", version: "0.1.0",
+      ...>   app: :counter, name: "Counter", id: "dev.phovix.counter", version: "0.1.0",
       ...>   icon: "assets/icon.svg", start: "/", router: nil, permissions: []
       ...> }
       iex> LiveViewNative.UI.Package.Linux.desktop_entry(project) |> String.split("\\n", trim: true)
       ["[Desktop Entry]", "Type=Application", "Version=1.5", "Name=Counter",
-       "Exec=counter-desktop", "Icon=dev.livien.counter", "Terminal=false",
+       "Exec=counter-desktop", "Icon=dev.phovix.counter", "Terminal=false",
        "Categories=Utility;", "StartupNotify=true"]
   """
   @spec desktop_entry(Project.t()) :: String.t()

@@ -67,7 +67,7 @@ defmodule LiveViewNative.UI.Desktop.Services.WxBackendTest do
     Application.put_env(:live_view_native, :project,
       app: :services_wx_test,
       name: "Services Wx Test",
-      id: "dev.livien.serviceswx",
+      id: "dev.phovix.serviceswx",
       version: "0.1.0",
       icon: "assets/icon.svg",
       start: "/desk",

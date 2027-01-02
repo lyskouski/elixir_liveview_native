@@ -51,7 +51,7 @@ defmodule LiveViewNative.UI.BuildDesktopTest do
     Application.put_env(:live_view_native, :project,
       app: :live_view_native,
       name: "Build Test",
-      id: "dev.livien.buildtest",
+      id: "dev.phovix.buildtest",
       version: "0.1.0",
       icon: "assets/icon.svg",
       start: "/desk",

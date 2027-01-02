@@ -14,7 +14,7 @@ defmodule LiveViewNative.UI.Package.WindowsTest do
   @project %Project{
     app: :counter,
     name: "Counter",
-    id: "dev.livien.counter",
+    id: "dev.phovix.counter",
     version: "0.1.0",
     icon: "assets/icon.svg",
     start: "/",
@@ -49,7 +49,7 @@ defmodule LiveViewNative.UI.Package.WindowsTest do
       assert script =~ ~s(set "RELEASE_DISTRIBUTION=none")
       assert script =~ "%~dp0"
       assert script =~ "WEBVIEW2_USER_DATA_FOLDER"
-      assert script =~ "%LOCALAPPDATA%\\dev.livien.counter\\WebView2"
+      assert script =~ "%LOCALAPPDATA%\\dev.phovix.counter\\WebView2"
       # Only when unset, and only when LOCALAPPDATA exists.
       assert script =~ "if not defined WEBVIEW2_USER_DATA_FOLDER if defined LOCALAPPDATA set"
       assert script =~ "setlocal"
@@ -120,7 +120,7 @@ defmodule LiveViewNative.UI.Package.WindowsTest do
 
     test "with the project, :icon is share/icons/<id>.svg" do
       paths = Windows.paths("/b", @project, "aarch64")
-      assert paths.icon == "/b/ui/windows/counter-0.1.0/share/icons/dev.livien.counter.svg"
+      assert paths.icon == "/b/ui/windows/counter-0.1.0/share/icons/dev.phovix.counter.svg"
       assert paths.zip == "/b/ui/windows/counter-0.1.0-windows-aarch64.zip"
       assert paths.dir == "/b/ui/windows/counter-0.1.0"
     end
@@ -191,7 +191,7 @@ defmodule LiveViewNative.UI.Package.WindowsTest do
       script = Path.join([dir, "bin", "counter-desktop.cmd"])
       assert File.read!(script) == Windows.launcher_script(@project)
 
-      icon = Path.join([dir, "share", "icons", "dev.livien.counter.svg"])
+      icon = Path.join([dir, "share", "icons", "dev.phovix.counter.svg"])
       assert File.read!(icon) == File.read!(@fixture_icon)
     end
 

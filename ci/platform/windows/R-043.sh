@@ -227,7 +227,7 @@ if grep -v "^$TOP/" "$LISTING" | grep -q .; then
   grep -v "^$TOP/" "$LISTING" | head -n 5 >&2
   fail "listing (entries outside $TOP/)"
 fi
-for entry in "bin/counter.bat" "bin/counter-desktop.cmd" "share/icons/dev.livien.counter.svg"; do
+for entry in "bin/counter.bat" "bin/counter-desktop.cmd" "share/icons/dev.phovix.counter.svg"; do
   grep -qxF "$TOP/$entry" "$LISTING" || fail "listing (no $TOP/$entry)"
 done
 [ "$(grep -cE "^$TOP/erts-[^/]+/bin/erl\.exe$" "$LISTING")" -eq 1 ] || fail "listing (not exactly one erts-*/bin/erl.exe)"
@@ -246,7 +246,7 @@ PKG="$U/$TOP"
 case "$(winpath "$PKG")" in
   "$(winpath "$ROOT")"*) fail "unpack (the folder is inside the repository)" ;;
 esac
-cmp "$PKG/share/icons/dev.livien.counter.svg" "$APP/assets/icon.svg" ||
+cmp "$PKG/share/icons/dev.phovix.counter.svg" "$APP/assets/icon.svg" ||
   fail "unpack (the icon differs from examples/counter/assets/icon.svg)"
 pass "unpack and icon"
 
@@ -518,7 +518,7 @@ public static class R043 {
 
 $script:Started = @()
 $Minus = [string][char]0x2212
-$DataFolder = Join-Path $env:LOCALAPPDATA 'dev.livien.counter\WebView2'
+$DataFolder = Join-Path $env:LOCALAPPDATA 'dev.phovix.counter\WebView2'
 
 function Pass($name) { Write-Output "R-043: PASS $name" }
 function Fail($name, $log) {
@@ -671,7 +671,7 @@ try {
   # -- 7. before the start ------------------------------------------------------
   $before = Join-Path $Out 'R-043-listing-before.txt'
   Listing $Pkg | Set-Content -Path $before -Encoding UTF8
-  Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'dev.livien.counter') -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'dev.phovix.counter') -Recurse -Force -ErrorAction SilentlyContinue
   foreach ($tool in @('erl', 'elixir', 'mix')) {
     $p = [System.Diagnostics.Process]::Start((RunCmd "/d /c where $tool >nul 2>&1"))
     $p.WaitForExit()

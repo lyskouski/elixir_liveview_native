@@ -73,7 +73,7 @@ defmodule LiveViewNative.UI.Desktop.HotkeyE2ETest do
     Application.put_env(:live_view_native, :project,
       app: :hotkey_e2e_test,
       name: "Hotkey E2E Test",
-      id: "dev.livien.hotkeye2e",
+      id: "dev.phovix.hotkeye2e",
       version: "0.1.0",
       icon: "assets/icon.svg",
       start: "/hotkeys",

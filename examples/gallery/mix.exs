@@ -13,7 +13,7 @@ defmodule Gallery.MixProject do
       # redirects, so the start screen is the index at /gallery.
       ui: [
         name: "Widget gallery",
-        id: "dev.livien.gallery",
+        id: "dev.phovix.gallery",
         icon: "assets/icon.svg",
         start: "/gallery",
         router: GalleryWeb.Router,
